@@ -1,15 +1,20 @@
 import {
+  CAMERA_MAX_SESSION_MS,
   catTouch,
+  catWatchedMs,
   closeMenu,
   endByOwner,
+  humanWatchedMs,
   MENU_AUTO_CLOSE_MS,
   menuSecondsLeft,
+  observeLook,
   openMenu,
   outcomeOf,
   playedMs,
   remainingIdleMs,
   startSession,
   tick,
+  type LookObservation,
   type PlaySession,
 } from '../../src/domain/playSession';
 
@@ -141,5 +146,131 @@ describe('owner menu (FR3.2, FR4.5)', () => {
     const ended = tick(startSession(T0, 30), T0 + 30 * S);
     expect(catTouch(ended, T0 + 31 * S)).toBe(ended);
     expect(openMenu(ended, T0 + 31 * S)).toBe(ended);
+  });
+});
+
+describe('camera-driven play (FR2, FR4.1〜FR4.5, FR4.7)', () => {
+  const look = (cat: LookObservation['cat'], human: LookObservation['human']): LookObservation => ({ cat, human });
+
+  it('does not end while the cat or the human is looking/visible, and keeps counting idle while absent (FR2.1, FR2.2)', () => {
+    let s = startSession(T0, 30, { cameraEnabled: true });
+    // ネコが「見ている」間は、30秒を超えても終わらない
+    for (let t = T0; t <= T0 + 60 * S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
+    expect(s.phase).toBe('playing');
+    // 誰もいなくなってから idleMs（30秒）たつと終わる（FR2.2）
+    s = observeLook(s, T0 + 70 * S, null);
+    s = tick(s, T0 + 70 * S);
+    const ended = tick(s, T0 + 100 * S);
+    expect(ended.phase).toBe('ended');
+    expect(ended.endReason).toBe('idle');
+  });
+
+  it.each([
+    {
+      name: 'example 1: cat looking 0-10s, gap 10-40s (within grace), human looking 40-50s, then ends',
+      run: (s: PlaySession) => {
+        s = observeLook(s, T0, look('looking', 'absent'));
+        s = observeLook(s, T0 + 10 * S, look('absent', 'absent'));
+        s = observeLook(s, T0 + 40 * S, look('absent', 'looking'));
+        s = observeLook(s, T0 + 50 * S, null);
+        return endByOwner(s, T0 + 50 * S);
+      },
+      catMs: 40 * S,
+      humanMs: 10 * S,
+    },
+    {
+      name: 'example 2: gap interrupted by opening the menu drops that gap',
+      run: (s: PlaySession) => {
+        s = observeLook(s, T0, look('looking', 'absent'));
+        s = observeLook(s, T0 + 10 * S, look('absent', 'absent'));
+        s = openMenu(s, T0 + 15 * S);
+        s = closeMenu(s, T0 + 25 * S);
+        s = observeLook(s, T0 + 25 * S, look('looking', 'absent'));
+        return endByOwner(s, T0 + 35 * S);
+      },
+      catMs: 20 * S,
+      humanMs: 0,
+    },
+    {
+      name: 'example 3: a gap longer than the grace period is not included',
+      run: (s: PlaySession) => {
+        s = observeLook(s, T0, look('looking', 'absent'));
+        s = observeLook(s, T0 + 10 * S, look('absent', 'absent'));
+        s = observeLook(s, T0 + 100 * S, look('looking', 'absent'));
+        return endByOwner(s, T0 + 110 * S);
+      },
+      catMs: 20 * S,
+      humanMs: 0,
+    },
+    {
+      name: 'example 4: the final gap before the session ends is not counted',
+      run: (s: PlaySession) => {
+        s = observeLook(s, T0, look('looking', 'absent'));
+        s = observeLook(s, T0 + 10 * S, null); // 見分けなし → 誰もいなくなって終わる
+        return tick(s, T0 + 40 * S);
+      },
+      catMs: 10 * S,
+      humanMs: 0,
+    },
+  ])('$name', ({ run, catMs, humanMs }) => {
+    let s = startSession(T0, 30, { cameraEnabled: true, lookGraceSeconds: 60 });
+    s = run(s);
+    expect(s.phase).toBe('ended');
+    expect(catWatchedMs(s)).toBe(catMs);
+    expect(humanWatchedMs(s)).toBe(humanMs);
+  });
+
+  it('records a zero-duration session if the cat touched it at least once, even without any camera time (FR4.7, example 5)', () => {
+    let s = startSession(T0, 30, { cameraEnabled: true });
+    // カメラは使えるが、ネコ・人間とも映らなかった（見分けの結果は得られている＝カメラは使われた）
+    s = observeLook(s, T0, look('absent', 'absent'));
+    s = catTouch(s, T0);
+    s = catTouch(s, T0 + S);
+    s = catTouch(s, T0 + 2 * S);
+    const ended = tick(s, T0 + 32 * S);
+    const outcome = outcomeOf(ended);
+    expect(outcome).toMatchObject({ recorded: true, catDurationMs: 0, humanDurationMs: 0 });
+  });
+
+  it('does not record a session with no touch and no camera time at all (FR4.7, example 6)', () => {
+    const s = tick(startSession(T0, 30, { cameraEnabled: true }), T0 + 30 * S);
+    expect(outcomeOf(s)).toEqual({ recorded: false });
+  });
+
+  it('counts the whole watched time, including a visible-only gap within the grace period (example 7)', () => {
+    let s = startSession(T0, 30, { cameraEnabled: true, lookGraceSeconds: 60 });
+    s = observeLook(s, T0, look('looking', 'absent'));
+    s = observeLook(s, T0 + 10 * S, look('visible', 'absent'));
+    s = observeLook(s, T0 + 40 * S, look('looking', 'absent'));
+    s = endByOwner(s, T0 + 50 * S);
+    expect(catWatchedMs(s)).toBe(50 * S);
+  });
+
+  it('counts only the cat when both the cat and the human are looking at the same time (FR4.2)', () => {
+    let s = startSession(T0, 30, { cameraEnabled: true });
+    s = observeLook(s, T0, look('looking', 'looking'));
+    s = endByOwner(s, T0 + 10 * S);
+    expect(catWatchedMs(s)).toBe(10 * S);
+    expect(humanWatchedMs(s)).toBe(0);
+  });
+
+  it('ends exactly at 30 minutes, and defers to when the menu closes if it is open at that time (FR2.3)', () => {
+    // ネコが見続けている間、定期的に observeLook が呼ばれる想定（アイドル終了は起きない）
+    let s = startSession(T0, 30, { cameraEnabled: true });
+    for (let t = T0; t <= T0 + CAMERA_MAX_SESSION_MS - S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
+    expect(s.phase).toBe('playing');
+    const ended = tick(observeLook(s, T0 + CAMERA_MAX_SESSION_MS, look('looking', 'absent')), T0 + CAMERA_MAX_SESSION_MS);
+    expect(ended.phase).toBe('ended');
+    expect(ended.endReason).toBe('maxDuration');
+
+    // メニューを開いたまま30分になったら、閉じた時点で終わる
+    let withMenu = startSession(T0, 30, { cameraEnabled: true });
+    for (let t = T0; t <= T0 + CAMERA_MAX_SESSION_MS - S; t += 10 * S) withMenu = tick(observeLook(withMenu, t, look('looking', 'absent')), t);
+    withMenu = openMenu(withMenu, T0 + CAMERA_MAX_SESSION_MS - S);
+    const stillInMenuPastLimit = tick(withMenu, T0 + CAMERA_MAX_SESSION_MS + 5 * S);
+    expect(stillInMenuPastLimit.phase).toBe('menu'); // tick は menu 分岐が先なので、ここでは終わらない
+    const closed = closeMenu(stillInMenuPastLimit, T0 + CAMERA_MAX_SESSION_MS + 5 * S);
+    expect(closed.phase).toBe('ended');
+    expect(closed.endReason).toBe('maxDuration');
   });
 });

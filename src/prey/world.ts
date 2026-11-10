@@ -13,7 +13,7 @@ import { MOTION } from '../ui/toyMotion';
 import { PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from './kinds';
 import { lineUpPrey, type PreyCounts } from './mix';
 import { RIPPLE_LIFE_MS } from './render/ripple';
-import type { Agent, Field, Rand, RecallRank, SoundCue, TouchResult, Vec, World } from './types';
+import { NO_BORED_MULTIPLIER, type Agent, type Field, type Rand, type RecallRank, type SoundCue, type TouchResult, type Vec, type World } from './types';
 
 /** 1 フレームで進める時間の上限（秒）。止まっていたあとに大きく飛ばないように */
 const MAX_DT = 0.05;
@@ -35,7 +35,7 @@ export function createWorld({ counts, field, isTablet, now, rand = Math.random }
     const scale = isTablet ? def.size.tablet : def.size.phone;
     return { id, kind, state: def.behavior.create({ field, isTablet, scale, now, rand, order }) };
   });
-  return { agents, ripples: [], emptySince: null, lastNow: now, pointer: null };
+  return { agents, ripples: [], emptySince: null, lastNow: now, pointer: null, boredMultiplier: { ...NO_BORED_MULTIPLIER }, speedBoostUntil: 0 };
 }
 
 /** 画面に見えている獲物がいるか。 */
@@ -82,10 +82,22 @@ export function keepPreyOnScreen(world: World, field: Field, now: number): boole
   return true;
 }
 
-/** 全部を 1 フレーム進める。鳴らす音の合図を返す。 */
+/** 触ってから逃げる速さを 1.5 倍にする倍率とその長さ（FR6.3）。カメラは使わない。 */
+export const TOUCH_SPEED_BOOST = 1.5;
+export const TOUCH_SPEED_BOOST_MS = 3_000;
+
+/**
+ * 全部を 1 フレーム進める。鳴らす音の合図を返す。
+ * ネコが「映っている」だけの状態が続いたとき（FR6.1）は、world.boredMultiplier.speed を
+ * dt に掛けて、1 フレームぶんの進み方を速くする（呼び出し側が、見たらまた 1 に戻す）。
+ * 動く幅の倍率（size）は、描画（drawWorld）と当たり判定の半径に使う。
+ * 触ってから TOUCH_SPEED_BOOST_MS の間は、さらに TOUCH_SPEED_BOOST 倍にする（FR6.3）。
+ * 両方が重なっていれば、掛け合わせる。
+ */
 export function stepWorld(world: World, field: Field, now: number, rand: Rand = Math.random): SoundCue[] {
   'worklet';
-  const dt = Math.max(0, Math.min(MAX_DT, (now - world.lastNow) / 1000));
+  const touchBoost = now < world.speedBoostUntil ? TOUCH_SPEED_BOOST : 1;
+  const dt = Math.max(0, Math.min(MAX_DT, (now - world.lastNow) / 1000)) * world.boredMultiplier.speed * touchBoost;
   world.lastNow = now;
   const cues: SoundCue[] = [];
   for (const a of world.agents) {
@@ -104,17 +116,21 @@ export function stepWorld(world: World, field: Field, now: number, rand: Rand = 
  * 触った（FR4.2・FR4.3）。当たり範囲の中の獲物は「捕まえた」（0.4 秒止まる）あと逃げる・引っ込む。
  * 当たったら、最初に当たった獲物の色の波紋を当てた場所に広げる。何もない所に触っても何も起きない。
  * 当たっていない獲物のうち、近くの指に気づく部品（react）を持つものには知らせる。
+ * 触ったので、TOUCH_SPEED_BOOST_MS の間、逃げる速さを TOUCH_SPEED_BOOST 倍にする（FR6.3）。
  */
 export function touchWorld(world: World, p: Vec, field: Field, now: number, rand: Rand = Math.random): TouchResult {
   'worklet';
   world.pointer = { x: p.x, y: p.y, at: now };
+  world.speedBoostUntil = now + TOUCH_SPEED_BOOST_MS;
   const cues: SoundCue[] = [];
+  const hitKinds: string[] = [];
   let hitKind: string | null = null;
   for (const a of world.agents) {
     const b = PREY_BEHAVIORS[a.kind];
     let cue: string | null = null;
     if (b.distanceTo(a.state, p) <= b.hitRadius(a.state)) {
       hitKind = hitKind ?? a.kind;
+      hitKinds.push(a.kind); // 同じタッチで複数匹に当たったら、それぞれの種類を残す（FR5.3）
       cue = b.startle(a.state, p, field, now, rand);
     } else if (b.react) {
       cue = b.react(a.state, p, field, now, rand);
@@ -122,7 +138,7 @@ export function touchWorld(world: World, p: Vec, field: Field, now: number, rand
     if (cue) cues.push({ kind: a.kind, cue });
   }
   if (hitKind !== null) world.ripples.push({ x: p.x, y: p.y, start: now, color: PREY_COLORS[hitKind] });
-  return { hit: hitKind !== null, cues };
+  return { hit: hitKind !== null, cues, hitKinds };
 }
 
 /** 指を動かした（FR なし。指の方を見る獲物のために、いちばん新しい指の位置だけを覚える）。 */

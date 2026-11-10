@@ -1,0 +1,12 @@
+{
+  "name": "look-detector",
+  "version": "1.0.0",
+  "description": "CATCHA! のカメラ映像から、Vision でネコと人間が画面を見ているかを見分ける Expo のローカルモジュール",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "author": "CATCHA!",
+  "homepage": "https://github.com/unrcom/catcha",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

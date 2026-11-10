@@ -34,6 +34,8 @@ function RootStack() {
         <Stack.Screen name="play" options={{ gestureEnabled: false, animation: 'fade' }} />
         <Stack.Screen name="result" options={{ gestureEnabled: false, animation: 'fade' }} />
         <Stack.Screen name="records" />
+        {/* 実機でのカメラ部品の確かめ専用（v0.2 Code Generation Step 5）。ホームからは案内しない。 */}
+        <Stack.Screen name="camera-probe" />
       </Stack.Protected>
     </Stack>
   );

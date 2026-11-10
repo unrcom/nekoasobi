@@ -1,8 +1,11 @@
 /**
- * S3 遊び画面 ＋ S4 飼い主メニュー（FR2.1〜FR2.7, FR3.1, FR3.2, FR3.4, FR4.1〜FR4.5, FR5.1, NFR1, NFR2）
+ * S3 遊び画面 ＋ S4 飼い主メニュー（FR2.1〜FR2.5, FR3.1〜FR3.4, FR4.1〜FR4.7, FR5.1〜FR5.3, NFR1, NFR2）
  * - 画面を暗くしない（expo-keep-awake）、始まった時点の向きで固定する
- * - 「α」でメニューを開く。「α」でない指の動きはネコのタッチとして数える
+ * - 「α」でメニューを開く。「α」でない指の動きはネコのタッチとして数える（FR5.1：タップ数、「α」は引く）
  * - 通信は使わない（通信が切れても遊びは止まらない）
+ * - カメラでネコ・人間を見分け、見ている間は自動で終わらせない（FR2）。カメラの許可を
+ *   始めた直後に聞く（FR3.1）。断られた・使えない端末では、今までどおりタッチだけで
+ *   遊べる（FR3.2、Constraints）。映像は画面に出さない（Assumption A4）
  */
 import { useKeepAwake } from 'expo-keep-awake';
 import { useRouter } from 'expo-router';
@@ -12,11 +15,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, BackHandler, StyleSheet, Text, View } from 'react-native';
 
 import type { StrokeEnd } from '../src/domain/alphaGesture';
+import { isLookDetectionStale, lookDetectionStateOf } from '../src/domain/lookDetection';
 import {
   catTouch,
   closeMenu,
   endByOwner,
   menuSecondsLeft,
+  observeLook,
   openMenu,
   outcomeOf,
   playedMs,
@@ -24,14 +29,17 @@ import {
   tick,
   type PlaySession,
 } from '../src/domain/playSession';
-import { createClientId } from '../src/domain/records';
+import { addHits, createClientId, type HitCounts } from '../src/domain/records';
 import { useApp } from '../src/state/AppProvider';
 import { setLatestResult } from '../src/state/resultStore';
+import { LookDetectionHost, type LookDetectionState } from '../src/ui/LookDetection';
 import { OwnerMenu } from '../src/ui/OwnerMenu';
 import { PlayField } from '../src/ui/PlayField';
 import { useHideNavigationBar } from '../src/ui/useHideNavigationBar';
 
 const TICK_MS = 250;
+/** カメラでの見分けを使うか。NFR1 の映像不送信は LookDetection.tsx 側で守られている。 */
+const CAMERA_ENABLED = true;
 
 function lockFor(orientation: ScreenOrientation.Orientation): ScreenOrientation.OrientationLock {
   switch (orientation) {
@@ -76,11 +84,21 @@ export default function PlayScreen() {
 
   const router = useRouter();
   const { settings } = useApp();
-  const [session, setSession] = useState<PlaySession>(() => startSession(Date.now(), settings.idleSeconds));
+  const [session, setSession] = useState<PlaySession>(() =>
+    startSession(Date.now(), settings.idleSeconds, {
+      cameraEnabled: CAMERA_ENABLED,
+      lookGraceSeconds: settings.lookGraceSeconds,
+    }),
+  );
   const sessionRef = useRef(session);
   const fingersDown = useRef(0);
   const finished = useRef(false);
   const [now, setNow] = useState(Date.now());
+  /** カメラの許可を断られたか（FR3.3：結果画面で「誰もいなかった」と区別する文を出す）。 */
+  const cameraPermissionDeniedRef = useRef(false);
+  /** 指が触れた回数（「α」は引く。FR5.1）と、獲物の種類ごとのヒット数（FR5.3）。 */
+  const tapCountRef = useRef(0);
+  const hitCountsRef = useRef<HitCounts>({});
 
   const finish = useCallback(
     (ended: PlaySession) => {
@@ -89,8 +107,19 @@ export default function PlayScreen() {
       const outcome = outcomeOf(ended);
       setLatestResult(
         outcome.recorded
-          ? { recorded: true, record: { clientId: createClientId(), playedAt: outcome.playedAt, durationMs: outcome.durationMs } }
-          : { recorded: false },
+          ? {
+              recorded: true,
+              record: {
+                clientId: createClientId(),
+                playedAt: outcome.playedAt,
+                durationMs: outcome.durationMs,
+                catDurationMs: outcome.catDurationMs,
+                humanDurationMs: outcome.humanDurationMs,
+                tapCount: tapCountRef.current,
+                hitCounts: hitCountsRef.current,
+              },
+            }
+          : { recorded: false, cameraPermissionDenied: cameraPermissionDeniedRef.current },
       );
       router.replace('/result');
     },
@@ -122,7 +151,8 @@ export default function PlayScreen() {
     (stroke: StrokeEnd) => {
       const current = sessionRef.current;
       if (stroke.isAlpha) {
-        // 「α」はネコのタッチに数えない。メニュー中・終了後の「α」は何もしない
+        // 「α」はネコのタッチに数えない。タップ数にも入れない（FR5.1：「α」は引く）。
+        // メニュー中・終了後の「α」は何もしない
         if (current.phase === 'waiting' || current.phase === 'playing') {
           const t = Date.now();
           setNow(t);
@@ -131,12 +161,25 @@ export default function PlayScreen() {
         }
         return;
       }
+      tapCountRef.current += 1; // 指が触れた回数（FR5.1）
       const first = stroke.points[0].t;
       const last = stroke.points[stroke.points.length - 1].t;
       update((s) => catTouch(catTouch(s, first), last));
     },
     [update],
   );
+
+  const handleHit = useCallback((hitKinds: string[]) => {
+    // 1 回のタッチで何匹に当たっても、種類ごとの回数として残す（FR5.2・FR5.3）
+    hitCountsRef.current = addHits(hitCountsRef.current, hitKinds);
+  }, []);
+
+  /**
+   * ネコが「映っている」だけ（見ていない）か（FR6.1・FR6.2）。「見ているか」が分からない
+   * 端末（カメラが使えない・FR1.2 で「見ている」に下げた端末）では undefined のままにし、
+   * PlayField に動きの変化を出させない（FR6.2）
+   */
+  const [catVisibleOnly, setCatVisibleOnly] = useState<boolean | undefined>(undefined);
 
   const menuOpen = session.phase === 'menu';
 
@@ -148,6 +191,20 @@ export default function PlayScreen() {
       <Text accessibilityRole="header" style={styles.srOnly} testID="play-sr-heading">
         遊び中
       </Text>
+      {/* カメラでの見分け（FR1〜FR3）。断られた・使えない端末では available/permission が
+          そのままで、観測が一度も来ないため、今までどおりタッチだけで遊べる（FR3.2） */}
+      <LookDetectionHost enabled={CAMERA_ENABLED}>
+        {(look) => (
+          <PlayLookBridge
+            look={look}
+            update={update}
+            onPermissionDenied={() => {
+              cameraPermissionDeniedRef.current = true;
+            }}
+            onCatVisibleOnlyChange={setCatVisibleOnly}
+          />
+        )}
+      </LookDetectionHost>
       <PlayField
         background={settings.background}
         soundOn={settings.soundOn}
@@ -156,6 +213,9 @@ export default function PlayScreen() {
         onActiveCountChange={(n) => {
           fingersDown.current = n;
         }}
+        onHit={handleHit}
+        catVisibleOnly={catVisibleOnly}
+        boredSeconds={settings.boredSeconds}
         hiddenFromAccessibility={menuOpen}
       />
       {menuOpen ? (
@@ -168,6 +228,71 @@ export default function PlayScreen() {
       ) : null}
     </View>
   );
+}
+
+/**
+ * LookDetectionHost から渡される見分け結果を、playSession の observeLook に反映する
+ * （FR1.1〜FR1.4, FR2.1〜FR2.5）。見た目は何も描かない。
+ *
+ * - 遊びが始まった直後にカメラの許可を聞く（FR3.1）。断られたら何もしない（FR3.2：
+ *   見分けなしと同じに動く。observeLook が呼ばれなければ、見分けなしのまま今までどおり
+ *   触らない時間で終わる）
+ * - 見分けの結果（lastResultAt・lastFrame）が更新されるたびに観測する。
+ *   isLookDetectionStale で 5 秒間結果が来なければ見分けなしにする（FR1.4・FR1.5）
+ */
+function PlayLookBridge({
+  look,
+  update,
+  onPermissionDenied,
+  onCatVisibleOnlyChange,
+}: {
+  look: LookDetectionState;
+  update: (next: (s: PlaySession) => PlaySession) => void;
+  onPermissionDenied: () => void;
+  /**
+   * ネコが「映っている」だけか（FR6.1）を伝える。「見ているか」が分からない端末
+   * （iOS 17 未満など、look.supported === false）や、見分けなしの間は undefined にする（FR6.2）。
+   */
+  onCatVisibleOnlyChange: (catVisibleOnly: boolean | undefined) => void;
+}) {
+  const requestedRef = useRef(false);
+
+  useEffect(() => {
+    if (!look.available || requestedRef.current) return;
+    requestedRef.current = true;
+    // ホームで「ネコを遊ばせる」を押した直後に聞く設計（FR3.1）。この画面が開いた直後がそれにあたる
+    look.requestPermission().catch((error) => console.warn('[play] camera permission request failed', error));
+  }, [look]);
+
+  useEffect(() => {
+    // 断られたら FR3.2（見分けなしと同じに動く）。結果画面に「誰もいなかった」と区別する
+    // 文を出すため（FR3.3）、拒否されたことを記録しておく
+    if (look.permission === 'denied') onPermissionDenied();
+  }, [look.permission, onPermissionDenied]);
+
+  const lastAppliedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (look.lastResultAt === null || look.lastResultAt === lastAppliedAt.current || look.lastFrame === null) return;
+    lastAppliedAt.current = look.lastResultAt;
+    const state = lookDetectionStateOf(look.lastFrame);
+    update((s) => observeLook(s, look.lastResultAt!, { cat: state.cat, human: state.human }));
+    // 「見ているか」が分からない端末（FR1.2 で下げた端末）では、この動きを出さない（FR6.2）
+    onCatVisibleOnlyChange(look.supported === false ? undefined : state.cat === 'visible');
+  }, [look, update, onCatVisibleOnlyChange]);
+
+  // 見分けなしの判定（FR1.4・FR1.5）：250ms ごとの tick とは別に、lastResultAt の有無で判定する
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const t = Date.now();
+      if (isLookDetectionStale(look.lastResultAt, t)) {
+        update((s) => observeLook(s, t, null));
+        onCatVisibleOnlyChange(undefined);
+      }
+    }, TICK_MS);
+    return () => clearInterval(timer);
+  }, [look.lastResultAt, update, onCatVisibleOnlyChange]);
+
+  return null;
 }
 
 const styles = StyleSheet.create({

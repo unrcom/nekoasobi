@@ -2,7 +2,7 @@ import { BIRD_JOINT_MOTION, type BirdAct, type BirdJointState } from '../../src/
 import { BIRD_MOTION, BIRD_SIZE } from '../../src/prey/kinds/bird';
 import { birdJointKind } from '../../src/prey/kinds/birdJoint';
 import { PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
-import type { World } from '../../src/prey/types';
+import { NO_BORED_MULTIPLIER, type World } from '../../src/prey/types';
 import { MOTION } from '../../src/ui/toyMotion';
 import { createWorld, pointWorld, stepWorld, touchWorld } from '../../src/prey/world';
 import { RECALL_TIER } from '../../src/prey/types';
@@ -123,7 +123,15 @@ describe('関節のある小鳥', () => {
   });
 
   it('keeps the latest finger position in the world for the birds to watch', () => {
-    const w: World = { agents: [], ripples: [], emptySince: null, lastNow: 0, pointer: null };
+    const w: World = {
+      agents: [],
+      ripples: [],
+      emptySince: null,
+      lastNow: 0,
+      pointer: null,
+      boredMultiplier: { ...NO_BORED_MULTIPLIER },
+      speedBoostUntil: 0,
+    };
     touchWorld(w, { x: 10, y: 20 }, tablet, 5);
     expect(w.pointer).toEqual({ x: 10, y: 20, at: 5 });
     pointWorld(w, { x: 30, y: 40 }, 9);

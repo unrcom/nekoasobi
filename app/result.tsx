@@ -1,6 +1,8 @@
 /**
- * S5 遊びの結果（FR3.3, FR4.4, FR5.2, FR5.3, FR7.1〜FR7.3, NFR1）
+ * S5 遊びの結果（FR3.3, FR3.4, FR4.1〜FR4.7, FR9.1, NFR1）
  * - 暗めの画面に、遊んだ時間と保存状態。一度も触られなかったら「今回は遊びませんでした」
+ * - カメラの許可を断られて記録できなかったときは、「誰もいなかった」（見分けなし）と
+ *   区別できる文と、設定から許可し直せる案内を出す（FR3.3・FR3.4）
  * - ボタンは置かない。「α」を描いたときだけホームに戻る。それ以外の触り方では何も起きない
  */
 import { useRouter } from 'expo-router';
@@ -63,6 +65,10 @@ export default function ResultScreen() {
   }
 
   const played = result?.recorded ? result.record.durationMs : null;
+  // カメラを使う遊びのときだけ、ネコ・人間の時間を分けて出す（FR9.1）
+  const catDurationMs = result?.recorded ? result.record.catDurationMs : undefined;
+  const humanDurationMs = result?.recorded ? result.record.humanDurationMs : undefined;
+  const hasSplitDuration = catDurationMs !== undefined || humanDurationMs !== undefined;
 
   return (
     <TouchSurface style={styles.root} onStrokeEnd={handleStroke} testID="result-screen">
@@ -73,15 +79,45 @@ export default function ResultScreen() {
           遊びが終わりました
         </Text>
         {result && !result.recorded ? (
-          <Text style={styles.message} testID="result-not-played">
-            今回は遊びませんでした
-          </Text>
+          result.cameraPermissionDenied ? (
+            <>
+              {/* FR3.3：「誰もいなかった」（見分けなし）と区別できる文にする */}
+              <Text style={styles.message} testID="result-camera-denied">
+                カメラの許可がなかったので、今回は時間を記録しませんでした
+              </Text>
+              <Text style={styles.hint} testID="result-camera-denied-hint">
+                端末の設定からいつでも許可できます
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.message} testID="result-not-played">
+              今回は遊びませんでした
+            </Text>
+          )
         ) : null}
         {played !== null ? (
           <>
             <Text style={styles.time} accessibilityLabel={`遊んだ時間 ${formatDurationSpoken(played)}`} testID="result-time">
               {formatDuration(played)}
             </Text>
+            {hasSplitDuration ? (
+              <View style={styles.splitRow} testID="result-split-duration">
+                <Text
+                  style={styles.splitText}
+                  accessibilityLabel={`ネコが見ていた時間 ${formatDurationSpoken(catDurationMs ?? 0)}`}
+                  testID="result-cat-duration"
+                >
+                  ネコ：{formatDuration(catDurationMs ?? 0)}
+                </Text>
+                <Text
+                  style={styles.splitText}
+                  accessibilityLabel={`人間が見ていた時間 ${formatDurationSpoken(humanDurationMs ?? 0)}`}
+                  testID="result-human-duration"
+                >
+                  人間：{formatDuration(humanDurationMs ?? 0)}
+                </Text>
+              </View>
+            ) : null}
             {status ? (
               <SaveStatus
                 status={status}
@@ -103,6 +139,8 @@ const styles = StyleSheet.create({
   content: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg },
   heading: { fontSize: fontSize.title, color: colors.resultText, fontWeight: '600' },
   time: { fontSize: fontSize.resultTime, color: colors.resultText, fontWeight: '300' },
+  splitRow: { flexDirection: 'row', gap: spacing.lg },
+  splitText: { fontSize: fontSize.body, color: colors.resultText },
   message: { fontSize: fontSize.body + 4, color: colors.resultText },
   hint: { fontSize: fontSize.caption, color: colors.resultText, marginTop: spacing.xl },
 });

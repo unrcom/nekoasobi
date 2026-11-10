@@ -88,7 +88,7 @@ describe('S3 遊び画面', () => {
     expect(mockRouter.replace).not.toHaveBeenCalled();
     await advance(1_250);
     expect(mockRouter.replace).toHaveBeenCalledWith('/result');
-    expect(getLatestResult()).toEqual({ recorded: false });
+    expect(getLatestResult()).toMatchObject({ recorded: false });
   });
 
   it('records the time from the first to the last cat touch when the owner ends the play (FR5.1, FR3.2)', async () => {

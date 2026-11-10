@@ -57,6 +57,26 @@ describe('S5 遊びの結果', () => {
     expect(await AsyncStorage.getItem(PENDING_STORAGE_KEY)).toBeNull();
   });
 
+  it('shows the cat and human watched time separately for a camera-driven session (FR9.1)', async () => {
+    setLatestResult({
+      recorded: true,
+      record: { ...record, catDurationMs: 500_000, humanDurationMs: 250_000 },
+    });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.getByTestId('result-cat-duration')).toHaveTextContent(/ネコ.*8分20秒/);
+    expect(screen.getByTestId('result-human-duration')).toHaveTextContent(/人間.*4分10秒/);
+  });
+
+  it('distinguishes a denied camera permission from "nobody was there" (FR3.3, FR3.4)', async () => {
+    setLatestResult({ recorded: false, cameraPermissionDenied: true });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.getByTestId('result-camera-denied')).toHaveTextContent(/カメラの許可がなかった/);
+    expect(screen.getByTestId('result-camera-denied-hint')).toHaveTextContent(/設定からいつでも許可できます/);
+    expect(screen.queryByTestId('result-not-played')).toBeNull();
+  });
+
   it('has no buttons; taps and strokes do nothing, only α returns home (FR3.3, NFR1)', async () => {
     setLatestResult({ recorded: false });
     await renderWithApp(<ResultScreen />, makeHarness());

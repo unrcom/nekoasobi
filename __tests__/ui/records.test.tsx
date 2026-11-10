@@ -11,7 +11,18 @@ import { mockRouter, resetRouter } from '../helpers/routerMock';
 jest.mock('expo-router', () => require('../helpers/routerMock'));
 
 function rec(id: string, day: number, durationMs: number, memo: string | null = null): PlayRecord {
-  return { id, playedAt: new Date(2026, 10, day, 20, 15).toISOString(), durationMs, memo, clientId: `c-${id}` };
+  return {
+    id,
+    playedAt: new Date(2026, 10, day, 20, 15).toISOString(),
+    durationMs,
+    catDurationMs: durationMs,
+    humanDurationMs: 0,
+    isLegacyRecord: false,
+    tapCount: 0,
+    hitCounts: {},
+    memo,
+    clientId: `c-${id}`,
+  };
 }
 
 const three = [rec('r3', 3, 750_000, 'ミケとトラ'), rec('r2', 2, 365_000), rec('r1', 1, 445_000)];
@@ -25,6 +36,19 @@ beforeEach(async () => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('S6 記録', () => {
+  it('marks a legacy (pre-v0.2) record and shows the cat/human split for a new one (FR9.1)', async () => {
+    const legacy: PlayRecord = { ...rec('legacy', 1, 300_000), isLegacyRecord: true, catDurationMs: 0, humanDurationMs: 0 };
+    const fresh: PlayRecord = { ...rec('fresh', 2, 300_000), catDurationMs: 200_000, humanDurationMs: 100_000 };
+    const h = makeHarness();
+    h.records.list.mockResolvedValue([fresh, legacy]);
+    await renderWithApp(<RecordsScreen />, h);
+
+    expect(await screen.findByTestId('records-legacy-legacy')).toHaveTextContent('前の版（触った時間）');
+    expect(screen.queryByTestId('records-split-legacy')).toBeNull();
+    expect(screen.getByTestId('records-split-fresh')).toHaveTextContent(/ネコ.*3分20秒.*人間.*1分40秒/);
+  });
+
+
   it('lists records newest first with the recent-3 average (FR6.1)', async () => {
     const h = makeHarness();
     h.records.list.mockResolvedValue([three[2], three[0], three[1]]); // 順不同で返っても新しい順に並べる

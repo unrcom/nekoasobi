@@ -16,6 +16,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import type { Point, StrokeEnd } from '../domain/alphaGesture';
 import { DEFAULT_SETTINGS, preyCountsKey, totalPrey, type Background, type PreyCounts } from '../data/settingsStore';
+import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
 import { PREY_KINDS } from '../prey/kinds';
 import { drawWorld } from '../prey/render/drawWorld';
@@ -32,6 +33,15 @@ type Props = {
   preyCounts?: PreyCounts;
   onStrokeEnd: (stroke: StrokeEnd) => void;
   onActiveCountChange?: (count: number) => void;
+  /** ヒット（当たり範囲内への1タッチ）があったとき、当たった種類（複数可）を渡す（FR5.2・FR5.3）。 */
+  onHit?: (hitKinds: string[]) => void;
+  /**
+   * ネコが「映っている」だけ（見ていない）状態か（FR6.1）。カメラが使えない・「見ているか」が
+   * 分からない端末では渡さない（undefined。FR6.2：この動きを出さない）
+   */
+  catVisibleOnly?: boolean;
+  /** 飽きてきたと決めるまでの長さ（秒。FR7.2）。catVisibleOnly が渡されたときだけ使う */
+  boredSeconds?: number;
   /** 飼い主メニューを開いている間は、読み上げの対象から外す */
   hiddenFromAccessibility?: boolean;
 };
@@ -68,6 +78,9 @@ export function PlayField({
   preyCounts = DEFAULT_SETTINGS.preyCounts,
   onStrokeEnd,
   onActiveCountChange,
+  onHit,
+  catVisibleOnly,
+  boredSeconds = 10,
   hiddenFromAccessibility = false,
 }: Props) {
   const { width, height } = useWindowDimensions();
@@ -102,15 +115,35 @@ export function PlayField({
     world.value = createWorld({ counts: countsRef.current, field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
   }, [world, countsKey]);
 
+  // ネコが「映っている」だけの継続時間（FR6.1・FR6.2）。catVisibleOnly が渡されない
+  // （undefined＝「見ているか」が分からない端末）間は、常に倍率なしのまま（FR6.2）
+  const catLookCapable = catVisibleOnly !== undefined;
+  const catLookCapableValue = useSharedValue(catLookCapable);
+  const boredomState = useSharedValue(INITIAL_BOREDOM_STATE);
+  const boredSecondsValue = useSharedValue(boredSeconds);
+  useEffect(() => {
+    catLookCapableValue.value = catLookCapable;
+  }, [catLookCapableValue, catLookCapable]);
+  useEffect(() => {
+    boredSecondsValue.value = boredSeconds;
+  }, [boredSecondsValue, boredSeconds]);
+  useEffect(() => {
+    if (!catLookCapable) return;
+    boredomState.value = observeBoredom(boredomState.value, Date.now(), catVisibleOnly === true);
+  }, [boredomState, catLookCapable, catVisibleOnly]);
+
   // 音は JS 側で鳴らす（UI スレッドからは合図だけを渡す）
   const soundsRef = useRef(sounds);
   soundsRef.current = sounds;
   const playCues = useCallback((cues: SoundCue[]) => {
     cues.forEach((c) => soundsRef.current.play(c.kind, c.cue));
   }, []);
+  const onHitRef = useRef(onHit);
+  onHitRef.current = onHit;
   const playTouch = useCallback((result: TouchResult) => {
     if (result.hit) soundsRef.current.playStartle();
     result.cues.forEach((c) => soundsRef.current.play(c.kind, c.cue));
+    if (result.hitKinds.length > 0) onHitRef.current?.(result.hitKinds);
   }, []);
 
   useFrameCallback(() => {
@@ -119,8 +152,10 @@ export function PlayField({
     const w = world.value;
     if (!w) return;
     const now = Date.now();
+    // ネコが「映っている」だけの継続時間に応じて、速さ・動く幅の倍率を更新する（FR6.1・FR6.2）
+    w.boredMultiplier = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
     const cues = stepWorld(w, field.value, now);
-    picture.value = drawWorld(w, colors.value, now, skipKinds.value);
+    picture.value = drawWorld(w, colors.value, now, skipKinds.value, field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);
   });
 

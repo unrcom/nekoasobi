@@ -5,7 +5,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { normalizeMemo, type NewRecord, type PlayRecord } from '../domain/records';
+import { normalizeMemo, type HitCounts, type NewRecord, type PlayRecord } from '../domain/records';
 import { isNetworkError } from './supabase';
 
 export type RecordErrorKind = 'network' | 'server';
@@ -27,17 +27,30 @@ type RecordRow = {
   user_id: string;
   played_at: string;
   duration_ms: number;
+  /** 0002_cat_human_duration.sql で追加。前の版の記録（migration 前に作られた行）には無い場合がある。 */
+  cat_duration_ms?: number | null;
+  human_duration_ms?: number | null;
+  /** 0003_tap_hit_counts.sql で追加。前の版の記録には無い場合がある（FR5.4）。 */
+  tap_count?: number | null;
+  hit_counts?: HitCounts | null;
   memo: string | null;
   client_id: string;
 };
 
-const COLUMNS = 'id, user_id, played_at, duration_ms, memo, client_id';
+const COLUMNS = 'id, user_id, played_at, duration_ms, cat_duration_ms, human_duration_ms, tap_count, hit_counts, memo, client_id';
 
 function toRecord(row: RecordRow): PlayRecord {
+  // cat_duration_ms・human_duration_ms が無い（null・undefined）行は、前の版（v0.1 以前）の記録（FR9.1）。
+  const isLegacyRecord = row.cat_duration_ms == null && row.human_duration_ms == null;
   return {
     id: row.id,
     playedAt: row.played_at,
     durationMs: row.duration_ms,
+    catDurationMs: row.cat_duration_ms ?? 0,
+    humanDurationMs: row.human_duration_ms ?? 0,
+    isLegacyRecord,
+    tapCount: row.tap_count ?? 0,
+    hitCounts: row.hit_counts ?? {},
     memo: row.memo,
     clientId: row.client_id,
   };
@@ -75,6 +88,18 @@ export function createRecordRepository(client: SupabaseClient): RecordRepository
       if (!Number.isInteger(record.durationMs) || record.durationMs < 0) {
         throw new RangeError(`invalid durationMs: ${record.durationMs}`);
       }
+      // v0.2 のアプリは、カメラを使わない遊び・カメラを断られた遊びでも、この2列を
+      // 必ず送る（使っていない・断られたときは 0）。NULL のままなのは、v0.1 以前の
+      // アプリが送った行（この2列を知らない）だけになる（前版判定の前提。FR9.1）。
+      const cameraColumns = {
+        cat_duration_ms: record.catDurationMs ?? 0,
+        human_duration_ms: record.humanDurationMs ?? 0,
+      };
+      // タップ・ヒットの記録は、渡されたときだけ送る（FR5.4：新しい項目を持たない記録も送れる）。
+      const tapHitColumns =
+        record.tapCount !== undefined || record.hitCounts !== undefined
+          ? { tap_count: record.tapCount ?? 0, hit_counts: record.hitCounts ?? {} }
+          : {};
       await call('save', () =>
         client.from('records').upsert(
           {
@@ -82,6 +107,8 @@ export function createRecordRepository(client: SupabaseClient): RecordRepository
             client_id: record.clientId,
             played_at: record.playedAt,
             duration_ms: record.durationMs,
+            ...cameraColumns,
+            ...tapHitColumns,
           },
           { onConflict: 'user_id,client_id', ignoreDuplicates: true },
         ),

@@ -170,6 +170,22 @@ export default function HomeScreen() {
           </View>
         </View>
 
+        {/* 実機でのカメラ部品の確かめ専用（v0.2 Code Generation Step 12・
+            Revision 2 Step 17）。__DEV__ は Release ビルドでは false になり、
+            実機確認用の Release ビルドでボタンが出なくなってしまうため、
+            src/ui/PlayField.tsx の EXPO_PUBLIC_FPS_METER と同じやり方
+            （ビルド時の環境変数）で出す。EXPO_PUBLIC_CAMERA_PROBE=1 を
+            付けてビルドしたときだけ出る（Metro のビルド時に文字列比較の
+            結果が定数折り込みされ、false 分岐は未使用コードとして除去される）。 */}
+        {process.env.EXPO_PUBLIC_CAMERA_PROBE === '1' ? (
+          <Button
+            label="カメラ部品の確かめ（開発用）"
+            onPress={() => router.push('/camera-probe')}
+            variant="link"
+            testID="home-camera-probe-button"
+          />
+        ) : null}
+
         {/* どのビルドが入っているかを、端末を見て分かるように（版はタグ、カッコの中はビルド番号） */}
         <Text style={styles.version} testID="home-version">
           {appVersionLabel()}

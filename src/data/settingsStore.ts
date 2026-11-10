@@ -13,6 +13,14 @@ export const IDLE_SECONDS_OPTIONS = [30, 60, 120, 300] as const;
 export type IdleSeconds = (typeof IDLE_SECONDS_OPTIONS)[number];
 export type Background = 'dark' | 'light';
 
+/** 途切れを見ていた時間に入れる長さ（秒。FR7.1）。初期は60秒。 */
+export const LOOK_GRACE_SECONDS_OPTIONS = [0, 30, 60, 300] as const;
+export type LookGraceSeconds = (typeof LOOK_GRACE_SECONDS_OPTIONS)[number];
+
+/** 飽きてきたと決めるまでの長さ（秒。FR7.2、FR6.1 の判定時間）。初期は10秒。 */
+export const BORED_SECONDS_OPTIONS = [10, 30, 60, 120] as const;
+export type BoredSeconds = (typeof BORED_SECONDS_OPTIONS)[number];
+
 /**
  * 獲物の種類ごとの数の決まり（FR5.1・FR5.3・FR5.5。実機で調整するときはここだけ変える）。
  * 種類ごとに perKindMin 匹から選べ、合計は totalMin〜totalMax 匹。最初の値は、どの種類も initialEach 匹。
@@ -110,11 +118,19 @@ function readPreyCounts(v: Record<string, unknown>): PreyCounts {
 }
 
 export type PlaySettings = {
+  /**
+   * 「自動で終わるまで」の秒数。カメラを使わないときは最後のタッチから、
+   * カメラを使うとき（カメラが使える端末）は「いなくなってから終わるまで」の意味になる（FR7.3）。
+   */
   idleSeconds: IdleSeconds;
   soundOn: boolean;
   background: Background;
   /** 獲物の種類ごとの数（FR5.1）。合計が遊び画面に出す獲物の数 */
   preyCounts: PreyCounts;
+  /** 途切れを見ていた時間に入れる長さ（秒。FR7.1）。 */
+  lookGraceSeconds: LookGraceSeconds;
+  /** 飽きてきたと決めるまでの長さ（秒。FR7.2）。ネコが「映っている」だけの状態が続いたときに獲物の動きを変える判定時間（FR6.1）。 */
+  boredSeconds: BoredSeconds;
 };
 
 export const DEFAULT_SETTINGS: PlaySettings = Object.freeze({
@@ -122,6 +138,8 @@ export const DEFAULT_SETTINGS: PlaySettings = Object.freeze({
   soundOn: true,
   background: 'dark',
   preyCounts: eachKind(PREY_COUNT.initialEach),
+  lookGraceSeconds: 60,
+  boredSeconds: 10,
 });
 
 export const SETTINGS_STORAGE_KEY = 'nekoui.settings.v1';
@@ -136,6 +154,14 @@ function isIdleSeconds(value: unknown): value is IdleSeconds {
   return IDLE_SECONDS_OPTIONS.includes(value as IdleSeconds);
 }
 
+function isLookGraceSeconds(value: unknown): value is LookGraceSeconds {
+  return LOOK_GRACE_SECONDS_OPTIONS.includes(value as LookGraceSeconds);
+}
+
+function isBoredSeconds(value: unknown): value is BoredSeconds {
+  return BORED_SECONDS_OPTIONS.includes(value as BoredSeconds);
+}
+
 /** 保存されていた値を確かめ、正しくない項目は初期値に戻す。 */
 export function parseSettings(raw: unknown): PlaySettings {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -143,6 +169,8 @@ export function parseSettings(raw: unknown): PlaySettings {
     idleSeconds: isIdleSeconds(v.idleSeconds) ? v.idleSeconds : DEFAULT_SETTINGS.idleSeconds,
     soundOn: typeof v.soundOn === 'boolean' ? v.soundOn : DEFAULT_SETTINGS.soundOn,
     background: v.background === 'light' || v.background === 'dark' ? v.background : DEFAULT_SETTINGS.background,
+    lookGraceSeconds: isLookGraceSeconds(v.lookGraceSeconds) ? v.lookGraceSeconds : DEFAULT_SETTINGS.lookGraceSeconds,
+    boredSeconds: isBoredSeconds(v.boredSeconds) ? v.boredSeconds : DEFAULT_SETTINGS.boredSeconds,
     // 範囲の外・読めない値は最初の値に戻す。前の版の「獲物の数」は種類ごとの数に直す（FR5.4）
     preyCounts: readPreyCounts(v),
   };

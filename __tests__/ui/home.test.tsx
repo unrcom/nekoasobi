@@ -49,7 +49,14 @@ describe('S2 ホーム', () => {
     await fireEvent.press(screen.getByTestId('settings-background-light'));
 
     await waitFor(async () =>
-      expect(await createSettingsStore().load()).toEqual({ idleSeconds: 120, soundOn: false, background: 'light', preyCounts: { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1 } }),
+      expect(await createSettingsStore().load()).toEqual({
+        idleSeconds: 120,
+        soundOn: false,
+        background: 'light',
+        preyCounts: { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1 },
+        lookGraceSeconds: 60,
+        boredSeconds: 10,
+      }),
     );
     expect(screen.getByTestId('settings-idle-120')).toHaveProp('accessibilityState', { checked: true });
     expect(screen.getByText('オフ')).toBeOnTheScreen();

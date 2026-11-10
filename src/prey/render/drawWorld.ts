@@ -19,8 +19,10 @@ export function colorOf(color: PreyColor, palette: ToyPalette): string {
 
 /**
  * 世界を描く。skipKinds の種類は描かない（Skia の上に重ねた表示で描いているもの）。
+ * world.boredMultiplier.size が 1 より大きいとき（FR6.1）は、画面の中心を基準に
+ * 拡大して描く（「大きく動かす」を、見た目の動く幅が広がって見える形で表す）。
  */
-export function drawWorld(world: World, palette: ToyPalette, now: number, skipKinds: readonly string[]): SkPicture {
+export function drawWorld(world: World, palette: ToyPalette, now: number, skipKinds: readonly string[], field?: { width: number; height: number }): SkPicture {
   'worklet';
   return createPicture((canvas) => {
     const stroke = Skia.Paint();
@@ -29,6 +31,17 @@ export function drawWorld(world: World, palette: ToyPalette, now: number, skipKi
     const fill = Skia.Paint();
     fill.setAntiAlias(true);
     fill.setStyle(PaintStyle.Fill);
+
+    const sizeMultiplier = world.boredMultiplier.size;
+    const scaling = sizeMultiplier !== 1 && field;
+    if (scaling) {
+      canvas.save();
+      const cx = field.width / 2;
+      const cy = field.height / 2;
+      canvas.translate(cx, cy);
+      canvas.scale(sizeMultiplier, sizeMultiplier);
+      canvas.translate(-cx, -cy);
+    }
 
     for (const a of world.agents) {
       if (skipKinds.includes(a.kind)) continue;
@@ -42,5 +55,7 @@ export function drawWorld(world: World, palette: ToyPalette, now: number, skipKi
       });
     }
     for (const r of world.ripples) drawRipple(canvas, r, colorOf(r.color, palette), now, stroke);
+
+    if (scaling) canvas.restore();
   });
 }

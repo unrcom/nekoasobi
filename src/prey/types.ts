@@ -140,7 +140,29 @@ export type World = {
   lastNow: number;
   /** いちばん新しい指の位置（指の方を見る獲物のため。まだ触られていなければ null） */
   pointer: Pointer | null;
+  /**
+   * ネコが「映っている」だけ（見ていない）の状態が続いたときの、速さ・動く幅の倍率
+   * （FR6.1。既定は 1＝倍率なし）。呼び出し側（PlayField.tsx）が、カメラの見分け結果に
+   * 応じて UI スレッドの World の値を直接書き換える。worklet（stepWorld・獲物の動きの部品）
+   * はこの値をそのまま読むだけで、カメラ・見分けには依存しない
+   */
+  boredMultiplier: BoredMultiplier;
+  /**
+   * 触ってから、逃げる速さ（紐・しっぽの移動速度）を 1.5 倍にする期限（ミリ秒。FR6.3）。
+   * この時刻を過ぎていなければ速さ 1.5 倍。カメラは使わない（touchWorld が now + 3 秒を設定する）
+   */
+  speedBoostUntil: number;
 };
 
-/** 触ったときの結果。hit は当たり範囲の中のものがあったか（「捕まえた」の音を鳴らす）。 */
-export type TouchResult = { hit: boolean; cues: SoundCue[] };
+/** 速さ・動く幅の倍率（FR6.1）。倍率なしのときは speed=1, size=1。 */
+export type BoredMultiplier = { speed: number; size: number };
+
+/** 倍率なし（FR6.1 が働いていないときの既定値）。 */
+export const NO_BORED_MULTIPLIER: BoredMultiplier = Object.freeze({ speed: 1, size: 1 });
+
+/**
+ * 触ったときの結果。hit は当たり範囲の中のものがあったか（「捕まえた」の音を鳴らす）。
+ * hitKinds は、当たった獲物の種類（kind）を、当たった数だけ並べたもの（FR5.3：種類ごとの
+ * ヒット数を残す。1 回のタッチで複数匹に当たったら、それぞれの種類が入る）。
+ */
+export type TouchResult = { hit: boolean; cues: SoundCue[]; hitKinds: string[] };

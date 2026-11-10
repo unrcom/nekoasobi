@@ -157,28 +157,43 @@ export default function RecordsScreen() {
             )}
           </View>
         }
-        renderItem={({ item }) => (
-          <View style={styles.row} testID={`records-item-${item.id}`}>
-            <View
-              style={styles.rowText}
-              accessible
-              accessibilityLabel={`${formatPlayedAtSpoken(item.playedAt)}、${formatDurationSpoken(item.durationMs)}${item.memo ? `、メモ ${item.memo}` : ''}`}
-            >
-              <View style={styles.rowTop}>
-                <Text style={styles.body}>{formatPlayedAt(item.playedAt)}</Text>
-                <Text style={[styles.body, styles.strong]}>{formatDuration(item.durationMs)}</Text>
+        renderItem={({ item }) => {
+          // FR9.1：前の版（v0.1 以前）の記録は「前の版（触った時間）」と分かる表示にする。
+          // 新しい記録はネコ・人間の時間を分けて出す
+          const legacyLabel = item.isLegacyRecord ? '前の版（触った時間）' : null;
+          const splitLabel = !item.isLegacyRecord ? `ネコ ${formatDuration(item.catDurationMs)}・人間 ${formatDuration(item.humanDurationMs)}` : null;
+          return (
+            <View style={styles.row} testID={`records-item-${item.id}`}>
+              <View
+                style={styles.rowText}
+                accessible
+                accessibilityLabel={`${formatPlayedAtSpoken(item.playedAt)}、${formatDurationSpoken(item.durationMs)}${legacyLabel ? `、${legacyLabel}` : ''}${item.memo ? `、メモ ${item.memo}` : ''}`}
+              >
+                <View style={styles.rowTop}>
+                  <Text style={styles.body}>{formatPlayedAt(item.playedAt)}</Text>
+                  <Text style={[styles.body, styles.strong]}>{formatDuration(item.durationMs)}</Text>
+                </View>
+                {legacyLabel ? (
+                  <Text style={styles.legacyLabel} testID={`records-legacy-${item.id}`}>
+                    {legacyLabel}
+                  </Text>
+                ) : (
+                  <Text style={styles.splitLabel} testID={`records-split-${item.id}`}>
+                    {splitLabel}
+                  </Text>
+                )}
+                <Text style={styles.memo}>{item.memo ? `メモ：${item.memo}` : 'メモを追加'}</Text>
               </View>
-              <Text style={styles.memo}>{item.memo ? `メモ：${item.memo}` : 'メモを追加'}</Text>
+              <Button
+                label="編集"
+                onPress={() => setEditing(item)}
+                variant="link"
+                testID={`records-edit-${item.id}`}
+                accessibilityHint="メモを編集します"
+              />
             </View>
-            <Button
-              label="編集"
-              onPress={() => setEditing(item)}
-              variant="link"
-              testID={`records-edit-${item.id}`}
-              accessibilityHint="メモを編集します"
-            />
-          </View>
-        )}
+          );
+        }}
       />
     );
   }
@@ -217,6 +232,8 @@ const styles = StyleSheet.create({
   rowText: { flex: 1 },
   rowTop: { flexDirection: 'row', justifyContent: 'space-between', paddingRight: spacing.md },
   memo: { fontSize: fontSize.caption + 1, color: colors.textMuted, marginTop: spacing.xs },
+  legacyLabel: { fontSize: fontSize.caption, color: colors.textMuted, marginTop: spacing.xs },
+  splitLabel: { fontSize: fontSize.caption, color: colors.textMuted, marginTop: spacing.xs },
   skeletonRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spacing.md },
   skeletonBlock: { height: 18, borderRadius: 4, backgroundColor: colors.surfaceAlt },
   scrim: { flex: 1, backgroundColor: colors.scrim, justifyContent: 'center', padding: spacing.lg },

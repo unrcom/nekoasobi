@@ -5,7 +5,7 @@ import type { NewRecord } from '../domain/records';
 
 export type SessionResult =
   | { recorded: true; record: NewRecord }
-  | { recorded: false };
+  | { recorded: false; cameraPermissionDenied?: boolean };
 
 let latest: SessionResult | null = null;
 

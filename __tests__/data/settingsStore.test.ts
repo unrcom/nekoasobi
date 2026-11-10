@@ -5,6 +5,7 @@ import {
   changePreyCount,
   createSettingsStore,
   DEFAULT_SETTINGS,
+  parseSettings,
   PREY_COUNT,
   PREY_COUNT_PRESETS,
   preyCountsKey,
@@ -24,21 +25,36 @@ afterEach(() => jest.restoreAllMocks());
 
 describe('settingsStore (FR4.2, FR2.6)', () => {
   it('starts with 30 seconds, sound on, a dark background and 5 prey', async () => {
-    expect(await createSettingsStore().load()).toEqual({ idleSeconds: 30, soundOn: true, background: 'dark', preyCounts: ONE_EACH });
+    expect(await createSettingsStore().load()).toEqual({
+      idleSeconds: 30,
+      soundOn: true,
+      background: 'dark',
+      preyCounts: ONE_EACH,
+      lookGraceSeconds: 60,
+      boredSeconds: 10,
+    });
     expect(DEFAULT_SETTINGS.idleSeconds).toBe(30);
   });
 
   it('keeps changed settings for the next play, even with a new store instance', async () => {
     const preyCounts = { string: 0, tail: 2, teaser: 0, mouse: 3, bird: 45 };
-    await createSettingsStore().save({ idleSeconds: 120, soundOn: false, background: 'light', preyCounts });
-    expect(await createSettingsStore().load()).toEqual({ idleSeconds: 120, soundOn: false, background: 'light', preyCounts });
+    const settings = { idleSeconds: 120, soundOn: false, background: 'light', preyCounts, lookGraceSeconds: 30, boredSeconds: 60 } as const;
+    await createSettingsStore().save(settings);
+    expect(await createSettingsStore().load()).toEqual(settings);
   });
 
   it('falls back to defaults for broken or unknown stored values', async () => {
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, '{not json');
     expect(await createSettingsStore().load()).toEqual(DEFAULT_SETTINGS);
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 45, soundOn: 'yes', background: 'light' }));
-    expect(await createSettingsStore().load()).toEqual({ idleSeconds: 30, soundOn: true, background: 'light', preyCounts: ONE_EACH });
+    expect(await createSettingsStore().load()).toEqual({
+      idleSeconds: 30,
+      soundOn: true,
+      background: 'light',
+      preyCounts: ONE_EACH,
+      lookGraceSeconds: 60,
+      boredSeconds: 10,
+    });
   });
 
   it('starts with 1 of each of the 5 kinds, and keeps the range in one place (FR5.3, FR5.5)', () => {
@@ -88,7 +104,14 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
     ['a list', [1, 1, 1, 1, 1]],
   ])('goes back to 1 of each kind when the stored counts have %s (FR5.4)', async (_label, preyCounts) => {
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 60, soundOn: true, background: 'dark', preyCounts }));
-    expect(await createSettingsStore().load()).toEqual({ idleSeconds: 60, soundOn: true, background: 'dark', preyCounts: ONE_EACH });
+    expect(await createSettingsStore().load()).toEqual({
+      idleSeconds: 60,
+      soundOn: true,
+      background: 'dark',
+      preyCounts: ONE_EACH,
+      lookGraceSeconds: 60,
+      boredSeconds: 10,
+    });
   });
 
   it('treats a kind that is not written as 0, and drops kinds that are not in the list (FR5.4)', async () => {
@@ -102,7 +125,14 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
     [50, { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10 }],
   ])('turns an old prey count of %s into the same split per kind (FR5.4)', async (preyCount, expected) => {
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 60, soundOn: true, background: 'dark', preyCount }));
-    expect(await createSettingsStore().load()).toEqual({ idleSeconds: 60, soundOn: true, background: 'dark', preyCounts: expected });
+    expect(await createSettingsStore().load()).toEqual({
+      idleSeconds: 60,
+      soundOn: true,
+      background: 'dark',
+      preyCounts: expected,
+      lookGraceSeconds: 60,
+      boredSeconds: 10,
+    });
   });
 
   it.each([
@@ -136,5 +166,19 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
       removeItem: jest.fn(async () => undefined),
     };
     await expect(createSettingsStore(failing).save(DEFAULT_SETTINGS)).rejects.toThrow('disk full');
+  });
+});
+
+describe('lookGraceSeconds and boredSeconds (FR7.1, FR7.2)', () => {
+  it('accepts one of the allowed values for the gap-counting length, 60s by default (FR7.1)', () => {
+    expect(parseSettings({}).lookGraceSeconds).toBe(60);
+    expect(parseSettings({ lookGraceSeconds: 300 }).lookGraceSeconds).toBe(300);
+    expect(parseSettings({ lookGraceSeconds: 45 }).lookGraceSeconds).toBe(60); // 一覧にない値は初期値に戻す
+  });
+
+  it('accepts one of the allowed values for the bored-judgement length, 10s by default (FR7.2)', () => {
+    expect(parseSettings({}).boredSeconds).toBe(10);
+    expect(parseSettings({ boredSeconds: 120 }).boredSeconds).toBe(120);
+    expect(parseSettings({ boredSeconds: 15 }).boredSeconds).toBe(10); // 一覧にない値は初期値に戻す
   });
 });

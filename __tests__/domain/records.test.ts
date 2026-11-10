@@ -1,4 +1,6 @@
 import {
+  addHit,
+  addHits,
   createClientId,
   formatDuration,
   formatPlayedAt,
@@ -10,10 +12,18 @@ import {
 } from '../../src/domain/records';
 
 function makeRecord(overrides: Partial<PlayRecord>): PlayRecord {
+  const durationMs = overrides.durationMs ?? 60_000;
   return {
     id: 'r1',
     playedAt: new Date(2026, 10, 1, 21, 40).toISOString(),
-    durationMs: 60_000,
+    durationMs,
+    // 既定ではカメラを使う新しい記録とみなし、ネコの時間 = durationMs にする
+    // （recentAverageMs のテストが catDurationMs を基準に動くため）
+    catDurationMs: durationMs,
+    humanDurationMs: 0,
+    isLegacyRecord: false,
+    tapCount: 0,
+    hitCounts: {},
     memo: null,
     clientId: 'c1',
     ...overrides,
@@ -85,5 +95,14 @@ describe('memo and client id', () => {
   it('creates distinct client ids', () => {
     const ids = new Set(Array.from({ length: 50 }, () => createClientId(1000)));
     expect(ids.size).toBe(50);
+  });
+});
+
+describe('hit counts (FR5.2, FR5.3)', () => {
+  it('counts one hit per kind, and one touch hitting two kinds adds both (FR5.3)', () => {
+    let counts = addHit({}, 'teaser');
+    counts = addHit(counts, 'teaser');
+    counts = addHits(counts, ['mouse', 'string']); // 1回のタッチで2匹に当たった
+    expect(counts).toEqual({ teaser: 2, mouse: 1, string: 1 });
   });
 });

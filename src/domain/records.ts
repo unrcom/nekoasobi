@@ -1,15 +1,31 @@
 /**
- * 遊びの記録の形と、表示用の計算（FR5.2, FR5.3, FR6.1）。
+ * 遊びの記録の形と、表示用の計算（FR4.1, FR5.1〜FR5.4, FR9.1, FR9.2）。
  * 外部への依存はない純粋な関数だけを置く。
  */
+
+/** 獲物の種類（kind）ごとのヒット数。キーは src/prey/kinds の定義の id。 */
+export type HitCounts = Readonly<Record<string, number>>;
 
 /** サーバーに保存された記録（1回の遊び = 1件）。 */
 export type PlayRecord = {
   id: string;
   /** 遊んだ日時（ISO 8601）。ネコが最初に触った時刻。 */
   playedAt: string;
-  /** 遊んだ時間（ミリ秒）。最初〜最後のタッチ。 */
+  /**
+   * 遊んだ時間（ミリ秒）。カメラを使う遊びでは catDurationMs + humanDurationMs
+   * （FR4.1）。カメラを使わない遊び・前の版の記録では、最初〜最後のタッチの時間。
+   */
   durationMs: number;
+  /** ネコが見ていた時間（ミリ秒。FR4.1・FR9.1）。前の版の記録（duration_ms のみ）は 0。 */
+  catDurationMs: number;
+  /** 人間が見ていた時間（ミリ秒。FR4.1・FR9.1）。前の版の記録（duration_ms のみ）は 0。 */
+  humanDurationMs: number;
+  /** FR9.1：前の版（v0.1 以前）の記録か。cat_duration_ms・human_duration_ms の列を持たず、duration_ms だけの行。 */
+  isLegacyRecord: boolean;
+  /** 指が触れた回数（「α」は引く。FR5.1）。前の版の記録（tap_count 列が無い）は 0。 */
+  tapCount: number;
+  /** 獲物の種類ごとのヒット数（FR5.3）。前の版の記録（hit_counts 列が無い）は空。 */
+  hitCounts: HitCounts;
   memo: string | null;
   /** 端末側で作る番号。二重送信を防ぐ。 */
   clientId: string;
@@ -20,7 +36,23 @@ export type NewRecord = {
   clientId: string;
   playedAt: string;
   durationMs: number;
+  /** カメラを使う遊びのときだけ入る（FR4.1）。カメラを使わない遊びでは undefined（v0.1 互換）。 */
+  catDurationMs?: number;
+  humanDurationMs?: number;
+  /** タップ・ヒットの記録（FR5.1〜FR5.3）。前の版と同じ送り方を保つため、どちらも省略できる（FR5.4）。 */
+  tapCount?: number;
+  hitCounts?: HitCounts;
 };
+
+/** 種類ごとのヒット数に 1 件加える（新しい配列を返す。既存の値を変更しない）。 */
+export function addHit(counts: HitCounts, kind: string): HitCounts {
+  return { ...counts, [kind]: (counts[kind] ?? 0) + 1 };
+}
+
+/** 1 回のタッチで当たった種類（複数可）を、まとめて種類ごとのヒット数に加える。 */
+export function addHits(counts: HitCounts, kinds: readonly string[]): HitCounts {
+  return kinds.reduce((acc, kind) => addHit(acc, kind), counts);
+}
 
 export const MEMO_MAX_LENGTH = 200;
 export const RECENT_AVERAGE_COUNT = 3;
@@ -33,13 +65,15 @@ export function sortNewestFirst(records: readonly PlayRecord[]): PlayRecord[] {
 }
 
 /**
- * 直近3回の遊んだ時間の平均（ミリ秒、四捨五入）。
- * 3件に満たないときは null（画面では「3回遊ぶと平均が表示されます」）。
+ * 直近3回の遊んだ時間の平均（ミリ秒、四捨五入）。新しい記録のネコの時間だけで出す（FR9.2）。
+ * 前の版の記録（isLegacyRecord）と、ネコの時間が 0 の記録は、一覧には残すが平均には入れない。
+ * 対象が3件に満たないときは null（画面では「3回遊ぶと平均が表示されます」）。
  */
 export function recentAverageMs(records: readonly PlayRecord[]): number | null {
-  if (records.length < RECENT_AVERAGE_COUNT) return null;
-  const recent = sortNewestFirst(records).slice(0, RECENT_AVERAGE_COUNT);
-  const total = recent.reduce((sum, r) => sum + r.durationMs, 0);
+  const eligible = sortNewestFirst(records).filter((r) => !r.isLegacyRecord && r.catDurationMs > 0);
+  if (eligible.length < RECENT_AVERAGE_COUNT) return null;
+  const recent = eligible.slice(0, RECENT_AVERAGE_COUNT);
+  const total = recent.reduce((sum, r) => sum + r.catDurationMs, 0);
   return Math.round(total / RECENT_AVERAGE_COUNT);
 }
 

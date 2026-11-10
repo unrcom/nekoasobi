@@ -102,8 +102,10 @@ describe('獲物の世界 (FR1.1〜FR1.3, FR4.2〜FR4.5)', () => {
     expect(teaser.caughtUntil).toBe(1_000 + MOTION.catchMs);
     expect(w.ripples).toEqual([{ x: tip.x, y: tip.y, start: 1_000, color: PREY_COLORS.teaser }]);
 
-    // 0.4 秒の間はその場で止まり、過ぎたら引っ込み始める
+    // 0.4 秒の間はその場で止まり、過ぎたら引っ込み始める（FR6.3 の速さ 1.5 倍の影響を受けない
+    // 速度を見るため、ここでは触ったことによる speedBoostUntil をリセットする）
     w.lastNow = 1_000;
+    w.speedBoostUntil = 0;
     let now = run(w, tablet, 1_000, 384, rand);
     expect(teaser.points[0]).toEqual(tip);
     now = run(w, tablet, now, 200, rand);
@@ -115,12 +117,42 @@ describe('獲物の世界 (FR1.1〜FR1.3, FR4.2〜FR4.5)', () => {
     expect(w.ripples).toHaveLength(0);
   });
 
+  it('boosts the travel speed by 1.5x for 3 seconds after a touch, regardless of the camera (FR6.3)', () => {
+    const rand = () => 0.5;
+    const w = createWorld({ counts: evenly(5), field: tablet, isTablet: true, now: 0, rand });
+    expect(w.speedBoostUntil).toBe(0);
+
+    touchWorld(w, { x: 5, y: 5 }, tablet, 1_000, rand); // 何もない所でも、触ったことには変わりない
+    expect(w.speedBoostUntil).toBe(1_000 + 3_000);
+
+    // 速さの倍率が dt に乗る。lastNow を直接合わせ、dt=1秒ちょうどのときの速度上昇を確かめる
+    w.lastNow = 1_000;
+    const before = JSON.stringify(w.agents.map((a) => a.state));
+    const after = createWorld({ counts: evenly(5), field: tablet, isTablet: true, now: 0, rand });
+    after.lastNow = 1_000;
+    after.speedBoostUntil = 0; // ブーストなしの対照群
+    stepWorld(w, tablet, 2_000, rand); // dt = 1.5 秒ぶん進む（1秒 × 1.5倍）
+    stepWorld(after, tablet, 2_000, rand); // dt = 1 秒ぶん進む
+    expect(JSON.stringify(w.agents.map((a) => a.state))).not.toBe(before);
+    expect(JSON.stringify(w.agents.map((a) => a.state))).not.toBe(JSON.stringify(after.agents.map((a) => a.state)));
+  });
+
+  it('reports the kind of a touched prey in hitKinds, for per-kind hit counts (FR5.3)', () => {
+    const rand = () => 0.5;
+    const w = createWorld({ counts: evenly(5), field: tablet, isTablet: true, now: 0, rand });
+    const teaserAgent = ofKind(w, 'teaser')[0];
+    const tip = { ...toyOf(teaserAgent).points[0] };
+
+    const result = touchWorld(w, tip, tablet, 1_000, rand);
+    expect(result.hitKinds).toEqual(['teaser']);
+  });
+
   it('does nothing when the touch is where no prey is (FR4.2)', () => {
     const rand = () => 0.5;
     const w = createWorld({ counts: evenly(5), field: tablet, isTablet: true, now: 0, rand });
     const before = JSON.stringify(w.agents);
     const result = touchWorld(w, { x: 5, y: 5 }, tablet, 1_000, rand);
-    expect(result).toEqual({ hit: false, cues: [] });
+    expect(result).toEqual({ hit: false, cues: [], hitKinds: [] });
     expect(w.ripples).toHaveLength(0);
     expect(JSON.stringify(w.agents)).toBe(before);
   });

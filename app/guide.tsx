@@ -1,6 +1,7 @@
 /**
- * S2a 遊ぶ前の案内（FR3.1、RF-Q1）
+ * S2a 遊ぶ前の案内（FR3.1, FR8.1、RF-Q1）
  * 「α」の描き方を線が描かれていく動きで見せ、5秒数えてから遊び画面へ。「すぐ始める」で待たずに入る。
+ * 端末の置き方は、床置き・立てかけのどちらでもよいと分かる文言にする（FR8.1。カメラで見分けるため）。
  */
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
@@ -109,7 +110,10 @@ export default function GuideScreen() {
         <Heading testID="guide-heading">遊ぶ前に</Heading>
         <Text style={styles.body}>遊び中に終えるときは、画面に指で「α」を描いてください</Text>
         <AlphaDrawing />
-        <Text style={styles.body}>端末を床に置いてください。</Text>
+        {/* FR8.1：カメラで見分けるので、床置き・立てかけのどちらでもよい */}
+        <Text style={styles.body} testID="guide-placement">
+          端末は、床に置いても、立てかけても、どちらでも遊べます。カメラでネコを見分けます。
+        </Text>
         <View style={styles.row}>
           <Text style={styles.body} accessibilityLiveRegion="polite" testID="guide-countdown">
             {secondsLeft} 秒後に始まります
