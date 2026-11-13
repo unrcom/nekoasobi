@@ -16,9 +16,10 @@
  *   react-native-vision-camera v5 の契約）を取得し、frame.orientation・
  *   frame.isMirrored も合わせて、scheduleOnRN で JS スレッドに渡して、
  *   modules/look-detector/（Expo Local Module、Vision 呼び出し）を非同期に呼ぶ。
- *   ネイティブバッファ（nativeBuffer）は、この検出が終わる（Promise が解決・
- *   失敗する）まで release() しない（Step 19）。間引いて使わなかったフレームは
- *   即座に dispose する。
+ *   箱の番号（+1 retain）を取り出したら、その場で frame.dispose() し、番号の文字列
+ *   だけを渡す。箱は Swift 側（LookDetector.detect）が takeRetainedValue で引き取って
+ *   返す（build 6 の実機で、15 コマほどでカメラが止まったための直し）。
+ *   間引いて使わなかったフレームは、箱を取り出さずに即座に dispose する。
  *   結果は src/domain/lookDetection.ts の LookDetectionFrame の形に変換し、
  *   lookDetectionStateOf にかけて画面に表示する。
  *
@@ -82,6 +83,8 @@ const TICK_MS = 500;
  * 推論は重いので間引く。この値は試作値であり、実機の滑らかさを見て調整する前提
  * （NFR2 は本実装の対象。この確かめ段階では対象外）。
  */
+/** 見分けがこの長さ（ミリ秒）返らなければ、詰まったとみなして次のコマを頼む。 */
+const IN_FLIGHT_TIMEOUT_MS = 5_000;
 const DETECTION_INTERVAL_MS = 500;
 
 type VisionCameraModule = {
@@ -91,7 +94,7 @@ type VisionCameraModule = {
   VisionCamera?: { requestCameraPermission?: () => Promise<boolean> };
 };
 
-type NativeBuffer = { pointer: { toString(): string }; release: () => void };
+type NativeBuffer = { pointer: { toString(): string } };
 
 type NativeFrame = {
   hasNativeBuffer: boolean;
@@ -200,7 +203,6 @@ function CameraProbeReady({ visionCamera, scheduleOnRN }: { visionCamera: Vision
   const device = visionCamera.useCameraDevice('front');
 
   const lastResultAtRef = useRef<number | null>(null);
-  const inFlightRef = useRef(false);
   const [result, setResult] = useState<LookDetectionNativeResult | null>(null);
   const [detectorError, setDetectorError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -211,6 +213,15 @@ function CameraProbeReady({ visionCamera, scheduleOnRN }: { visionCamera: Vision
   // 書き換えた通常の JS オブジェクトの値が JS スレッド側に同期される保証がないと
   // 確認したため）。
   const lastFrameAt = useSharedValue(0);
+  /** 見分けを頼んでいる最中か（頼んだ時刻。0 なら頼んでいない）。src/ui/LookDetection.tsx と同じ作り。 */
+  const inFlightSince = useSharedValue(0);
+  // ネイティブの LookDetector が無いときは、箱を取り出さない（取り出すと返せなくなる）
+  const detectorReady = useSharedValue(isLookDetectorAvailable());
+  useEffect(() => {
+    if (!isLookDetectorAvailable()) {
+      setDetectorError('LookDetector（ネイティブモジュール）が見つかりません（ios/ への組み込み手順は code-summary.md 参照）');
+    }
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
@@ -219,66 +230,33 @@ function CameraProbeReady({ visionCamera, scheduleOnRN }: { visionCamera: Vision
 
   /**
    * modules/look-detector を呼び、Vision の検出結果を state に反映する。
-   * worklet から scheduleOnRN で呼ばれるため、JS スレッドで実行される
-   * 通常の async 関数でよい。呼び出し中（inFlightRef）は新しい呼び出しを
-   * 間引く（検出が追いつかないほど速くフレームが来た場合に、呼び出しが
-   * 積み重なるのを防ぐ）。
-   *
-   * ネイティブバッファ（nativeBuffer）の release・frame の dispose は、
-   * この検出が終わる（成功・失敗いずれでも）まで呼ばず、必ず finally で
-   * 呼ぶ（Revision 2・Step 19。見分けの Promise が解決・失敗する前に
-   * バッファを手放さない。かつ、どの分岐でも必ず呼ばれるのでリークしない）。
-   *
-   * nativeBuffer・frame は Nitro HybridObject（react-native-nitro-modules）
-   * であり、スレッドをまたいでネイティブ参照を共有するための契約を持つ
-   * オブジェクトなので、ポインタ文字列と違って、オブジェクトそのものを
-   * scheduleOnRN の引数としてそのまま渡す（worklet → JS スレッド）。
-   * release()・dispose() は参照さえあればどちらのスレッドからでも呼べる
-   * 通常のメソッド呼び出しであるため、JS スレッド側（この関数の finally）で
-   * 呼んでよい。
+   * 箱の返し方は src/ui/LookDetection.tsx と同じ（build 6 の実機で、15 コマほどで
+   * カメラが止まったための直し）：worklet で箱の番号（+1 retain）を取り出したら
+   * その場で frame.dispose() し、番号の文字列だけを JS スレッドへ渡す。Swift 側
+   * （LookDetector.detect）が takeRetainedValue で引き取って返すので、ここでは
+   * release() しない。NativeBuffer・Frame そのものを JS スレッドへ渡すと写しになり、
+   * release()・dispose() が元の箱に届かなかった。
    */
-  const detectFromFrameRef = useRef(
-    async (pointerString: string, orientation: string, isMirrored: boolean, nativeBuffer: NativeBuffer, frame: NativeFrame) => {
-      if (inFlightRef.current) {
-        nativeBuffer.release();
-        frame.dispose();
-        return;
-      }
-      if (!isLookDetectorAvailable()) {
-        setDetectorError('LookDetector（ネイティブモジュール）が見つかりません（ios/ への組み込み手順は code-summary.md 参照）');
-        nativeBuffer.release();
-        frame.dispose();
-        return;
-      }
-      inFlightRef.current = true;
-      try {
-        const nativeResult = await detectLook(pointerString, orientation, isMirrored);
-        lastResultAtRef.current = Date.now();
-        setResult(nativeResult);
-        setDetectorError(null);
-      } catch (error) {
-        // 検出の失敗（Vision のエラー・ポインタ不正など）は、見分けなし表示に
-        // 倒す（lastResultAtRef を更新しないので、isLookDetectionStale が
-        // やがて「見分けなし」にする）。エラー自体は画面にも出し、
-        // 実機確認の記録（camera-probe-findings.md）で扱えるようにする。
-        console.warn('[camera-probe] LookDetector.detect に失敗しました', error);
-        setDetectorError('見分けの処理に失敗しました（詳しくは camera-probe-findings.md 参照）');
-      } finally {
-        inFlightRef.current = false;
-        // 検出が終わった（成功・失敗いずれでも）ので、ここでネイティブバッファを
-        // 手放す（Step 19。間引かれて使われなかったフレームは、呼び出し元
-        // の onFrame worklet が即座に dispose するため、ここには来ない）。
-        nativeBuffer.release();
-        frame.dispose();
-      }
-    },
-  );
+  const detectFromFrameRef = useRef(async (pointerString: string, orientation: string, isMirrored: boolean) => {
+    try {
+      const nativeResult = await detectLook(pointerString, orientation, isMirrored);
+      lastResultAtRef.current = Date.now();
+      setResult(nativeResult);
+      setDetectorError(null);
+    } catch (error) {
+      // 検出の失敗は、見分けなし表示に倒す（lastResultAtRef を更新しないので、
+      // isLookDetectionStale がやがて「見分けなし」にする）。エラー自体は画面にも出す。
+      console.warn('[camera-probe] LookDetector.detect に失敗しました', error);
+      setDetectorError('見分けの処理に失敗しました（詳しくは camera-probe-findings.md 参照）');
+    } finally {
+      inFlightSince.value = 0;
+    }
+  });
 
   const detectOnJS = useMemo(
-    () =>
-      (pointerString: string, orientation: string, isMirrored: boolean, nativeBuffer: NativeBuffer, frame: NativeFrame) => {
-        void detectFromFrameRef.current(pointerString, orientation, isMirrored, nativeBuffer, frame);
-      },
+    () => (pointerString: string, orientation: string, isMirrored: boolean) => {
+      void detectFromFrameRef.current(pointerString, orientation, isMirrored);
+    },
     [],
   );
 
@@ -286,29 +264,20 @@ function CameraProbeReady({ visionCamera, scheduleOnRN }: { visionCamera: Vision
     onFrame(frame) {
       'worklet';
       const nowMs = Date.now();
-      if (nowMs - lastFrameAt.value < DETECTION_INTERVAL_MS) {
-        // 間引いたフレームはネイティブバッファを取得していないので、
-        // そのまま即座に dispose してよい（Revision 2・Step 19）。
+      const busy = inFlightSince.value !== 0 && nowMs - inFlightSince.value < IN_FLIGHT_TIMEOUT_MS;
+      if (!detectorReady.value || busy || nowMs - lastFrameAt.value < DETECTION_INTERVAL_MS || !frame.hasNativeBuffer) {
         frame.dispose();
         return;
       }
       lastFrameAt.value = nowMs;
-
-      if (!frame.hasNativeBuffer) {
-        frame.dispose();
-        return;
-      }
+      inFlightSince.value = nowMs;
       const nativeBuffer = frame.getNativeBuffer();
-      // pointer は bigint（UInt64）。JS ブリッジの精度劣化を避けるため
-      // 文字列化してから JS スレッドへ渡す（modules/look-detector/ios/
-      // LookDetector.swift 側のコメント参照）。
+      // pointer は bigint（UInt64）。精度が落ちないよう文字列にして渡す
       const pointerString = nativeBuffer.pointer.toString();
       const orientation = frame.orientation;
       const isMirrored = frame.isMirrored;
-      // nativeBuffer・frame への参照はそのまま JS スレッドへ渡す。検出が
-      // 終わるまで release()・dispose() は呼ばない（Step 19。detectOnJS →
-      // detectFromFrameRef.current の finally で、検出完了後に呼ばれる）。
-      scheduleOnRN(detectOnJS, pointerString, orientation, isMirrored, nativeBuffer, frame);
+      frame.dispose();
+      scheduleOnRN(detectOnJS, pointerString, orientation, isMirrored);
     },
   });
 

@@ -35,9 +35,13 @@ import { detect as detectLook, isLookDetectorAvailable, type LookDetectionNative
 /** 検出をかける間隔（ミリ秒）。camera-probe.tsx と同じ試作値（NFR2 は実機で調整）。 */
 const DETECTION_INTERVAL_MS = 500;
 
+/** 見分けがこの長さ（ミリ秒）返らなければ、詰まったとみなして次のコマを頼む。 */
+const IN_FLIGHT_TIMEOUT_MS = 5_000;
+
 export type CameraPermissionState = 'unknown' | 'granted' | 'denied';
 
-type NativeBuffer = { pointer: { toString(): string }; release: () => void };
+/** 箱の番号（+1 retain）。返すのは Swift 側（LookDetector.detect）なので、release は使わない。 */
+type NativeBuffer = { pointer: { toString(): string } };
 
 type NativeFrame = {
   hasNativeBuffer: boolean;
@@ -93,7 +97,26 @@ export type LookDetectionState = {
   lastFrame: LookDetectionFrame | null;
   /** この端末で見分けができるか（iOS 17 未満などは false。FR1.2）。不明なら null。 */
   supported: boolean | null;
+  /** 実機で結線を確かめるための数（確かめ用のビルドで遊び画面の隅に出す）。 */
+  debug: LookDetectionDebug;
 };
+
+/** 実機で「どこで止まっているか」を見るための数。映像や顔の値は含まない（NFR1）。 */
+export type LookDetectionDebug = {
+  /** 前のカメラが見つかったか */
+  deviceFound: boolean;
+  /** カメラからコマが届いた数（間引く前） */
+  framesSeen: number;
+  /** 見分けを頼んで、結果が返った数 */
+  detectCount: number;
+  /** 見分けで誤りになった数と、最後の誤りの文 */
+  errorCount: number;
+  lastError: string | null;
+};
+
+const INITIAL_DEBUG: LookDetectionDebug = { deviceFound: false, framesSeen: 0, detectCount: 0, errorCount: 0, lastError: null };
+
+type StatePatch = Partial<Pick<LookDetectionState, 'lastResultAt' | 'lastFrame' | 'supported'>> & { debug?: Partial<LookDetectionDebug> };
 
 const UNAVAILABLE_STATE: LookDetectionState = {
   available: false,
@@ -102,6 +125,7 @@ const UNAVAILABLE_STATE: LookDetectionState = {
   lastResultAt: null,
   lastFrame: null,
   supported: null,
+  debug: INITIAL_DEBUG,
 };
 
 /**
@@ -117,65 +141,91 @@ function LookDetectionActive({
   visionCamera: VisionCameraModule;
   scheduleOnRN: ScheduleOnRN;
   permission: CameraPermissionState;
-  onState: (state: Partial<Pick<LookDetectionState, 'lastResultAt' | 'lastFrame' | 'supported'>>) => void;
+  onState: (state: StatePatch) => void;
 }) {
   const device = visionCamera.useCameraDevice('front');
   const ready = permission === 'granted' && device != null;
 
   const lastFrameAt = useSharedValue(0);
-  const inFlightRef = useRef(false);
+  const framesSeen = useSharedValue(0);
+  /**
+   * 見分けを頼んでいる最中か（頼んだ時刻。0 なら頼んでいない）。worklet（カメラ側）と
+   * JS スレッドの両方から読み書きするので shared value にする。見分け中は新しいコマの
+   * 箱を取り出さない（取り出した箱は、必ず LookDetector.detect に渡して Swift 側で返す）。
+   */
+  const inFlightSince = useSharedValue(0);
+  const detectCountRef = useRef(0);
+  const errorCountRef = useRef(0);
   // onState は毎レンダー新しい参照になりうるので、ref 経由で常に最新のものを呼ぶ
   // （detectFromFrameRef 自体は worklet から scheduleOnRN 経由で呼ばれる固定の関数）
   const onStateRef = useRef(onState);
   onStateRef.current = onState;
 
-  const detectFromFrameRef = useRef(
-    async (pointerString: string, orientation: string, isMirrored: boolean, nativeBuffer: NativeBuffer, frame: NativeFrame) => {
-      if (inFlightRef.current || !isLookDetectorAvailable()) {
-        nativeBuffer.release();
-        frame.dispose();
-        return;
-      }
-      inFlightRef.current = true;
-      try {
-        const result: LookDetectionNativeResult = await detectLook(pointerString, orientation, isMirrored);
-        onStateRef.current({ supported: result.supported, lastResultAt: Date.now(), lastFrame: { cat: result.cat, human: result.human } });
-      } catch (error) {
-        console.warn('[LookDetection] LookDetector.detect に失敗しました', error);
-      } finally {
-        inFlightRef.current = false;
-        nativeBuffer.release();
-        frame.dispose();
-      }
-    },
-  );
+  /**
+   * 箱の返し方（build 6 の実機で、15 コマほどでカメラが止まったための直し）：
+   * - worklet の中で、frame.getNativeBuffer() で箱の番号（+1 retain）を取り出したら、
+   *   その場で frame.dispose() する。NativeBuffer・Frame そのものは JS スレッドに渡さない
+   *   （渡すと写しになり、release()・dispose() が元の箱に届かなかった）
+   * - 番号の文字列だけを JS スレッドへ渡し、必ず LookDetector.detect に渡す。Swift 側が
+   *   takeRetainedValue で引き取り、検出が終わると返す（呼び出し側は release() しない）
+   */
+  const detectFromFrameRef = useRef(async (pointerString: string, orientation: string, isMirrored: boolean) => {
+    try {
+      const result: LookDetectionNativeResult = await detectLook(pointerString, orientation, isMirrored);
+      detectCountRef.current += 1;
+      onStateRef.current({
+        supported: result.supported,
+        lastResultAt: Date.now(),
+        lastFrame: { cat: result.cat, human: result.human },
+        debug: { detectCount: detectCountRef.current },
+      });
+    } catch (error) {
+      console.warn('[LookDetection] LookDetector.detect に失敗しました', error);
+      errorCountRef.current += 1;
+      onStateRef.current({ debug: { errorCount: errorCountRef.current, lastError: String(error) } });
+    } finally {
+      inFlightSince.value = 0;
+    }
+  });
 
   const detectOnJS = useMemo(
-    () =>
-      (pointerString: string, orientation: string, isMirrored: boolean, nativeBuffer: NativeBuffer, frame: NativeFrame) => {
-        void detectFromFrameRef.current(pointerString, orientation, isMirrored, nativeBuffer, frame);
-      },
+    () => (pointerString: string, orientation: string, isMirrored: boolean) => {
+      void detectFromFrameRef.current(pointerString, orientation, isMirrored);
+    },
     [],
   );
 
   const frameOutput = visionCamera.useFrameOutput({
     onFrame(frame: NativeFrame) {
       'worklet';
+      framesSeen.value += 1;
       const nowMs = Date.now();
-      if (nowMs - lastFrameAt.value < DETECTION_INTERVAL_MS) {
+      // 間引き（DETECTION_INTERVAL_MS）・見分け中・箱のないコマは、箱を取り出さずにすぐ返す。
+      // 見分けが IN_FLIGHT_TIMEOUT_MS 以上返らないときは、詰まったとみなして次を頼む
+      const busy = inFlightSince.value !== 0 && nowMs - inFlightSince.value < IN_FLIGHT_TIMEOUT_MS;
+      if (busy || nowMs - lastFrameAt.value < DETECTION_INTERVAL_MS || !frame.hasNativeBuffer) {
         frame.dispose();
         return;
       }
       lastFrameAt.value = nowMs;
-      if (!frame.hasNativeBuffer) {
-        frame.dispose();
-        return;
-      }
+      inFlightSince.value = nowMs;
       const nativeBuffer = frame.getNativeBuffer();
       const pointerString = nativeBuffer.pointer.toString();
-      scheduleOnRN(detectOnJS, pointerString, frame.orientation, frame.isMirrored, nativeBuffer, frame);
+      const orientation = frame.orientation;
+      const isMirrored = frame.isMirrored;
+      // 箱の番号（+1 retain）は Swift 側が引き取るので、ここでは release() しない
+      frame.dispose();
+      scheduleOnRN(detectOnJS, pointerString, orientation, isMirrored);
     },
   });
+
+  // 結線の確かめ用：前のカメラの有無と、届いたコマ数を 1 秒ごとに知らせる
+  const deviceFound = device != null;
+  useEffect(() => {
+    onStateRef.current({ debug: { deviceFound, framesSeen: framesSeen.value } });
+    const timer = setInterval(() => onStateRef.current({ debug: { framesSeen: framesSeen.value } }), 1000);
+    return () => clearInterval(timer);
+  }, [deviceFound, framesSeen]);
 
   if (!ready) return null;
   const CameraPreview = visionCamera.Camera;
@@ -213,6 +263,7 @@ export function LookDetectionHost({
   const [lastResultAt, setLastResultAt] = useState<number | null>(null);
   const [lastFrame, setLastFrame] = useState<LookDetectionFrame | null>(null);
   const [supported, setSupported] = useState<boolean | null>(null);
+  const [debug, setDebug] = useState<LookDetectionDebug>(INITIAL_DEBUG);
 
   // enabled が切り替わったら（通常は遊び1回につき固定）、状態をリセットする
   useEffect(() => {
@@ -220,6 +271,7 @@ export function LookDetectionHost({
     setLastResultAt(null);
     setLastFrame(null);
     setSupported(null);
+    setDebug(INITIAL_DEBUG);
   }, [enabled]);
 
   const requestPermission = useCallback(async () => {
@@ -244,16 +296,18 @@ export function LookDetectionHost({
   }, [available, visionCamera]);
 
   const onState = useCallback(
-    (patch: Partial<Pick<LookDetectionState, 'lastResultAt' | 'lastFrame' | 'supported'>>) => {
+    (patch: StatePatch) => {
       if (patch.lastResultAt !== undefined) setLastResultAt(patch.lastResultAt);
       if (patch.lastFrame !== undefined) setLastFrame(patch.lastFrame);
       if (patch.supported !== undefined) setSupported(patch.supported);
+      const debugPatch = patch.debug;
+      if (debugPatch !== undefined) setDebug((d) => ({ ...d, ...debugPatch }));
     },
     [],
   );
 
   const state: LookDetectionState = available
-    ? { available, permission, requestPermission, lastResultAt, lastFrame, supported }
+    ? { available, permission, requestPermission, lastResultAt, lastFrame, supported, debug }
     : UNAVAILABLE_STATE;
 
   return (

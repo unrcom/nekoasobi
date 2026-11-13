@@ -195,14 +195,17 @@ export default function PlayScreen() {
           そのままで、観測が一度も来ないため、今までどおりタッチだけで遊べる（FR3.2） */}
       <LookDetectionHost enabled={CAMERA_ENABLED}>
         {(look) => (
-          <PlayLookBridge
-            look={look}
-            update={update}
-            onPermissionDenied={() => {
-              cameraPermissionDeniedRef.current = true;
-            }}
-            onCatVisibleOnlyChange={setCatVisibleOnly}
-          />
+          <>
+            <PlayLookBridge
+              look={look}
+              update={update}
+              onPermissionDenied={() => {
+                cameraPermissionDeniedRef.current = true;
+              }}
+              onCatVisibleOnlyChange={setCatVisibleOnly}
+            />
+            {SHOW_CAMERA_DEBUG ? <CameraDebugOverlay look={look} /> : null}
+          </>
         )}
       </LookDetectionHost>
       <PlayField
@@ -226,6 +229,35 @@ export default function PlayScreen() {
           onResume={() => update((s) => closeMenu(s, Date.now()))}
         />
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * 確かめ用のビルド（EXPO_PUBLIC_CAMERA_PROBE=1）のときだけ、遊び画面の左上に
+ * カメラの結線の状態を小さく出す（実機で「どこで止まっているか」を見るため）。
+ * 映像・顔の値は出さない（NFR1）。ふだんのビルドでは出ない。
+ */
+const SHOW_CAMERA_DEBUG = process.env.EXPO_PUBLIC_CAMERA_PROBE === '1';
+
+function CameraDebugOverlay({ look }: { look: LookDetectionState }) {
+  const d = look.debug;
+  const age = look.lastResultAt === null ? '-' : `${Math.round((Date.now() - look.lastResultAt) / 100) / 10}s`;
+  const frame = look.lastFrame;
+  const subject = (f: { present: boolean; looking: boolean } | undefined) => (!f ? '-' : !f.present ? 'いない' : f.looking ? '見ている' : '映っている');
+  const lines = [
+    `部品 ${look.available ? 'あり' : 'なし'} / 許可 ${look.permission} / 前カメラ ${d.deviceFound ? 'あり' : 'なし'}`,
+    `コマ ${d.framesSeen} / 見分け ${d.detectCount} / 誤り ${d.errorCount} / 最後の結果 ${age}前`,
+    `対応 ${look.supported === null ? '-' : look.supported ? 'はい' : 'いいえ'} / ネコ ${subject(frame?.cat)} / 人 ${subject(frame?.human)}`,
+  ];
+  if (d.lastError) lines.push(`誤り: ${d.lastError.slice(0, 120)}`);
+  return (
+    <View pointerEvents="none" style={styles.debug} testID="play-camera-debug">
+      {lines.map((line) => (
+        <Text key={line} style={styles.debugText}>
+          {line}
+        </Text>
+      ))}
     </View>
   );
 }
@@ -297,5 +329,7 @@ function PlayLookBridge({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
+  debug: { position: 'absolute', top: 8, left: 8, zIndex: 10, padding: 6, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 4 },
+  debugText: { color: '#fff', fontSize: 12 },
   srOnly: { position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' },
 });

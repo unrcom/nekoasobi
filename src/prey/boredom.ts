@@ -41,6 +41,9 @@ export function boredMultiplierOf(
   boredSeconds: number,
   catLookCapable: boolean,
 ): BoredMultiplier {
+  // PlayField.tsx の useFrameCallback（UI スレッド）から毎フレーム呼ぶので、worklet にする。
+  // 付け忘れると、遊びの画面を開いた直後にアプリが落ちる（build 4 の実機で起きた）
+  'worklet';
   if (!catLookCapable || state.visibleOnlySince === null) return NO_BORED_MULTIPLIER;
   const elapsedMs = now - state.visibleOnlySince;
   return elapsedMs >= boredSeconds * 1000 ? BORED_MULTIPLIER : NO_BORED_MULTIPLIER;

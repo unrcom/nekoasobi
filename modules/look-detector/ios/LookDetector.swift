@@ -98,11 +98,13 @@ public class LookDetectorModule: Module {
       throw InvalidPointerException(pointerString)
     }
 
-    // CVPixelBufferRef は Core Foundation のオブジェクトなので、
-    // Unmanaged で受け取る（+1 retain されている前提。呼び出し側の
-    // NativeBuffer.release() がこの検出のあとに呼ばれる。Step 19 対応で、
-    // この検出が終わるまで呼ばれないことを呼び出し側で保証する）。
-    let pixelBuffer = Unmanaged<CVPixelBuffer>.fromOpaque(pointer).takeUnretainedValue()
+    // CVPixelBufferRef は Core Foundation のオブジェクトなので、Unmanaged で受け取る。
+    // frame.getNativeBuffer() が +1 retain した参照を、ここで引き取る（takeRetainedValue）。
+    // この関数を抜けると ARC が release するので、呼び出し側は NativeBuffer.release() を
+    // 呼ばない。以前は JS 側で release() していたが、worklet から JS スレッドへ渡した
+    // NativeBuffer・Frame は写しになり、返却が元の箱に届かなかった。そのため 15 コマほどで
+    // カメラの箱が尽き、映像が止まった（build 6 の実機で確認）。
+    let pixelBuffer = Unmanaged<CVPixelBuffer>.fromOpaque(pointer).takeRetainedValue()
 
     let cgOrientation = orientationFor(frameOrientation: orientation, isMirrored: isMirrored)
     let requestHandler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: cgOrientation, options: [:])
