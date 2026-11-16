@@ -3,6 +3,9 @@
  * - 「ネコを遊ばせる」「記録を見る」と遊びの設定
  * - 保存できていない記録の帯と「再試行」
  * - 送れていない記録があるときだけ、ログアウトの確認を出す
+ * - 版表示を3秒以内に7回タップすると、確かめ用の表示（コマ数・カメラの状態）のオン・オフが
+ *   切り替わる（HiddenDebugToggle.tsx）。「カメラ部品の確かめ（開発用）」ボタンは、その
+ *   確かめ用の表示がオンのときだけ出す（配る版では隠す。v0.2 ループバック1）
  */
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,6 +16,7 @@ import { useApp } from '../src/state/AppProvider';
 import { appVersionLabel } from '../src/ui/appVersion';
 import { ConfirmDialog } from '../src/ui/ConfirmDialog';
 import { Button, ErrorMessage, Heading } from '../src/ui/controls';
+import { HiddenDebugToggle } from '../src/ui/HiddenDebugToggle';
 import { PlaySettings } from '../src/ui/PlaySettings';
 import { SaveStatus } from '../src/ui/SaveStatus';
 import { APP_NAME, colors, fontSize, PLAY_BUTTON_HEIGHT, spacing } from '../src/ui/theme';
@@ -23,7 +27,7 @@ const SUCCESS_MESSAGE_MS = 3000;
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { services, userId, setUserId, settings, updateSettings } = useApp();
+  const { services, userId, setUserId, settings, updateSettings, debugFlags, updateDebugFlags } = useApp();
   const { width, height } = useWindowDimensions();
   const twoColumns = width >= 768 && width > height;
 
@@ -170,14 +174,10 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* 実機でのカメラ部品の確かめ専用（v0.2 Code Generation Step 12・
-            Revision 2 Step 17）。__DEV__ は Release ビルドでは false になり、
-            実機確認用の Release ビルドでボタンが出なくなってしまうため、
-            src/ui/PlayField.tsx の EXPO_PUBLIC_FPS_METER と同じやり方
-            （ビルド時の環境変数）で出す。EXPO_PUBLIC_CAMERA_PROBE=1 を
-            付けてビルドしたときだけ出る（Metro のビルド時に文字列比較の
-            結果が定数折り込みされ、false 分岐は未使用コードとして除去される）。 */}
-        {process.env.EXPO_PUBLIC_CAMERA_PROBE === '1' ? (
+        {/* 実機でのカメラ部品の確かめ専用（v0.2 Code Generation Step 12・Revision 2 Step 17）。
+            配る版（TestFlight）では隠し、版表示を7回タップして確かめ用の表示（cameraDebugOn）を
+            オンにしたときだけ出す（TestFlight 配布前の整理）。 */}
+        {debugFlags.cameraDebugOn ? (
           <Button
             label="カメラ部品の確かめ（開発用）"
             onPress={() => router.push('/camera-probe')}
@@ -186,10 +186,15 @@ export default function HomeScreen() {
           />
         ) : null}
 
-        {/* どのビルドが入っているかを、端末を見て分かるように（版はタグ、カッコの中はビルド番号） */}
-        <Text style={styles.version} testID="home-version">
-          {appVersionLabel()}
-        </Text>
+        {/* どのビルドが入っているかを、端末を見て分かるように（版はタグ、カッコの中はビルド番号）。
+            3秒以内に7回タップすると、確かめ用の表示（コマ数・カメラの状態）のオン・オフが
+            切り替わる隠し操作（ループバック1）。 */}
+        <HiddenDebugToggle
+          label={appVersionLabel()}
+          onToggle={() => updateDebugFlags({ cameraDebugOn: !debugFlags.cameraDebugOn })}
+          style={styles.version}
+          testID="home-version"
+        />
       </ScrollView>
 
       <ConfirmDialog

@@ -8,6 +8,7 @@ import { FlatList, Modal, StyleSheet, Text, TextInput, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
+  displayDurationMs,
   formatDuration,
   formatDurationSpoken,
   formatPlayedAt,
@@ -158,30 +159,48 @@ export default function RecordsScreen() {
           </View>
         }
         renderItem={({ item }) => {
+          // 大きい数字は、始めてから終わるまでの時間（elapsedMs）。前の版（elapsedMs が null）は
+          // 触った時間（durationMs）になる（FR4.1・FR9.1）
+          const bigMs = displayDurationMs(item);
           // FR9.1：前の版（v0.1 以前）の記録は「前の版（触った時間）」と分かる表示にする。
-          // 新しい記録はネコ・人間の時間を分けて出す
+          // 新しい記録はカメラを使ったときだけネコ・人間の時間を分けて出し、使わなかったときは
+          // 「分けていません」の一文を出す（FR3.3）
           const legacyLabel = item.isLegacyRecord ? '前の版（触った時間）' : null;
-          const splitLabel = !item.isLegacyRecord ? `ネコ ${formatDuration(item.catDurationMs)}・人間 ${formatDuration(item.humanDurationMs)}` : null;
+          const cameraUsed = item.cameraUsed === true;
+          const splitLabel = !item.isLegacyRecord && cameraUsed ? `ネコ ${formatDuration(item.catDurationMs)}・人間 ${formatDuration(item.humanDurationMs)}` : null;
+          const noSplitLabel = !item.isLegacyRecord && !cameraUsed ? 'カメラを使わなかったので、ネコと人間は分けていません' : null;
+          // 上限（FR2.3）に達して終わった記録だけ。ネコ・人間の時間（上の表示）はそのまま、この行を加えるだけ
+          const cappedLabel = item.cappedAtMinutes !== null ? `上限（${item.cappedAtMinutes}分）まで遊んだ` : null;
+          const subLabel = legacyLabel ?? splitLabel ?? noSplitLabel;
           return (
             <View style={styles.row} testID={`records-item-${item.id}`}>
               <View
                 style={styles.rowText}
                 accessible
-                accessibilityLabel={`${formatPlayedAtSpoken(item.playedAt)}、${formatDurationSpoken(item.durationMs)}${legacyLabel ? `、${legacyLabel}` : ''}${item.memo ? `、メモ ${item.memo}` : ''}`}
+                accessibilityLabel={`${formatPlayedAtSpoken(item.playedAt)}、${formatDurationSpoken(bigMs)}${subLabel ? `、${subLabel}` : ''}${cappedLabel ? `、${cappedLabel}` : ''}${item.memo ? `、メモ ${item.memo}` : ''}`}
               >
                 <View style={styles.rowTop}>
                   <Text style={styles.body}>{formatPlayedAt(item.playedAt)}</Text>
-                  <Text style={[styles.body, styles.strong]}>{formatDuration(item.durationMs)}</Text>
+                  <Text style={[styles.body, styles.strong]}>{formatDuration(bigMs)}</Text>
                 </View>
                 {legacyLabel ? (
                   <Text style={styles.legacyLabel} testID={`records-legacy-${item.id}`}>
                     {legacyLabel}
                   </Text>
-                ) : (
+                ) : splitLabel ? (
                   <Text style={styles.splitLabel} testID={`records-split-${item.id}`}>
                     {splitLabel}
                   </Text>
+                ) : (
+                  <Text style={styles.splitLabel} testID={`records-no-split-${item.id}`}>
+                    {noSplitLabel}
+                  </Text>
                 )}
+                {cappedLabel ? (
+                  <Text style={styles.cappedLabel} testID={`records-capped-${item.id}`}>
+                    {cappedLabel}
+                  </Text>
+                ) : null}
                 <Text style={styles.memo}>{item.memo ? `メモ：${item.memo}` : 'メモを追加'}</Text>
               </View>
               <Button
@@ -234,6 +253,7 @@ const styles = StyleSheet.create({
   memo: { fontSize: fontSize.caption + 1, color: colors.textMuted, marginTop: spacing.xs },
   legacyLabel: { fontSize: fontSize.caption, color: colors.textMuted, marginTop: spacing.xs },
   splitLabel: { fontSize: fontSize.caption, color: colors.textMuted, marginTop: spacing.xs },
+  cappedLabel: { fontSize: fontSize.caption, color: colors.textMuted, marginTop: spacing.xs },
   skeletonRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spacing.md },
   skeletonBlock: { height: 18, borderRadius: 4, backgroundColor: colors.surfaceAlt },
   scrim: { flex: 1, backgroundColor: colors.scrim, justifyContent: 'center', padding: spacing.lg },

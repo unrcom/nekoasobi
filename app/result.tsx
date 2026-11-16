@@ -3,6 +3,8 @@
  * - 暗めの画面に、遊んだ時間と保存状態。一度も触られなかったら「今回は遊びませんでした」
  * - カメラの許可を断られて記録できなかったときは、「誰もいなかった」（見分けなし）と
  *   区別できる文と、設定から許可し直せる案内を出す（FR3.3・FR3.4）
+ * - 遊びの長さの上限（FR2.3）に達して終わったときは、「上限（○分）まで遊んだ」と表示する
+ *   （ネコ・人間の時間は見分けた時間のまま変えない。ループバック1）
  * - ボタンは置かない。「α」を描いたときだけホームに戻る。それ以外の触り方では何も起きない
  */
 import { useRouter } from 'expo-router';
@@ -11,7 +13,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, BackHandler, StyleSheet, Text, View } from 'react-native';
 
 import type { StrokeEnd } from '../src/domain/alphaGesture';
-import { formatDuration, formatDurationSpoken } from '../src/domain/records';
+import { displayDurationMs, formatDuration, formatDurationSpoken } from '../src/domain/records';
 import { useApp } from '../src/state/AppProvider';
 import { clearLatestResult, getLatestResult } from '../src/state/resultStore';
 import { SaveStatus, type SaveStatusKind } from '../src/ui/SaveStatus';
@@ -64,11 +66,15 @@ export default function ResultScreen() {
     router.replace('/');
   }
 
-  const played = result?.recorded ? result.record.durationMs : null;
-  // カメラを使う遊びのときだけ、ネコ・人間の時間を分けて出す（FR9.1）
+  // 大きい数字は、どの場合も「始めてから終わるまでの時間」にそろえる（FR4.1・FR9.1）
+  const played = result?.recorded ? displayDurationMs(result.record) : null;
+  // カメラを使ったかで内訳の出し分けを決める（FR9.1）。カメラを使った遊びはネコ・人間の時間を
+  // 分けて出し、使わなかった遊びは「分けていません」の一文を出す（FR3.3）
+  const cameraUsed = result?.recorded ? result.record.cameraUsed === true : false;
   const catDurationMs = result?.recorded ? result.record.catDurationMs : undefined;
   const humanDurationMs = result?.recorded ? result.record.humanDurationMs : undefined;
-  const hasSplitDuration = catDurationMs !== undefined || humanDurationMs !== undefined;
+  // 上限（FR2.3）に達して終わったときだけ入る。ネコ・人間の時間（内訳）はそのまま、表示だけ加える
+  const cappedAtMinutes = result?.recorded ? result.record.cappedAtMinutes : undefined;
 
   return (
     <TouchSurface style={styles.root} onStrokeEnd={handleStroke} testID="result-screen">
@@ -100,7 +106,7 @@ export default function ResultScreen() {
             <Text style={styles.time} accessibilityLabel={`遊んだ時間 ${formatDurationSpoken(played)}`} testID="result-time">
               {formatDuration(played)}
             </Text>
-            {hasSplitDuration ? (
+            {cameraUsed ? (
               <View style={styles.splitRow} testID="result-split-duration">
                 <Text
                   style={styles.splitText}
@@ -117,6 +123,15 @@ export default function ResultScreen() {
                   人間：{formatDuration(humanDurationMs ?? 0)}
                 </Text>
               </View>
+            ) : (
+              <Text style={styles.splitText} testID="result-no-split">
+                カメラを使わなかったので、ネコと人間は分けていません
+              </Text>
+            )}
+            {cappedAtMinutes !== undefined ? (
+              <Text style={styles.hint} testID="result-capped">
+                上限（{cappedAtMinutes}分）まで遊んだ
+              </Text>
             ) : null}
             {status ? (
               <SaveStatus

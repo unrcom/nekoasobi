@@ -1,8 +1,10 @@
 /**
- * 開発用のコマ数の計測表示（NFR1）。EXPO_PUBLIC_FPS_METER=1 のときだけ遊び画面に出す（PlayField が決める）。
+ * 開発用のコマ数の計測表示（NFR1）。showDebug が true のときだけ遊び画面に出す（PlayField が決める。
+ * v0.2 ループバック1：ホーム画面の隠し操作で切り替える端末内の設定）。
  * UI スレッドのコマの間隔を数え、1 秒ごとのコマ数と、30 秒の平均のコマ数を画面の隅に出す。
  * 30 秒の平均はログにも出す（実機で 30 匹・50 匹のそれぞれを 30 秒測り、平均 58 コマ以上なら合格）。
  * iPhone の切り欠きや角の丸みで欠けないよう、端末の安全な範囲（safe area）の内側に置く。
+ * play.tsx の CameraDebugOverlay（左上）と重ならないよう、右上に置く。
  */
 import React, { useCallback, useContext, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -27,7 +29,8 @@ export function framesPerSecond(frames: number, elapsedMs: number): number {
 export function FpsMeter({ preyCount }: { preyCount: number }) {
   // 安全な範囲の値がないとき（テストなど）は、画面の端から間隔だけあける
   const insets = useContext(SafeAreaInsetsContext);
-  const position = { top: (insets?.top ?? 0) + FPS_METER_MARGIN, left: (insets?.left ?? 0) + FPS_METER_MARGIN };
+  // 左上は CameraDebugOverlay（play.tsx）が使うため、右上に置く（重ならないように）
+  const position = { top: (insets?.top ?? 0) + FPS_METER_MARGIN, right: (insets?.right ?? 0) + FPS_METER_MARGIN };
   const [text, setText] = useState('-- fps');
   const counter = useSharedValue<Counter>({ windowStart: -1, windowFrames: 0, secondStart: -1, secondFrames: 0, lastAverage: -1 });
 

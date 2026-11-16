@@ -2,10 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {
   canChangePreyCount,
+  changePlayCapMinutes,
   changePreyCount,
   createSettingsStore,
   DEFAULT_SETTINGS,
   parseSettings,
+  PLAY_CAP_MINUTES,
   PREY_COUNT,
   PREY_COUNT_PRESETS,
   preyCountsKey,
@@ -24,7 +26,7 @@ beforeEach(async () => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('settingsStore (FR4.2, FR2.6)', () => {
-  it('starts with 30 seconds, sound on, a dark background and 5 prey', async () => {
+  it('starts with 30 seconds, sound on, a dark background, 5 prey and a 5-minute cap', async () => {
     expect(await createSettingsStore().load()).toEqual({
       idleSeconds: 30,
       soundOn: true,
@@ -32,13 +34,22 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
       preyCounts: ONE_EACH,
       lookGraceSeconds: 60,
       boredSeconds: 10,
+      playCapMinutes: 5,
     });
     expect(DEFAULT_SETTINGS.idleSeconds).toBe(30);
   });
 
   it('keeps changed settings for the next play, even with a new store instance', async () => {
     const preyCounts = { string: 0, tail: 2, teaser: 0, mouse: 3, bird: 45 };
-    const settings = { idleSeconds: 120, soundOn: false, background: 'light', preyCounts, lookGraceSeconds: 30, boredSeconds: 60 } as const;
+    const settings = {
+      idleSeconds: 120,
+      soundOn: false,
+      background: 'light',
+      preyCounts,
+      lookGraceSeconds: 30,
+      boredSeconds: 60,
+      playCapMinutes: 'unlimited',
+    } as const;
     await createSettingsStore().save(settings);
     expect(await createSettingsStore().load()).toEqual(settings);
   });
@@ -54,6 +65,7 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
       preyCounts: ONE_EACH,
       lookGraceSeconds: 60,
       boredSeconds: 10,
+      playCapMinutes: 5,
     });
   });
 
@@ -111,6 +123,7 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
       preyCounts: ONE_EACH,
       lookGraceSeconds: 60,
       boredSeconds: 10,
+      playCapMinutes: 5,
     });
   });
 
@@ -132,6 +145,7 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
       preyCounts: expected,
       lookGraceSeconds: 60,
       boredSeconds: 10,
+      playCapMinutes: 5,
     });
   });
 
@@ -180,5 +194,32 @@ describe('lookGraceSeconds and boredSeconds (FR7.1, FR7.2)', () => {
     expect(parseSettings({}).boredSeconds).toBe(10);
     expect(parseSettings({ boredSeconds: 120 }).boredSeconds).toBe(120);
     expect(parseSettings({ boredSeconds: 15 }).boredSeconds).toBe(10); // 一覧にない値は初期値に戻す
+  });
+});
+
+describe('playCapMinutes (FR2.3)', () => {
+  it('defaults to 5 minutes, accepts 1-120 or unlimited, and falls back for anything else', () => {
+    expect(parseSettings({}).playCapMinutes).toBe(5);
+    expect(parseSettings({ playCapMinutes: 1 }).playCapMinutes).toBe(1);
+    expect(parseSettings({ playCapMinutes: 120 }).playCapMinutes).toBe(120);
+    expect(parseSettings({ playCapMinutes: 'unlimited' }).playCapMinutes).toBe('unlimited');
+    expect(parseSettings({ playCapMinutes: 0 }).playCapMinutes).toBe(5); // 範囲の外
+    expect(parseSettings({ playCapMinutes: 121 }).playCapMinutes).toBe(5); // 範囲の外
+    expect(parseSettings({ playCapMinutes: 1.5 }).playCapMinutes).toBe(5); // 整数でない
+  });
+
+  it('reads settings saved before this field existed (v0.1 and earlier) as the 5-minute default', async () => {
+    // v0.1 以前の保存（playCapMinutes がない）を読むと、上限は初期値（5分）になる
+    await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 60, soundOn: true, background: 'dark' }));
+    expect((await createSettingsStore().load()).playCapMinutes).toBe(5);
+  });
+
+  it('steps by 1 minute, turns 120 into "unlimited" on plus, and back on minus, clamping at both ends', () => {
+    expect(changePlayCapMinutes(5, 1)).toBe(6);
+    expect(changePlayCapMinutes(5, -1)).toBe(4);
+    expect(changePlayCapMinutes(PLAY_CAP_MINUTES.min, -1)).toBe(PLAY_CAP_MINUTES.min); // 下限より下にはいかない
+    expect(changePlayCapMinutes(PLAY_CAP_MINUTES.max, 1)).toBe('unlimited'); // 120分の次は上限なし
+    expect(changePlayCapMinutes('unlimited', -1)).toBe(PLAY_CAP_MINUTES.max); // 上限なしの前は120分
+    expect(changePlayCapMinutes('unlimited', 1)).toBe('unlimited'); // 上限なしから、さらに「＋」は変わらない
   });
 });

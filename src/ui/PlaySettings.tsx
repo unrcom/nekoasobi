@@ -1,17 +1,20 @@
 /**
  * 遊びの設定（interaction-spec.md の PlaySettings。FR2.6, FR4.2。v0.1 で獲物の数 FR5.1 を足し、
  * 範囲の変更（2026-11-07）で種類ごとの数にした。v0.2 でカメラの途切れ・飽きてきた判定の長さ
- * （FR7.1・FR7.2）を足した）。変えた時点で保存し、次の遊びから使う。
+ * （FR7.1・FR7.2）を足した。ループバック1で、遊びの長さの上限（FR2.3）を足し、「−」「＋」
+ * ボタンに長押しリピートを足した）。変えた時点で保存し、次の遊びから使う。
  */
-import React from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import {
   BORED_SECONDS_OPTIONS,
   canChangePreyCount,
+  changePlayCapMinutes,
   changePreyCount,
   IDLE_SECONDS_OPTIONS,
   LOOK_GRACE_SECONDS_OPTIONS,
+  PLAY_CAP_MINUTES,
   PREY_COUNT,
   PREY_COUNT_PRESETS,
   samePreyCounts,
@@ -20,6 +23,7 @@ import {
   type BoredSeconds,
   type IdleSeconds,
   type LookGraceSeconds,
+  type PlayCapMinutes,
   type PlaySettings as Settings,
   type PreyCounts,
 } from '../data/settingsStore';
@@ -80,7 +84,61 @@ function Segmented<T extends string | number>({ label, options, value, optionLab
 
 type StepButtonProps = { sign: '−' | '＋'; label: string; enabled: boolean; disabledHint: string; onPress: () => void; testID: string };
 
+/** 長押しリピートの最初の遅延（ミリ秒）。この長さ押し続けたら、繰り返しが始まる。 */
+const LONG_PRESS_INITIAL_DELAY_MS = 450;
+/** 繰り返しの間隔（ミリ秒）。押し続けるほど短くなる（加速）。 */
+const LONG_PRESS_INTERVALS_MS = [220, 160, 110, 70] as const;
+/** 何回繰り返したら次の間隔に進むか（インデックスは LONG_PRESS_INTERVALS_MS と対応）。 */
+const LONG_PRESS_SPEEDUP_EVERY = 4;
+
+/**
+ * 獲物の数・遊びの長さの上限、どちらの「−」「＋」ボタンにも使う。タップは1段階だけ変える。
+ * 長押しは、短い遅延のあと一定間隔で段階を繰り返し、押し続けるほど間隔が短くなる（加速）。
+ * 範囲の端に達したとき（onPress を呼んでも値が変わらないとき）に備え、呼び出し側（PreyCountsPicker・
+ * PlayCapPicker）は enabled=false にして渡す。ここでは enabled を見て繰り返しを止める。
+ */
 function StepButton({ sign, label, enabled, disabledHint, onPress, testID }: StepButtonProps) {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const repeatCountRef = useRef(0);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  // 長押し中に counts/value が変わって onPress が新しい関数になっても、タイマーは常に
+  // 最新の onPress を呼ぶ（ref 経由。setTimeout のコールバックが古い関数を捕まえたままにしない）。
+  const onPressRef = useRef(onPress);
+  onPressRef.current = onPress;
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  // enabled が false になったら（範囲の端に達したら）、押しっぱなしでも繰り返しを止める
+  useEffect(() => {
+    if (!enabled) clearTimer();
+  }, [enabled, clearTimer]);
+  useEffect(() => clearTimer, [clearTimer]);
+
+  const scheduleNext = useCallback(() => {
+    const idx = Math.min(Math.floor(repeatCountRef.current / LONG_PRESS_SPEEDUP_EVERY), LONG_PRESS_INTERVALS_MS.length - 1);
+    const interval = LONG_PRESS_INTERVALS_MS[idx];
+    timerRef.current = setTimeout(() => {
+      if (!enabledRef.current) return;
+      repeatCountRef.current += 1;
+      onPressRef.current();
+      scheduleNext();
+    }, interval);
+  }, []);
+
+  // delayLongPress の遅延が終わってから呼ばれる（React Native）。そこから1段進め、繰り返しを始める。
+  const handleLongPress = useCallback(() => {
+    if (!enabledRef.current) return;
+    repeatCountRef.current = 1;
+    onPressRef.current();
+    scheduleNext();
+  }, [scheduleNext]);
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -89,6 +147,9 @@ function StepButton({ sign, label, enabled, disabledHint, onPress, testID }: Ste
       accessibilityState={{ disabled: !enabled }}
       disabled={!enabled}
       onPress={onPress}
+      onLongPress={handleLongPress}
+      delayLongPress={LONG_PRESS_INITIAL_DELAY_MS}
+      onPressOut={clearTimer}
       testID={testID}
       style={[styles.stepButton, !enabled && styles.stepButtonDisabled]}
     >
@@ -162,6 +223,51 @@ function PreyCountsPicker({ counts, onSelect }: { counts: PreyCounts; onSelect: 
   );
 }
 
+/** 「上限なし」の表示ラベル。 */
+const PLAY_CAP_LABEL_UNLIMITED = '上限なし';
+
+function playCapLabel(value: PlayCapMinutes): string {
+  return value === 'unlimited' ? PLAY_CAP_LABEL_UNLIMITED : `${value}分`;
+}
+
+/**
+ * 遊びの長さの上限（FR2.3）。1〜120分を1分刻みで「−」「＋」ボタンで変える。獲物の数と
+ * 同じ見た目・動き（StepButton。長押しで加速するリピートに対応）。120分で「＋」を押すと
+ * 「上限なし」になり、「上限なし」で「−」を押すと120分に戻る。
+ */
+function PlayCapPicker({ value, onSelect }: { value: PlayCapMinutes; onSelect: (value: PlayCapMinutes) => void }) {
+  const canDecrease = value !== PLAY_CAP_MINUTES.min;
+  const canIncrease = true; // 「上限なし」からは「−」しか押せないが、「＋」は常に何か（上限なしへ）に進める
+  return (
+    <View style={styles.group} testID="settings-play-cap-group">
+      <Text style={styles.label} testID="settings-play-cap-label" accessibilityLiveRegion="polite">
+        遊びの長さの上限（{playCapLabel(value)}）
+      </Text>
+      <View style={styles.stepper}>
+        <StepButton
+          sign="−"
+          label="遊びの長さの上限を1分短くする"
+          enabled={canDecrease}
+          disabledHint={`${PLAY_CAP_MINUTES.min}分より短くできません`}
+          onPress={() => onSelect(changePlayCapMinutes(value, -1))}
+          testID="settings-play-cap-minus"
+        />
+        <Text style={styles.kindCount} accessibilityLabel={`遊びの長さの上限 ${playCapLabel(value)}`} testID="settings-play-cap-value">
+          {playCapLabel(value)}
+        </Text>
+        <StepButton
+          sign="＋"
+          label="遊びの長さの上限を1分長くする"
+          enabled={canIncrease}
+          disabledHint=""
+          onPress={() => onSelect(changePlayCapMinutes(value, 1))}
+          testID="settings-play-cap-plus"
+        />
+      </View>
+    </View>
+  );
+}
+
 export function PlaySettings({ settings, onChange }: Props) {
   return (
     <View testID="play-settings">
@@ -198,6 +304,8 @@ export function PlaySettings({ settings, onChange }: Props) {
         onSelect={(boredSeconds) => onChange({ boredSeconds })}
         testIDPrefix="settings-bored"
       />
+      {/* FR2.3：遊びの長さの上限。カメラを使う・使わないに関わらず適用する */}
+      <PlayCapPicker value={settings.playCapMinutes} onSelect={(playCapMinutes) => onChange({ playCapMinutes })} />
       <View style={[styles.group, styles.switchRow]}>
         <Text style={styles.label}>音</Text>
         <View style={styles.switchValue}>

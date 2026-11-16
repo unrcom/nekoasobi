@@ -4,7 +4,8 @@
  * - 世界は reanimated の useFrameCallback で UI スレッドで進め、Skia の Picture をそのフレームの中で描き直す
  *   （毎フレームの React の再描画をしない）
  * - 触られた獲物は「捕まえた」で止まってから逃げる。何もない所に触っても何も起きない（当たり判定も UI スレッド）
- * - 複数の指を別々に扱う。ボタンや文字は出さない（開発用の計測表示は EXPO_PUBLIC_FPS_METER=1 のときだけ）
+ * - 複数の指を別々に扱う。ボタンや文字は出さない（開発用の計測表示は showDebug が true のときだけ。
+ *   ホーム画面の隠し操作で切り替える端末内の設定。v0.2 ループバック1）
  * - 指が離れたら、その指の軌跡（「α」かどうか）を親に渡す（今のまま JS 側）
  * - 獲物の種類ごとの情報は src/prey/kinds/index.ts の定義だけから引く。種類を足しても、このファイルは書き換えない（FR1.4）
  */
@@ -44,10 +45,12 @@ type Props = {
   boredSeconds?: number;
   /** 飼い主メニューを開いている間は、読み上げの対象から外す */
   hiddenFromAccessibility?: boolean;
+  /**
+   * 開発用のコマ数の計測表示（NFR1）を出すか。ホーム画面の隠し操作（版表示を3秒以内に7回
+   * タップ）で切り替える端末内の設定（debugFlagsStore.cameraDebugOn）。既定はオフ。
+   */
+  showDebug?: boolean;
 };
-
-/** 開発用のコマ数の計測表示（NFR1）。ビルドのときに EXPO_PUBLIC_FPS_METER=1 なら出す */
-const FPS_METER_ON = process.env.EXPO_PUBLIC_FPS_METER === '1';
 
 /** Skia の上に重ねて描く表示（Rive など）を持つ種類。定義から作る（種類を足しても、ここは書き換えない） */
 const OVERLAY_KINDS = PREY_KINDS.filter((k) => k.Overlay);
@@ -82,6 +85,7 @@ export function PlayField({
   catVisibleOnly,
   boredSeconds = 10,
   hiddenFromAccessibility = false,
+  showDebug = false,
 }: Props) {
   const { width, height } = useWindowDimensions();
   const isTablet = Math.min(width, height) >= TABLET_MIN_SIDE;
@@ -223,7 +227,7 @@ export function PlayField({
           return <Overlay key={k.id} world={world} kind={k.id} onDrawingChange={overlayHandlers[k.id]} />;
         })}
       </View>
-      {FPS_METER_ON ? <FpsMeter preyCount={preyTotal} /> : null}
+      {showDebug ? <FpsMeter preyCount={preyTotal} /> : null}
     </TouchSurface>
   );
 }

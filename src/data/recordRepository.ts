@@ -33,24 +33,35 @@ type RecordRow = {
   /** 0003_tap_hit_counts.sql で追加。前の版の記録には無い場合がある（FR5.4）。 */
   tap_count?: number | null;
   hit_counts?: HitCounts | null;
+  /** 0004_capped_at_minutes.sql で追加。上限に達して終わった記録だけ値を持つ（FR2.3・FR9.1）。 */
+  capped_at_minutes?: number | null;
+  /** 0005_elapsed_and_camera_used.sql で追加（FR4.1・FR9.1）。前の版の記録には無い場合がある。 */
+  elapsed_ms?: number | null;
+  camera_used?: boolean | null;
   memo: string | null;
   client_id: string;
 };
 
-const COLUMNS = 'id, user_id, played_at, duration_ms, cat_duration_ms, human_duration_ms, tap_count, hit_counts, memo, client_id';
+const COLUMNS =
+  'id, user_id, played_at, duration_ms, cat_duration_ms, human_duration_ms, tap_count, hit_counts, capped_at_minutes, elapsed_ms, camera_used, memo, client_id';
 
 function toRecord(row: RecordRow): PlayRecord {
   // cat_duration_ms・human_duration_ms が無い（null・undefined）行は、前の版（v0.1 以前）の記録（FR9.1）。
+  // 前版判定は従来どおりこの2列だけで行う（elapsed_ms・camera_used は判定に使わない）。
   const isLegacyRecord = row.cat_duration_ms == null && row.human_duration_ms == null;
   return {
     id: row.id,
     playedAt: row.played_at,
     durationMs: row.duration_ms,
+    // elapsed_ms・camera_used は前の版の記録には無い（null）。大きい数字・内訳の出し分けに使う（FR4.1・FR9.1）。
+    elapsedMs: row.elapsed_ms ?? null,
+    cameraUsed: row.camera_used ?? null,
     catDurationMs: row.cat_duration_ms ?? 0,
     humanDurationMs: row.human_duration_ms ?? 0,
     isLegacyRecord,
     tapCount: row.tap_count ?? 0,
     hitCounts: row.hit_counts ?? {},
+    cappedAtMinutes: row.capped_at_minutes ?? null,
     memo: row.memo,
     clientId: row.client_id,
   };
@@ -100,6 +111,16 @@ export function createRecordRepository(client: SupabaseClient): RecordRepository
         record.tapCount !== undefined || record.hitCounts !== undefined
           ? { tap_count: record.tapCount ?? 0, hit_counts: record.hitCounts ?? {} }
           : {};
+      // 上限（FR2.3）に達して終わったときだけ値を持つ。それ以外は null（FR9.1 の判定に使う）。
+      const cappedColumns = { capped_at_minutes: record.cappedAtMinutes ?? null };
+      // v0.2 のアプリは、始めてから終わるまでの実時間（elapsed_ms）とカメラを使ったか（camera_used）を
+      // 必ず送る（FR4.1・FR9.1）。NULL のままになるのは、この2列を知らない v0.1 以前のアプリが
+      // 送った行だけ（大きい数字で「前の版（触った時間）」を出す・内訳の出し分けの前提）。elapsed_ms
+      // が省略されたときは duration_ms と同じ値、camera_used が省略されたときは false を送る。
+      const elapsedCameraColumns = {
+        elapsed_ms: record.elapsedMs ?? record.durationMs,
+        camera_used: record.cameraUsed ?? false,
+      };
       await call('save', () =>
         client.from('records').upsert(
           {
@@ -109,6 +130,8 @@ export function createRecordRepository(client: SupabaseClient): RecordRepository
             duration_ms: record.durationMs,
             ...cameraColumns,
             ...tapHitColumns,
+            ...cappedColumns,
+            ...elapsedCameraColumns,
           },
           { onConflict: 'user_id,client_id', ignoreDuplicates: true },
         ),

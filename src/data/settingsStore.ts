@@ -1,6 +1,7 @@
 /**
- * 遊びの設定の端末内保存（FR2.6, FR4.2。v0.1 で獲物の数 FR5.1〜FR5.5 を足し、範囲の変更（2026-11-07）で種類ごとの数にした）。通信は要らない。
- * 初期値：自動で終わるまで 30 秒・音オン・背景は暗い・獲物は 5 種類を 1 匹ずつ（合計 5 匹）。
+ * 遊びの設定の端末内保存（FR2.6, FR4.2。v0.1 で獲物の数 FR5.1〜FR5.5 を足し、範囲の変更（2026-11-07）で種類ごとの数にした。
+ * v0.2 のループバックで、遊びの長さの上限（playCapMinutes、FR2.3）を飼い主が選べるようにした）。通信は要らない。
+ * 初期値：自動で終わるまで 30 秒・音オン・背景は暗い・獲物は 5 種類を 1 匹ずつ（合計 5 匹）・上限は5分。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -20,6 +21,28 @@ export type LookGraceSeconds = (typeof LOOK_GRACE_SECONDS_OPTIONS)[number];
 /** 飽きてきたと決めるまでの長さ（秒。FR7.2、FR6.1 の判定時間）。初期は10秒。 */
 export const BORED_SECONDS_OPTIONS = [10, 30, 60, 120] as const;
 export type BoredSeconds = (typeof BORED_SECONDS_OPTIONS)[number];
+
+/**
+ * 遊びの長さの上限（分。FR2.3）。1〜120分を1分刻みで選べる。120分で「＋」を押すと
+ * 「上限なし」（'unlimited'）になり、「上限なし」で「−」を押すと120分に戻る。初期は5分。
+ */
+export const PLAY_CAP_MINUTES = Object.freeze({ min: 1, max: 120, initial: 5 });
+export type PlayCapMinutes = number | 'unlimited';
+
+/** 正しい上限の値か（1〜120の整数、または 'unlimited'）。 */
+export function isPlayCapMinutes(value: unknown): value is PlayCapMinutes {
+  if (value === 'unlimited') return true;
+  return typeof value === 'number' && Number.isInteger(value) && value >= PLAY_CAP_MINUTES.min && value <= PLAY_CAP_MINUTES.max;
+}
+
+/** 上限を1段階変える（delta は +1 か -1）。120分の次は「上限なし」、「上限なし」の前は120分。範囲外には出ない。 */
+export function changePlayCapMinutes(value: PlayCapMinutes, delta: 1 | -1): PlayCapMinutes {
+  if (value === 'unlimited') return delta === -1 ? PLAY_CAP_MINUTES.max : value;
+  const next = value + delta;
+  if (next > PLAY_CAP_MINUTES.max) return 'unlimited';
+  if (next < PLAY_CAP_MINUTES.min) return value;
+  return next;
+}
 
 /**
  * 獲物の種類ごとの数の決まり（FR5.1・FR5.3・FR5.5。実機で調整するときはここだけ変える）。
@@ -131,6 +154,11 @@ export type PlaySettings = {
   lookGraceSeconds: LookGraceSeconds;
   /** 飽きてきたと決めるまでの長さ（秒。FR7.2）。ネコが「映っている」だけの状態が続いたときに獲物の動きを変える判定時間（FR6.1）。 */
   boredSeconds: BoredSeconds;
+  /**
+   * 遊びの長さの上限（分、または「上限なし」。FR2.3）。カメラの有無に関わらず適用する。
+   * 1〜120分を1分刻み、120分の次は「上限なし」。初期は5分。
+   */
+  playCapMinutes: PlayCapMinutes;
 };
 
 export const DEFAULT_SETTINGS: PlaySettings = Object.freeze({
@@ -140,6 +168,7 @@ export const DEFAULT_SETTINGS: PlaySettings = Object.freeze({
   preyCounts: eachKind(PREY_COUNT.initialEach),
   lookGraceSeconds: 60,
   boredSeconds: 10,
+  playCapMinutes: PLAY_CAP_MINUTES.initial,
 });
 
 export const SETTINGS_STORAGE_KEY = 'nekoui.settings.v1';
@@ -171,6 +200,8 @@ export function parseSettings(raw: unknown): PlaySettings {
     background: v.background === 'light' || v.background === 'dark' ? v.background : DEFAULT_SETTINGS.background,
     lookGraceSeconds: isLookGraceSeconds(v.lookGraceSeconds) ? v.lookGraceSeconds : DEFAULT_SETTINGS.lookGraceSeconds,
     boredSeconds: isBoredSeconds(v.boredSeconds) ? v.boredSeconds : DEFAULT_SETTINGS.boredSeconds,
+    // v0.1 以前の保存（playCapMinutes がない）は初期値（5分）にする（FR2.3 のループバック）
+    playCapMinutes: isPlayCapMinutes(v.playCapMinutes) ? v.playCapMinutes : DEFAULT_SETTINGS.playCapMinutes,
     // 範囲の外・読めない値は最初の値に戻す。前の版の「獲物の数」は種類ごとの数に直す（FR5.4）
     preyCounts: readPreyCounts(v),
   };

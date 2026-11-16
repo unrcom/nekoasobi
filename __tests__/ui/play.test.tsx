@@ -91,7 +91,7 @@ describe('S3 遊び画面', () => {
     expect(getLatestResult()).toMatchObject({ recorded: false });
   });
 
-  it('records the time from the first to the last cat touch when the owner ends the play (FR5.1, FR3.2)', async () => {
+  it('records the start-to-end elapsed time when the owner ends the play (FR4.1, FR3.2 ループバック2)', async () => {
     jest.useFakeTimers();
     await renderWithApp(<PlayScreen />, makeHarness());
     const field = screen.getByTestId('play-field');
@@ -106,6 +106,8 @@ describe('S3 遊び画面', () => {
 
     expect(mockRouter.replace).toHaveBeenCalledWith('/result');
     const result = getLatestResult();
-    expect(result).toMatchObject({ recorded: true, record: { durationMs: 20_000 } });
+    // ループバック2：大きい数字は始めてから終わるまでの実時間（開始から 35 秒後に終えた）。
+    // カメラの見分けは一度も来ていないので cameraUsed は false
+    expect(result).toMatchObject({ recorded: true, record: { durationMs: 35_000, cameraUsed: false } });
   });
 });

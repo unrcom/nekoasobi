@@ -14,7 +14,9 @@
  *     メニューを閉じたあとは閉じた時刻
  *   - メニュー中のネコのタッチは遊んだ時間に数えるが、メニューが自動で閉じるまでの数えは戻さない
  *   - 「α」と認識された指や、メニューのボタン操作は catTouch に渡さない（呼び出し側の責任）
- *   - 上限時間はない（カメラを使わないときは v0.1 のまま。FR2.3 の30分上限はカメラを使うときに適用する）
+ *   - 遊びの長さの上限（FR2.3）。飼い主が設定で選べる（1〜120分、または「上限なし」）。
+ *     カメラを使う・使わないに関わらず同じ上限を適用する（v0.2 のこの直し：以前はカメラを
+ *     使わない遊びには上限がなかったが、飼い主が選んだ上限は常に効く形に変える）
  *
  * カメラの見分け結果の扱い（FR2 の表、requirements.md）：
  *   - ネコが「見ている」：続ける・終わりの数えを止める・ネコの時間に入れる（確定）
@@ -35,17 +37,14 @@
  *   入れる。選んだ秒数を超えたとき、確定する前に別の対象が確定したとき、見分けなしになったとき、
  *   途切れの途中でメニューを開いたとき、または戻らずに遊びが終わったときは、その途切れを入れない
  *   （FR4.4）。遊びが終わるときは最後の途切れを入れず、最後に確定していた時刻までを数える（FR4.5）。
- *   - 30分（CAMERA_MAX_SESSION_MS）で終わる。メニューを開いたまま30分になったときは、
- *     メニューを閉じた時点で終わる（FR2.3）
+ *   - 設定で選んだ上限（maxDurationMs。null なら上限なし）で終わる。メニューを開いたまま
+ *     上限になったときは、メニューを閉じた時点で終わる（FR2.3）
  */
 
 export type PlayPhase = 'waiting' | 'playing' | 'menu' | 'ended';
 export type EndReason = 'idle' | 'owner' | 'maxDuration';
 
 export const MENU_AUTO_CLOSE_MS = 10_000;
-
-/** FR2.3：カメラを使う遊びの上限（ちょうど30分）。 */
-export const CAMERA_MAX_SESSION_MS = 30 * 60_000;
 
 /** 見分けの対象。 */
 export type LookSubject = 'cat' | 'human';
@@ -76,10 +75,12 @@ export type PlaySession = Readonly<{
   menuOpenedAt: number | null;
   endedAt: number | null;
   endReason: EndReason | null;
-  /** カメラを使う遊びか（FR2.2・FR2.3・FR4.4 の挙動が有効になる）。 */
+  /** カメラを使う遊びか（FR2.2・FR4.4 の挙動が有効になる）。 */
   cameraEnabled: boolean;
   /** 途切れをもとの状態に含める長さ（ミリ秒。FR7.1）。 */
   lookGraceMs: number;
+  /** 遊びの長さの上限（ミリ秒。FR2.3）。飼い主の設定次第で、カメラの有無に関わらず適用する。null は上限なし。 */
+  maxDurationMs: number | null;
   /** ネコ・人間それぞれに、これまで確定して積算した時間（ミリ秒）。 */
   catAccumulatedMs: number;
   humanAccumulatedMs: number;
@@ -100,18 +101,36 @@ export type SessionOutcome =
   | {
       recorded: true;
       playedAt: string;
+      /**
+       * 記録・表示の大きい数字（FR4.1・FR9.1。v0.2 ループバック2）。始めてから終わるまでの
+       * 実時間（startedAt 〜 endedAt）。終わった理由（飼い主が終えた・いなくなって終わった・
+       * 上限に達して終わった）に関わらず同じ出し方にそろえる。上限で終わったときは上限ちょうど。
+       */
       durationMs: number;
+      /**
+       * カメラを使ったか（FR9.1。v0.2 ループバック2）。結果画面・記録一覧で、ネコ・人間の
+       * 内訳を出すか「分けていません」を出すかの判定に使う（ネコ・人間の時間が両方 0 でも、
+       * カメラあり/なしを取り違えないため）。
+       */
+      cameraUsed: boolean;
       /** カメラを使う遊びのときだけ入る。カメラを使わない遊びでは undefined（v0.1 互換）。 */
       catDurationMs?: number;
       humanDurationMs?: number;
+      /** 上限（分。FR2.3）に達して終わったときだけ入る。それ以外は undefined（結果画面・記録一覧の表示用）。 */
+      cappedAtMinutes?: number;
     }
   | { recorded: false };
 
 export type StartSessionOptions = {
-  /** カメラを使う遊びにするか（FR2.2・FR2.3・FR4.4 を有効にする）。既定は false（v0.1 のタッチだけ）。 */
+  /** カメラを使う遊びにするか（FR2.2・FR4.4 を有効にする）。既定は false（v0.1 のタッチだけ）。 */
   cameraEnabled?: boolean;
   /** 途切れを見ていた時間に入れる長さ（秒。FR7.1）。既定は 60 秒。 */
   lookGraceSeconds?: number;
+  /**
+   * 遊びの長さの上限（分。FR2.3）。飼い主の設定（PlaySettings.playCapMinutes）から渡す。
+   * カメラの有無に関わらず適用する。null は「上限なし」。既定は 5 分（settingsStore の初期値と同じ）。
+   */
+  maxDurationMinutes?: number | null;
 };
 
 export function startSession(now: number, idleSeconds: number, options: StartSessionOptions = {}): PlaySession {
@@ -121,6 +140,10 @@ export function startSession(now: number, idleSeconds: number, options: StartSes
   const lookGraceSeconds = options.lookGraceSeconds ?? 60;
   if (!Number.isFinite(lookGraceSeconds) || lookGraceSeconds < 0) {
     throw new RangeError(`lookGraceSeconds must not be negative: ${lookGraceSeconds}`);
+  }
+  const maxDurationMinutes = options.maxDurationMinutes === undefined ? 5 : options.maxDurationMinutes;
+  if (maxDurationMinutes !== null && (!Number.isFinite(maxDurationMinutes) || maxDurationMinutes <= 0)) {
+    throw new RangeError(`maxDurationMinutes must be positive or null: ${maxDurationMinutes}`);
   }
   return {
     phase: 'waiting',
@@ -134,6 +157,7 @@ export function startSession(now: number, idleSeconds: number, options: StartSes
     endReason: null,
     cameraEnabled: options.cameraEnabled ?? false,
     lookGraceMs: lookGraceSeconds * 1000,
+    maxDurationMs: maxDurationMinutes === null ? null : maxDurationMinutes * 60_000,
     catAccumulatedMs: 0,
     humanAccumulatedMs: 0,
     activeWatch: null,
@@ -248,11 +272,11 @@ export function openMenu(s: PlaySession, now: number): PlaySession {
 
 /**
  * 「遊びに戻る」または10秒操作なし → メニューを閉じ、閉じた時刻から数え直す。
- * カメラを使う遊びで、メニューを開いたまま30分を過ぎていたら、閉じた時点で終わる（FR2.3 の例外）。
+ * メニューを開いたまま上限（maxDurationMs）を過ぎていたら、閉じた時点で終わる（FR2.3 の例外）。
  */
 export function closeMenu(s: PlaySession, now: number): PlaySession {
   if (s.phase !== 'menu') return s;
-  if (s.cameraEnabled && now - s.startedAt >= CAMERA_MAX_SESSION_MS) {
+  if (s.maxDurationMs !== null && now - s.startedAt >= s.maxDurationMs) {
     return { ...s, phase: 'ended', endedAt: now, endReason: 'maxDuration', menuOpenedAt: null };
   }
   return {
@@ -273,8 +297,9 @@ export function endByOwner(s: PlaySession, now: number): PlaySession {
  * 時間を進める。自動で終わる・メニューが自動で閉じるのはここで決まる。
  * fingersDown が true（指が画面に触れたまま）なら、自動では終わらない。
  *
- * カメラを使う遊びは、30分（CAMERA_MAX_SESSION_MS）で終わる（FR2.3）。メニューを開いたまま
- * 30分になったときは、ここでは終わらせず、メニューを閉じた時点で終わらせる（下記の例外）。
+ * 遊びの長さの上限（maxDurationMs。飼い主の設定、FR2.3）に達したら終わる。カメラの有無に
+ * 関わらず適用する。メニューを開いたまま上限になったときは、ここでは終わらせず、メニューを
+ * 閉じた時点で終わらせる（下記の例外）。
  */
 export function tick(s: PlaySession, now: number, fingersDown = false): PlaySession {
   if (s.phase === 'menu') {
@@ -284,7 +309,7 @@ export function tick(s: PlaySession, now: number, fingersDown = false): PlaySess
     return s;
   }
   if (s.phase === 'ended' || fingersDown) return s;
-  if (s.cameraEnabled && now - s.startedAt >= CAMERA_MAX_SESSION_MS) {
+  if (s.maxDurationMs !== null && now - s.startedAt >= s.maxDurationMs) {
     return { ...s, phase: 'ended', endedAt: now, endReason: 'maxDuration' };
   }
   if (now - s.idleAnchorAt >= s.idleMs) {
@@ -335,21 +360,42 @@ export function menuSecondsLeft(s: PlaySession, now: number): number {
 }
 
 /**
+ * 始めてから終わるまでの実時間（ミリ秒。FR4.1・FR9.1。v0.2 ループバック2）。
+ * まだ終わっていなければ 0。上限（FR2.3）で終わったときは上限ちょうどになる
+ * （tick・closeMenu が、上限に達した時刻を endedAt にするため）。
+ */
+export function elapsedMs(s: PlaySession): number {
+  if (s.endedAt === null) return 0;
+  return Math.max(0, s.endedAt - s.startedAt);
+}
+
+/**
  * 終わった遊びを記録にするか。
  * - カメラを使わない遊び、またはカメラを試みたが一度も見分けの結果が得られなかった端末
  *   （FR1.5：カメラが使えない端末は見分けなしと同じに動く）：一度も触られなかったら
- *   記録しない（v0.1 のまま）
+ *   記録しない（v0.1 のまま。FR4.7）。触っていれば記録する
  * - カメラで一度でも見分けの結果が得られた遊び：1回でも触っていれば、見ていた時間が
  *   0 でも記録を作る（FR4.7）。触っておらず、ネコ・人間とも見ていた時間が 0 なら記録を作らない
+ *
+ * 記録・表示の大きい数字（durationMs）は、どの場合も「始めてから終わるまでの実時間」
+ * （elapsedMs）にそろえる（FR4.1・FR9.1。v0.2 ループバック2）。カメラを使った遊びのときだけ、
+ * その下に出す内訳として catDurationMs・humanDurationMs（見ていた時間）を入れる。cameraUsed で、
+ * 内訳を出すか「分けていません」を出すかを判定する（ネコ・人間が両方 0 でも取り違えない）。
  */
 export function outcomeOf(s: PlaySession): SessionOutcome {
-  const cameraWasUsed = s.cameraEnabled && s.lastObservedAt !== null;
-  if (!cameraWasUsed) {
+  // 上限（FR2.3）に達して終わったときだけ、その分数を結果に入れる（表示用）。
+  const cappedAtMinutes = s.endReason === 'maxDuration' && s.maxDurationMs !== null ? Math.round(s.maxDurationMs / 60_000) : undefined;
+  const cameraUsed = s.cameraEnabled && s.lastObservedAt !== null;
+  if (!cameraUsed) {
+    // カメラなし・断られた・使えない端末：一度も触らなければ記録しない（FR4.7）。
+    // 触っていれば、始めてから終わるまでの実時間を記録する（内訳は出さない。FR3.3）。
     if (s.firstTouchAt === null) return { recorded: false };
     return {
       recorded: true,
       playedAt: new Date(s.firstTouchAt).toISOString(),
-      durationMs: playedMs(s),
+      durationMs: elapsedMs(s),
+      cameraUsed: false,
+      cappedAtMinutes,
     };
   }
   const catDurationMs = catWatchedMs(s);
@@ -360,8 +406,10 @@ export function outcomeOf(s: PlaySession): SessionOutcome {
   return {
     recorded: true,
     playedAt: new Date(playedAtMs).toISOString(),
-    durationMs: catDurationMs + humanDurationMs,
+    durationMs: elapsedMs(s),
+    cameraUsed: true,
     catDurationMs,
     humanDurationMs,
+    cappedAtMinutes,
   };
 }

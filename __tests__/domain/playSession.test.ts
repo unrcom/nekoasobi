@@ -1,8 +1,8 @@
 import {
-  CAMERA_MAX_SESSION_MS,
   catTouch,
   catWatchedMs,
   closeMenu,
+  elapsedMs,
   endByOwner,
   humanWatchedMs,
   MENU_AUTO_CLOSE_MS,
@@ -29,20 +29,25 @@ function runUntil(s: PlaySession, from: number, to: number): PlaySession {
 }
 
 describe('played time (FR5.1)', () => {
-  it('counts only from the first to the last cat touch', () => {
+  it('counts only from the first to the last cat touch, but records the start-to-end elapsed time (FR4.1 ループバック2)', () => {
     // 遊び画面が始まって10秒後に最初に触り、その5分後に最後に触り、30秒後に自動で終わった
-    let s = startSession(T0, 30);
+    // （上限の既定5分と重なってしまうため、ここでは明示的に「上限なし」にする）
+    let s = startSession(T0, 30, { maxDurationMinutes: null });
     s = catTouch(s, T0 + 10 * S);
     for (let t = T0 + 20 * S; t <= T0 + 310 * S; t += 10 * S) s = catTouch(tick(s, t), t);
     s = runUntil(s, T0 + 311 * S, T0 + 400 * S);
 
     expect(s.phase).toBe('ended');
     expect(s.endedAt).toBe(T0 + 340 * S);
+    // 触った時間（最初〜最後のタッチ）は 300 秒のまま
     expect(playedMs(s)).toBe(300 * S);
+    // ループバック2：記録・表示の大きい数字は、始めてから終わるまでの実時間（340 秒）にそろえる。
+    // カメラを使っていないので cameraUsed: false、内訳（cat/human）は入れない（FR3.3）
     expect(outcomeOf(s)).toEqual({
       recorded: true,
       playedAt: new Date(T0 + 10 * S).toISOString(),
-      durationMs: 300 * S,
+      durationMs: 340 * S,
+      cameraUsed: false,
     });
   });
 });
@@ -73,8 +78,9 @@ describe('auto end (FR4.1, FR4.3, FR4.4)', () => {
     expect(tick(s, T0 + 120 * S).phase).toBe('ended');
   });
 
-  it('has no upper time limit while the cat keeps touching (FR4.3)', () => {
-    let s = startSession(T0, 30);
+  it('has no upper time limit while the cat keeps touching, when the cap is set to "unlimited" (FR4.3, FR2.3)', () => {
+    // v0.1 では上限が存在しなかった。v0.2 では、飼い主が「上限なし」を選んだときだけこの動きになる
+    let s = startSession(T0, 30, { maxDurationMinutes: null });
     const threeHours = 3 * 60 * 60 * S;
     for (let t = T0; t <= T0 + threeHours; t += 20 * S) s = catTouch(tick(s, t), t);
     expect(s.phase).toBe('playing');
@@ -88,6 +94,12 @@ describe('auto end (FR4.1, FR4.3, FR4.4)', () => {
 
   it('rejects a non-positive idle time', () => {
     expect(() => startSession(T0, 0)).toThrow(RangeError);
+  });
+
+  it('rejects a non-positive duration cap, but accepts null ("unlimited")', () => {
+    expect(() => startSession(T0, 30, { maxDurationMinutes: 0 })).toThrow(RangeError);
+    expect(() => startSession(T0, 30, { maxDurationMinutes: -1 })).toThrow(RangeError);
+    expect(startSession(T0, 30, { maxDurationMinutes: null }).maxDurationMs).toBeNull();
   });
 });
 
@@ -254,23 +266,109 @@ describe('camera-driven play (FR2, FR4.1〜FR4.5, FR4.7)', () => {
     expect(humanWatchedMs(s)).toBe(0);
   });
 
-  it('ends exactly at 30 minutes, and defers to when the menu closes if it is open at that time (FR2.3)', () => {
+  it('ends exactly at the configured cap (30 min here), and defers to when the menu closes if it is open at that time (FR2.3)', () => {
+    const CAP_MS = 30 * 60_000;
     // ネコが見続けている間、定期的に observeLook が呼ばれる想定（アイドル終了は起きない）
-    let s = startSession(T0, 30, { cameraEnabled: true });
-    for (let t = T0; t <= T0 + CAMERA_MAX_SESSION_MS - S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
+    let s = startSession(T0, 30, { cameraEnabled: true, maxDurationMinutes: 30 });
+    for (let t = T0; t <= T0 + CAP_MS - S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
     expect(s.phase).toBe('playing');
-    const ended = tick(observeLook(s, T0 + CAMERA_MAX_SESSION_MS, look('looking', 'absent')), T0 + CAMERA_MAX_SESSION_MS);
+    const ended = tick(observeLook(s, T0 + CAP_MS, look('looking', 'absent')), T0 + CAP_MS);
     expect(ended.phase).toBe('ended');
     expect(ended.endReason).toBe('maxDuration');
+    expect(outcomeOf(ended)).toMatchObject({ cappedAtMinutes: 30 });
 
-    // メニューを開いたまま30分になったら、閉じた時点で終わる
-    let withMenu = startSession(T0, 30, { cameraEnabled: true });
-    for (let t = T0; t <= T0 + CAMERA_MAX_SESSION_MS - S; t += 10 * S) withMenu = tick(observeLook(withMenu, t, look('looking', 'absent')), t);
-    withMenu = openMenu(withMenu, T0 + CAMERA_MAX_SESSION_MS - S);
-    const stillInMenuPastLimit = tick(withMenu, T0 + CAMERA_MAX_SESSION_MS + 5 * S);
+    // メニューを開いたまま上限になったら、閉じた時点で終わる
+    let withMenu = startSession(T0, 30, { cameraEnabled: true, maxDurationMinutes: 30 });
+    for (let t = T0; t <= T0 + CAP_MS - S; t += 10 * S) withMenu = tick(observeLook(withMenu, t, look('looking', 'absent')), t);
+    withMenu = openMenu(withMenu, T0 + CAP_MS - S);
+    const stillInMenuPastLimit = tick(withMenu, T0 + CAP_MS + 5 * S);
     expect(stillInMenuPastLimit.phase).toBe('menu'); // tick は menu 分岐が先なので、ここでは終わらない
-    const closed = closeMenu(stillInMenuPastLimit, T0 + CAMERA_MAX_SESSION_MS + 5 * S);
+    const closed = closeMenu(stillInMenuPastLimit, T0 + CAP_MS + 5 * S);
     expect(closed.phase).toBe('ended');
     expect(closed.endReason).toBe('maxDuration');
+  });
+
+  it('applies the configured cap even without the camera (ループバック1：以前は上限がなかった動きの変更)', () => {
+    // カメラを使わない遊び（cameraEnabled 既定の false）でも、設定の上限（ここでは2分）で終わる
+    let s = startSession(T0, 9999, { maxDurationMinutes: 2 });
+    s = catTouch(s, T0);
+    s = tick(s, T0 + 60 * S);
+    expect(s.phase).toBe('playing'); // まだ上限前
+    const ended = tick(s, T0 + 120 * S);
+    expect(ended.phase).toBe('ended');
+    expect(ended.endReason).toBe('maxDuration');
+    expect(outcomeOf(ended)).toMatchObject({ cappedAtMinutes: 2 });
+  });
+
+  it('never ends on its own when the cap is "unlimited" (null), at the 120-minute boundary (FR2.3)', () => {
+    // 「上限なし」（null）は、いくら経っても maxDuration では終わらない。指を触れたままにして、
+    // idle（自動で終わるまで）で終わらないようにし、上限だけを確かめる
+    let s = startSession(T0, 30, { maxDurationMinutes: null });
+    s = catTouch(s, T0);
+    const past120Minutes = 121 * 60 * S;
+    s = tick(s, T0 + past120Minutes, true);
+    expect(s.phase).toBe('playing');
+    expect(s.maxDurationMs).toBeNull();
+  });
+});
+
+describe('start-to-end elapsed time in the outcome (FR4.1, FR9.1, ループバック2)', () => {
+  const look = (cat: LookObservation['cat'], human: LookObservation['human']): LookObservation => ({ cat, human });
+
+  it('records the start-to-end elapsed time and the cat/human breakdown for a camera session', () => {
+    // 開始から 50 秒後に飼い主が終える。ネコ 40 秒・人間 10 秒（内訳）。大きい数字は開始→終了の 50 秒
+    let s = startSession(T0, 30, { cameraEnabled: true, lookGraceSeconds: 60 });
+    s = observeLook(s, T0, look('looking', 'absent'));
+    s = observeLook(s, T0 + 40 * S, look('absent', 'looking'));
+    s = endByOwner(s, T0 + 50 * S);
+    const outcome = outcomeOf(s);
+    expect(outcome).toEqual({
+      recorded: true,
+      playedAt: new Date(T0).toISOString(),
+      durationMs: 50 * S, // 始めてから終わるまで
+      cameraUsed: true,
+      catDurationMs: 40 * S,
+      humanDurationMs: 10 * S,
+    });
+  });
+
+  it('reports elapsed exactly equal to the cap when the session ends at the duration limit (camera on)', () => {
+    const CAP_MS = 60_000; // 1 分
+    let s = startSession(T0, 30, { cameraEnabled: true, maxDurationMinutes: 1 });
+    for (let t = T0; t <= T0 + CAP_MS - S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
+    const ended = tick(observeLook(s, T0 + CAP_MS, look('looking', 'absent')), T0 + CAP_MS);
+    expect(ended.endReason).toBe('maxDuration');
+    const outcome = outcomeOf(ended);
+    // 大きい数字（durationMs）は上限ちょうど（60 秒）。cappedAtMinutes も入る
+    expect(outcome).toMatchObject({ recorded: true, durationMs: CAP_MS, cameraUsed: true, cappedAtMinutes: 1 });
+  });
+
+  it('reports elapsed exactly equal to the cap for a camera-off session, with cameraUsed false', () => {
+    const CAP_MS = 3 * 60_000; // 3 分
+    let s = startSession(T0, 9999, { maxDurationMinutes: 3 });
+    s = catTouch(s, T0 + 5 * S); // 開始 5 秒後に最初のタッチ
+    const ended = tick(s, T0 + CAP_MS);
+    expect(ended.endReason).toBe('maxDuration');
+    const outcome = outcomeOf(ended);
+    // 大きい数字は開始→終了＝上限ちょうど（180 秒）。カメラなしなので内訳は入れず cameraUsed: false
+    expect(outcome).toEqual({
+      recorded: true,
+      playedAt: new Date(T0 + 5 * S).toISOString(),
+      durationMs: CAP_MS,
+      cameraUsed: false,
+      cappedAtMinutes: 3,
+    });
+  });
+
+  it('does not record a camera-off session that was never touched, even though elapsed > 0 (FR4.7)', () => {
+    // カメラなしで一度も触らずに終わった遊びは、elapsed が 0 より大きくても記録しない
+    const s = tick(startSession(T0, 30), T0 + 30 * S);
+    expect(elapsedMs(s)).toBeGreaterThan(0);
+    expect(outcomeOf(s)).toEqual({ recorded: false });
+  });
+
+  it('elapsedMs is 0 before the session ends', () => {
+    const s = catTouch(startSession(T0, 30), T0 + 5 * S);
+    expect(elapsedMs(s)).toBe(0);
   });
 });

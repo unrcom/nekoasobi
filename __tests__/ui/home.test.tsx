@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
 import HomeScreen from '../../app/index';
+import { createDebugFlagsStore } from '../../src/data/debugFlagsStore';
 import { MAX_RETRY_FAILURES, PENDING_STORAGE_KEY, type PendingEntry } from '../../src/data/pendingQueue';
 import { createSettingsStore } from '../../src/data/settingsStore';
 import { makeHarness, renderWithApp } from '../helpers/appHarness';
@@ -40,6 +41,30 @@ describe('S2 ホーム', () => {
     expect(screen.getByTestId('home-version')).toHaveTextContent(/^v/);
   });
 
+  it('hides the camera-probe entry point in distributed builds, and shows it only when the debug overlay is on (ループバック1 / TestFlight 配布前の整理)', async () => {
+    await renderWithApp(<HomeScreen />, makeHarness());
+    // 既定（配る版）では隠れている
+    expect(screen.queryByTestId('home-camera-probe-button')).toBeNull();
+
+    // 版表示を7回タップして確かめ用の表示をオンにすると出る
+    const version = screen.getByTestId('home-version');
+    for (let i = 0; i < 7; i += 1) await fireEvent.press(version);
+    await fireEvent.press(await screen.findByTestId('home-camera-probe-button'));
+    expect(mockRouter.push).toHaveBeenCalledWith('/camera-probe');
+  });
+
+  it('toggles the debug overlay flag after 7 taps on the version label within 3 seconds, and persists it (ループバック1)', async () => {
+    await renderWithApp(<HomeScreen />, makeHarness());
+    const version = screen.getByTestId('home-version');
+    for (let i = 0; i < 7; i += 1) await fireEvent.press(version);
+
+    await waitFor(async () => expect((await createDebugFlagsStore().load()).cameraDebugOn).toBe(true));
+
+    // もう7回タップすると、オフに戻る
+    for (let i = 0; i < 7; i += 1) await fireEvent.press(version);
+    await waitFor(async () => expect((await createDebugFlagsStore().load()).cameraDebugOn).toBe(false));
+  });
+
   it('saves seconds, sound and background as soon as they change (FR4.2, FR2.6)', async () => {
     await renderWithApp(<HomeScreen />, makeHarness());
     expect(screen.getByTestId('settings-idle-30')).toHaveProp('accessibilityState', { checked: true });
@@ -56,6 +81,7 @@ describe('S2 ホーム', () => {
         preyCounts: { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1 },
         lookGraceSeconds: 60,
         boredSeconds: 10,
+        playCapMinutes: 5,
       }),
     );
     expect(screen.getByTestId('settings-idle-120')).toHaveProp('accessibilityState', { checked: true });

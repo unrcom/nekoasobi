@@ -6,6 +6,8 @@
  * - カメラでネコ・人間を見分け、見ている間は自動で終わらせない（FR2）。カメラの許可を
  *   始めた直後に聞く（FR3.1）。断られた・使えない端末では、今までどおりタッチだけで
  *   遊べる（FR3.2、Constraints）。映像は画面に出さない（Assumption A4）
+ * - 遊びの長さの上限（FR2.3）は、飼い主の設定（settings.playCapMinutes）から渡す。カメラの
+ *   有無に関わらず同じ上限を適用する（ループバック1）
  */
 import { useKeepAwake } from 'expo-keep-awake';
 import { useRouter } from 'expo-router';
@@ -83,11 +85,13 @@ export default function PlayScreen() {
   useBlockBackButton();
 
   const router = useRouter();
-  const { settings } = useApp();
+  const { settings, debugFlags } = useApp();
   const [session, setSession] = useState<PlaySession>(() =>
     startSession(Date.now(), settings.idleSeconds, {
       cameraEnabled: CAMERA_ENABLED,
       lookGraceSeconds: settings.lookGraceSeconds,
+      // 「上限なし」は null で渡す（カメラの有無に関わらず適用。FR2.3）
+      maxDurationMinutes: settings.playCapMinutes === 'unlimited' ? null : settings.playCapMinutes,
     }),
   );
   const sessionRef = useRef(session);
@@ -112,11 +116,16 @@ export default function PlayScreen() {
               record: {
                 clientId: createClientId(),
                 playedAt: outcome.playedAt,
+                // 大きい数字は始めてから終わるまでの実時間（outcome.durationMs = elapsed）に
+                // そろえる（FR4.1・FR9.1）。duration_ms 列も互換のため同じ値を入れる
                 durationMs: outcome.durationMs,
+                elapsedMs: outcome.durationMs,
+                cameraUsed: outcome.cameraUsed,
                 catDurationMs: outcome.catDurationMs,
                 humanDurationMs: outcome.humanDurationMs,
                 tapCount: tapCountRef.current,
                 hitCounts: hitCountsRef.current,
+                cappedAtMinutes: outcome.cappedAtMinutes,
               },
             }
           : { recorded: false, cameraPermissionDenied: cameraPermissionDeniedRef.current },
@@ -204,7 +213,7 @@ export default function PlayScreen() {
               }}
               onCatVisibleOnlyChange={setCatVisibleOnly}
             />
-            {SHOW_CAMERA_DEBUG ? <CameraDebugOverlay look={look} /> : null}
+            {debugFlags.cameraDebugOn ? <CameraDebugOverlay look={look} /> : null}
           </>
         )}
       </LookDetectionHost>
@@ -220,6 +229,7 @@ export default function PlayScreen() {
         catVisibleOnly={catVisibleOnly}
         boredSeconds={settings.boredSeconds}
         hiddenFromAccessibility={menuOpen}
+        showDebug={debugFlags.cameraDebugOn}
       />
       {menuOpen ? (
         <OwnerMenu
@@ -234,12 +244,13 @@ export default function PlayScreen() {
 }
 
 /**
- * 確かめ用のビルド（EXPO_PUBLIC_CAMERA_PROBE=1）のときだけ、遊び画面の左上に
+ * 確かめ用の表示（debugFlags.cameraDebugOn が true のときだけ）、遊び画面の左上に
  * カメラの結線の状態を小さく出す（実機で「どこで止まっているか」を見るため）。
- * 映像・顔の値は出さない（NFR1）。ふだんのビルドでは出ない。
+ * 映像・顔の値は出さない（NFR1）。ふだんは出ない（初期値オフ）。ホーム画面の版表示を
+ * 3秒以内に7回タップする隠し操作でオン・オフを切り替える（HiddenDebugToggle.tsx。
+ * v0.2 ループバック1：ビルド時の環境変数 EXPO_PUBLIC_CAMERA_PROBE に代わる）。
+ * FpsMeter（右上）と重ならないよう、ここは左上に置く。
  */
-const SHOW_CAMERA_DEBUG = process.env.EXPO_PUBLIC_CAMERA_PROBE === '1';
-
 function CameraDebugOverlay({ look }: { look: LookDetectionState }) {
   const d = look.debug;
   const age = look.lastResultAt === null ? '-' : `${Math.round((Date.now() - look.lastResultAt) / 100) / 10}s`;

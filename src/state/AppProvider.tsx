@@ -6,6 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { createAuthRepository, type AuthRepository } from '../data/authRepository';
+import { createDebugFlagsStore, DEFAULT_DEBUG_FLAGS, type DebugFlags, type DebugFlagsStore } from '../data/debugFlagsStore';
 import { netInfoNetwork, type NetworkStatus } from '../data/network';
 import { PendingQueue, startAutoRetry } from '../data/pendingQueue';
 import { createRecordRepository, type RecordRepository } from '../data/recordRepository';
@@ -22,6 +23,7 @@ export type AppServices = {
   records: RecordRepository;
   pending: PendingQueue;
   settingsStore: SettingsStore;
+  debugFlagsStore: DebugFlagsStore;
   network: NetworkStatus;
 };
 
@@ -38,6 +40,7 @@ export function createDefaultServices(): AppServices {
       isOnline: () => netInfoNetwork.isOnline(),
     }),
     settingsStore: createSettingsStore(),
+    debugFlagsStore: createDebugFlagsStore(),
     network: netInfoNetwork,
   };
 }
@@ -49,6 +52,8 @@ type AppContextValue = {
   setUserId: (userId: string | null) => void;
   settings: PlaySettings;
   updateSettings: (patch: Partial<PlaySettings>) => Promise<void>;
+  debugFlags: DebugFlags;
+  updateDebugFlags: (patch: Partial<DebugFlags>) => Promise<void>;
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -58,6 +63,7 @@ export function AppProvider({ services, children }: { services: AppServices; chi
   const [authReady, setAuthReady] = useState(false);
   const [settingsReady, setSettingsReady] = useState(false);
   const [settings, setSettings] = useState<PlaySettings>({ ...DEFAULT_SETTINGS });
+  const [debugFlags, setDebugFlags] = useState<DebugFlags>({ ...DEFAULT_DEBUG_FLAGS });
 
   useEffect(() => {
     let active = true;
@@ -72,6 +78,10 @@ export function AppProvider({ services, children }: { services: AppServices; chi
       .then((loaded) => active && setSettings(loaded))
       .catch((error) => console.warn('[app] could not load settings', error))
       .finally(() => active && setSettingsReady(true));
+    services.debugFlagsStore
+      .load()
+      .then((loaded) => active && setDebugFlags(loaded))
+      .catch((error) => console.warn('[app] could not load debug flags', error));
     return () => {
       active = false;
       unsubscribe();
@@ -93,9 +103,27 @@ export function AppProvider({ services, children }: { services: AppServices; chi
     [services, settings],
   );
 
+  const updateDebugFlags = useCallback(
+    async (patch: Partial<DebugFlags>) => {
+      const next = { ...debugFlags, ...patch };
+      setDebugFlags(next);
+      await services.debugFlagsStore.save(next);
+    },
+    [services, debugFlags],
+  );
+
   const value = useMemo<AppContextValue>(
-    () => ({ services, ready: authReady && settingsReady, userId, setUserId, settings, updateSettings }),
-    [services, authReady, settingsReady, userId, settings, updateSettings],
+    () => ({
+      services,
+      ready: authReady && settingsReady,
+      userId,
+      setUserId,
+      settings,
+      updateSettings,
+      debugFlags,
+      updateDebugFlags,
+    }),
+    [services, authReady, settingsReady, userId, settings, updateSettings, debugFlags, updateDebugFlags],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

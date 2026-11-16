@@ -7,6 +7,7 @@ import type { Point } from '../../src/domain/alphaGesture';
 import type { NewRecord, PlayRecord } from '../../src/domain/records';
 import type { AuthRepository } from '../../src/data/authRepository';
 import type { NetworkStatus } from '../../src/data/network';
+import { createDebugFlagsStore } from '../../src/data/debugFlagsStore';
 import { PendingQueue } from '../../src/data/pendingQueue';
 import type { RecordRepository } from '../../src/data/recordRepository';
 import { createSettingsStore } from '../../src/data/settingsStore';
@@ -47,6 +48,7 @@ export function makeHarness(options: { userId?: string | null; online?: boolean 
     records,
     pending: new PendingQueue({ storage: AsyncStorage, send, isOnline: network.isOnline }),
     settingsStore: createSettingsStore(),
+    debugFlagsStore: createDebugFlagsStore(),
     network,
   };
   return { services, auth, records, send, net };

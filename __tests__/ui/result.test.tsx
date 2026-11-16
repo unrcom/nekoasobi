@@ -60,12 +60,46 @@ describe('S5 遊びの結果', () => {
   it('shows the cat and human watched time separately for a camera-driven session (FR9.1)', async () => {
     setLatestResult({
       recorded: true,
-      record: { ...record, catDurationMs: 500_000, humanDurationMs: 250_000 },
+      record: { ...record, cameraUsed: true, catDurationMs: 500_000, humanDurationMs: 250_000 },
     });
     await renderWithApp(<ResultScreen />, makeHarness());
 
     expect(screen.getByTestId('result-cat-duration')).toHaveTextContent(/ネコ.*8分20秒/);
     expect(screen.getByTestId('result-human-duration')).toHaveTextContent(/人間.*4分10秒/);
+    expect(screen.queryByTestId('result-no-split')).toBeNull();
+  });
+
+  it('shows "カメラを使わなかったので、ネコと人間は分けていません" for a camera-off session (FR3.3, FR9.1 ループバック2)', async () => {
+    setLatestResult({ recorded: true, record: { ...record, cameraUsed: false } });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.getByTestId('result-no-split')).toHaveTextContent('カメラを使わなかったので、ネコと人間は分けていません');
+    expect(screen.queryByTestId('result-split-duration')).toBeNull();
+  });
+
+  it('shows the start-to-end elapsed time as the big number, using elapsedMs when present (FR4.1, FR9.1 ループバック2)', async () => {
+    // elapsedMs（3分）が大きい数字。durationMs（触った時間 2分11秒相当）とは別でも elapsedMs を出す
+    setLatestResult({
+      recorded: true,
+      record: { ...record, durationMs: 131_000, elapsedMs: 180_000, cameraUsed: false },
+    });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.getByTestId('result-time')).toHaveTextContent('3分00秒');
+  });
+
+  it('shows "上限（○分）まで遊んだ" when the session ended at the configured duration cap (FR2.3)', async () => {
+    setLatestResult({ recorded: true, record: { ...record, cappedAtMinutes: 5 } });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.getByTestId('result-capped')).toHaveTextContent('上限（5分）まで遊んだ');
+  });
+
+  it('does not show the capped message for a session that ended another way (FR2.3)', async () => {
+    setLatestResult({ recorded: true, record });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.queryByTestId('result-capped')).toBeNull();
   });
 
   it('distinguishes a denied camera permission from "nobody was there" (FR3.3, FR3.4)', async () => {

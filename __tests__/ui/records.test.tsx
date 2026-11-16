@@ -15,11 +15,15 @@ function rec(id: string, day: number, durationMs: number, memo: string | null = 
     id,
     playedAt: new Date(2026, 10, day, 20, 15).toISOString(),
     durationMs,
+    // 既定ではカメラを使う新しい記録（大きい数字 = 始めてから終わるまで = durationMs）
+    elapsedMs: durationMs,
+    cameraUsed: true,
     catDurationMs: durationMs,
     humanDurationMs: 0,
     isLegacyRecord: false,
     tapCount: 0,
     hitCounts: {},
+    cappedAtMinutes: null,
     memo,
     clientId: `c-${id}`,
   };
@@ -37,7 +41,7 @@ afterEach(() => jest.restoreAllMocks());
 
 describe('S6 記録', () => {
   it('marks a legacy (pre-v0.2) record and shows the cat/human split for a new one (FR9.1)', async () => {
-    const legacy: PlayRecord = { ...rec('legacy', 1, 300_000), isLegacyRecord: true, catDurationMs: 0, humanDurationMs: 0 };
+    const legacy: PlayRecord = { ...rec('legacy', 1, 300_000), isLegacyRecord: true, elapsedMs: null, cameraUsed: null, catDurationMs: 0, humanDurationMs: 0 };
     const fresh: PlayRecord = { ...rec('fresh', 2, 300_000), catDurationMs: 200_000, humanDurationMs: 100_000 };
     const h = makeHarness();
     h.records.list.mockResolvedValue([fresh, legacy]);
@@ -48,6 +52,32 @@ describe('S6 記録', () => {
     expect(screen.getByTestId('records-split-fresh')).toHaveTextContent(/ネコ.*3分20秒.*人間.*1分40秒/);
   });
 
+  it('shows "分けていません" for a camera-off record and the start-to-end elapsed time as the big number (FR3.3, FR4.1, FR9.1 ループバック2)', async () => {
+    // カメラなしの v0.2 記録：大きい数字は elapsedMs（3分）、内訳は出さず「分けていません」の一文
+    const cameraOff: PlayRecord = {
+      ...rec('off', 3, 131_000),
+      elapsedMs: 180_000,
+      cameraUsed: false,
+      catDurationMs: 0,
+      humanDurationMs: 0,
+    };
+    const h = makeHarness();
+    h.records.list.mockResolvedValue([cameraOff]);
+    await renderWithApp(<RecordsScreen />, h);
+
+    expect(await screen.findByTestId('records-no-split-off')).toHaveTextContent('カメラを使わなかったので、ネコと人間は分けていません');
+    expect(screen.queryByTestId('records-split-off')).toBeNull();
+    expect(screen.getByText('3分00秒')).toBeOnTheScreen();
+  });
+
+  it('shows "上限（○分）まで遊んだ" for a record that ended at the configured duration cap (FR2.3, FR9.1)', async () => {
+    const capped: PlayRecord = { ...rec('capped', 3, 300_000), cappedAtMinutes: 5 };
+    const h = makeHarness();
+    h.records.list.mockResolvedValue([capped]);
+    await renderWithApp(<RecordsScreen />, h);
+
+    expect(await screen.findByTestId('records-capped-capped')).toHaveTextContent('上限（5分）まで遊んだ');
+  });
 
   it('lists records newest first with the recent-3 average (FR6.1)', async () => {
     const h = makeHarness();

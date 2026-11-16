@@ -2,6 +2,7 @@ import {
   addHit,
   addHits,
   createClientId,
+  displayDurationMs,
   formatDuration,
   formatPlayedAt,
   formatPlayedAtSpoken,
@@ -17,13 +18,16 @@ function makeRecord(overrides: Partial<PlayRecord>): PlayRecord {
     id: 'r1',
     playedAt: new Date(2026, 10, 1, 21, 40).toISOString(),
     durationMs,
-    // 既定ではカメラを使う新しい記録とみなし、ネコの時間 = durationMs にする
-    // （recentAverageMs のテストが catDurationMs を基準に動くため）
+    // 既定ではカメラを使う新しい記録とみなす（大きい数字 = 始めてから終わるまで = durationMs）
+    elapsedMs: durationMs,
+    cameraUsed: true,
+    // ネコの時間 = durationMs にする（recentAverageMs のテストが catDurationMs を基準に動くため）
     catDurationMs: durationMs,
     humanDurationMs: 0,
     isLegacyRecord: false,
     tapCount: 0,
     hitCounts: {},
+    cappedAtMinutes: null,
     memo: null,
     clientId: 'c1',
     ...overrides,
@@ -65,6 +69,18 @@ describe('formatDuration (FR5.2 遊んだ時間の表示)', () => {
     expect(formatDuration(75 * 60_000)).toBe('75分00秒');
     expect(() => formatDuration(-1)).toThrow(RangeError);
     expect(() => formatDuration(Number.NaN)).toThrow(RangeError);
+  });
+});
+
+describe('displayDurationMs (FR4.1, FR9.1 大きい数字の出し方 ループバック2)', () => {
+  it('uses the start-to-end elapsed time when present', () => {
+    // v0.2 の記録は elapsedMs を大きい数字に使う（触った時間 durationMs とは別でもよい）
+    expect(displayDurationMs({ durationMs: 131_000, elapsedMs: 180_000 })).toBe(180_000);
+  });
+
+  it('falls back to the played (touch) time for a legacy record with no elapsed time', () => {
+    // 前の版（v0.1 以前）の記録は elapsedMs が null。触った時間（durationMs）を使う
+    expect(displayDurationMs({ durationMs: 365_000, elapsedMs: null })).toBe(365_000);
   });
 });
 

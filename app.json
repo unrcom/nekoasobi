@@ -11,15 +11,16 @@
       "supportsTablet": true,
       "requireFullScreen": false,
       "bundleIdentifier": "dev.nekoui.app",
-      "buildNumber": "7",
-      "appleTeamId": "36T82WWNT5",
+      "buildNumber": "12",
+      "appleTeamId": "XAFS99C4CC",
       "infoPlist": {
-        "NSCameraUsageDescription": "ネコや人間が画面を見ているかを見分けるために、前のカメラを使います。映像は端末の中だけで見分けて、送ったり残したりしません。記録に残るのは見ていた時間と回数だけです。"
+        "NSCameraUsageDescription": "ネコや人間が画面を見ているかを見分けるために、前のカメラを使います。映像は端末の中だけで見分けて、送ったり残したりしません。記録に残るのは見ていた時間と回数だけです。",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "dev.nekoui.app",
-      "versionCode": 7
+      "versionCode": 12
     },
     "plugins": [
       "expo-router",
