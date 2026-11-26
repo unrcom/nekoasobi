@@ -22,10 +22,7 @@ export const BIRD_MOTION: BirdMotion = {
   fleeSpeed: 900,
   // FR2.4：画面の端から 40 点で向きを変える
   edgeTurn: 40,
-  // FR2.5：画面の外へ逃げてから 2〜5 秒で、端から歩いて入ってくる
-  returnMs: [2_000, 5_000],
-  // 遊び始めてから最初に入ってくるまでも、逃げたあとと同じだけ待つ
-  firstEnterMs: [2_000, 5_000],
+  // FR2.5：画面の外へ出きったあとは、世界が決めた時刻（間 ± ばらつき）に、端から歩いて入ってくる
   // 1 回跳ねるごとに、歩く向きを ±0.5 ラジアンの中で振る（まっすぐ歩き続けないように）
   wander: 0.5,
   bodyRadius: 24,
@@ -51,5 +48,9 @@ export const birdKind: PreyKind<BirdState> = {
   // 遊び画面の色の 2 番目（暗い背景でも明るい背景でも黄色）
   color: 1,
   Overlay: BirdRive,
+  // 前の小鳥は一覧に入れない（Step 24 で消す）。初めの値は関節のある小鳥（kinds/birdJoint.ts）と同じ
+  defaultCount: 1,
+  defaultIntervalSec: 3.5,
+  defaultSpreadSec: 1.5,
 };
 /* eslint-enable @typescript-eslint/no-require-imports */

@@ -45,6 +45,7 @@ export function drawWorld(world: World, palette: PlayPalette, now: number, skipK
 
     for (const a of world.agents) {
       if (skipKinds.includes(a.kind)) continue;
+      if (a.phase === 'waiting') continue; // 待っている獲物は描かない（BR1.6）
       if (!PREY_BEHAVIORS[a.kind].isVisible(a.state)) continue;
       PREY_RENDERERS[a.kind](canvas, a.state, {
         color: colorOf(PREY_COLORS[a.kind], palette),

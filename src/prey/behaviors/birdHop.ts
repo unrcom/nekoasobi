@@ -7,12 +7,12 @@
  * - 歩いていて画面の端（端から edgeTurn）に着きそうなら、向きを変えて画面の中へ戻る
  * - 指が noticeRadius 以内に触れたら、触れた位置から離れる向きに fleeSpeed で飛んで画面の外へ出る
  *   （当たり範囲の中なら、ほかの獲物と同じく「捕まえた」で止まってから逃げる）
- * - 画面の外へ出たら、returnMs たってから画面の端から歩いて入ってくる
+ * - 画面の外へ出きったら、出きったと世界に知らせる。次に出る時刻は世界が決め、世界が appear を呼ぶと、端から歩いて入ってくる
  *
  * UI スレッドで動かすので関数はすべて 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  * 部品のメソッドと同じ名前の関数は使わない（worklet の取り込みで取り違えないように）。
  */
-import { RECALL_TIER, type Behavior, type Field, type Rand, type RecallRank, type Vec } from '../types';
+import type { Behavior, Field, Rand, Vec } from '../types';
 import { MOTION } from './toyMotion';
 
 /** 小鳥の動きの数（タブレットを基準にした画面の点・ミリ秒）。小鳥の定義に置く（FR2.8） */
@@ -29,10 +29,6 @@ export type BirdMotion = {
   fleeSpeed: number;
   /** 歩いていて、画面の端からこの距離に着いたら向きを変える */
   edgeTurn: number;
-  /** 画面の外へ逃げてから、また入ってくるまでの時間（毎回この範囲から選ぶ） */
-  returnMs: readonly [number, number];
-  /** 遊び始めてから、最初に入ってくるまでの時間 */
-  firstEnterMs: readonly [number, number];
   /** 1 回跳ねるごとに、歩く向きを左右に振る大きさ（ラジアン。この範囲で毎回選ぶ） */
   wander: number;
   /** 体の半分の大きさ（大きさ 1 のとき。画面に見えているかの判定に使う） */
@@ -57,8 +53,6 @@ export type BirdState = {
   hopStart: number;
   hopEnd: number;
   restUntil: number;
-  /** 画面の外にいる間の、また入ってくる時刻 */
-  returnAt: number;
   /** 触られて、その場で止まっている時刻まで。過ぎたら逃げる */
   caughtUntil: number;
   /** 捕まったときに触れられた位置（止まり終わったら、ここから離れる向きに逃げる） */
@@ -109,11 +103,10 @@ function faceToward(state: BirdState, dx: number): void {
   if (dx !== 0) state.dir = dx > 0 ? 1 : -1;
 }
 
-/** 画面の外にいる状態にして、また入ってくる時刻を決める。 */
-function goAway(state: BirdState, returnAt: number): void {
+/** 画面の外にいる状態にする。 */
+function goAway(state: BirdState): void {
   'worklet';
   state.mode = 'away';
-  state.returnAt = returnAt;
   state.vx = 0;
   state.vy = 0;
 }
@@ -245,7 +238,6 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
         hopStart: 0,
         hopEnd: 0,
         restUntil: 0,
-        returnAt: ctx.now + between(ctx.rand, m.firstEnterMs),
         caughtUntil: 0,
         caughtFrom: { x: 0, y: 0 },
         vx: 0,
@@ -254,30 +246,38 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
         size: ctx.scale,
       };
     },
+    appear(state, field, now, rand) {
+      'worklet';
+      // 画面の外にいる小鳥が、端のすぐ外に立ち、画面の中へ向く（次のフレームから跳ね始める）
+      if (state.mode === 'away') enterFromEdge(state, field, now, rand, m);
+    },
     step(state, field, now, dt, rand) {
       'worklet';
       switch (state.mode) {
         case 'away':
-          if (now >= state.returnAt) enterFromEdge(state, field, now, rand, m);
-          return null;
+          return { cue: null, done: false };
         case 'caught':
           // 捕まえられている間は、その場で止まる。過ぎたら羽ばたいて逃げる
-          if (now < state.caughtUntil) return null;
+          if (now < state.caughtUntil) return { cue: null, done: false };
           fleeFrom(state, state.caughtFrom, m);
-          return 'flap';
+          return { cue: 'flap', done: false };
         case 'flee':
           state.x += state.vx * dt;
           state.y += state.vy * dt;
-          if (isBirdGone(state, field, m)) goAway(state, now + between(rand, m.returnMs));
-          return null;
+          // すっかり画面の外へ出きったら、出きった
+          if (isBirdGone(state, field, m)) {
+            goAway(state);
+            return { cue: null, done: true };
+          }
+          return { cue: null, done: false };
         case 'hop':
           moveAlongHop(state, field, now, rand, m);
-          return null;
+          return { cue: null, done: false };
         default:
-          if (now < state.restUntil) return null;
+          if (now < state.restUntil) return { cue: null, done: false };
           beginHop(state, field, now, rand, m);
           // 跳ねる音は、画面に見えているときだけ
-          return isBirdOnScreen(state, field, m) ? 'hop' : null;
+          return { cue: isBirdOnScreen(state, field, m) ? 'hop' : null, done: false };
       }
     },
     startle(state, from, _field, now) {
@@ -313,15 +313,6 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
     hitRadius(state) {
       'worklet';
       return m.hitRadius * state.size;
-    },
-    recallRank(state): RecallRank | null {
-      'worklet';
-      return state.mode === 'away' ? { tier: RECALL_TIER.appear, order: state.returnAt } : null;
-    },
-    recall(state, _field, now) {
-      'worklet';
-      // 次のフレームで端から入ってくる
-      state.returnAt = now;
     },
   };
 }

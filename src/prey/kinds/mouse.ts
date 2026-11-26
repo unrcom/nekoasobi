@@ -20,5 +20,9 @@ export const mouseKind: PreyKind<MouseAgentState> = {
   // スマートフォンのネズミは、タブレットより小さく描く
   size: { tablet: MOTION.mouseScale, phone: MOTION.phoneMouseScale },
   color: 'mouse',
+  // BR8.1：初めの数と、間 ± ばらつき（出てくるまでの幅 7〜17 秒）
+  defaultCount: 1,
+  defaultIntervalSec: 12,
+  defaultSpreadSec: 5,
 };
 /* eslint-enable @typescript-eslint/no-require-imports */

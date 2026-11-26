@@ -1,94 +1,153 @@
 /**
- * 獲物の世界（FR1.1・FR4.2・FR4.3・FR4.5・FR5.2）。遊び画面のすべての獲物（エージェント）と波紋を 1 つの値にまとめる。
- * - createWorld：種類ごとの数・画面の大きさ・タブレットかどうかから作る（JS スレッド）
- * - stepWorld：全部を 1 フレーム進め、鳴らす音の合図を返す（UI スレッド）
+ * 獲物の世界（FR1.1・FR3.4・FR4.2・FR4.3・FR5.2・FR5.3）。遊び画面のすべての獲物（エージェント）と波紋を 1 つの値にまとめる。
+ * - createWorld：種類ごとの出し方（PreySpawnSpec）・画面の大きさ・タブレットかどうかから作る（JS スレッド）。値は確かめて収める
+ * - stepWorld：全部を 1 フレーム進め、鳴らす音の合図を返す（UI スレッド）。出る時刻は世界が決める（BR1.1〜BR1.7）
  * - touchWorld：触った所の当たりを調べ、「捕まえた」（0.4 秒止まる）・逃げる・波紋を起こす（UI スレッド）
- * - 何も見えない時間が 5 秒を超えないよう、隠れている獲物を呼び戻す（v0.0.0 の keepSomethingOnScreen と
- *   同じ数え方を、何匹でも使えるようにしたもの）
+ * - 何も見えない時間が長くても、呼び戻さない（BR1.1）。待っている獲物は、決めた出る時刻まで出さない
  *
  * 獲物ごとの違いは、種類の動きの部品（kinds/index.ts の PREY_BEHAVIORS）に任せる。ここには種類ごとの分岐を書かない。
  * UI スレッドで動かす関数は 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  */
-import { MOTION } from '../behaviors/toyMotion';
 import { PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from '../kinds';
-import type { PreyCounts } from '../mix';
-import { NO_BORED_MULTIPLIER, type Agent, type Field, type Rand, type RecallRank, type SoundCue, type TouchResult, type Vec, type World } from '../types';
-import { lineUpPrey } from './lineUp';
+import {
+  NO_BORED_MULTIPLIER,
+  type Agent,
+  type Field,
+  type MotionVariant,
+  type PreyKind,
+  type PreySpawnSpec,
+  type Rand,
+  type SoundCue,
+  type TouchResult,
+  type Vec,
+  type World,
+} from '../types';
+import { show } from './guards';
 import { RIPPLE_LIFE_MS } from './ripple';
 
 /** 1 フレームで進める時間の上限（秒）。止まっていたあとに大きく飛ばないように */
 const MAX_DT = 0.05;
 
+/** 範囲（BR2.1〜BR2.3） */
+const COUNT_MAX = 20;
+const INTERVAL_MAX_SEC = 60;
+const SCALE_MIN = 0.5;
+const SCALE_MAX = 2;
+
 export type CreateWorldOptions = {
-  /** 種類ごとの数（設定の値。FR5.2） */
-  counts: PreyCounts;
+  /** 種類ごとの出し方（FR5.1〜FR5.6）。範囲の外の値は収め、知らない種類と重なりは飛ばす（BR2.1〜BR2.5） */
+  specs: readonly PreySpawnSpec[];
   field: Field;
   isTablet: boolean;
   now: number;
   rand?: Rand;
+  /** 動きの選び方（BR6.5）。遊びの世界はいつも full。base が来たら full にして警告を残す */
+  motionVariant?: MotionVariant;
 };
 
-/** 獲物の世界を作る（JS スレッドで呼ぶ）。種類ごとに決めた数だけ作る（範囲は設定を読むときに守る）。 */
-export function createWorld({ counts, field, isTablet, now, rand = Math.random }: CreateWorldOptions): World {
-  const agents: Agent[] = lineUpPrey(counts).map(({ kind, order }, id) => {
-    const def = PREY_KINDS.find((k) => k.id === kind);
-    if (!def) throw new Error(`[prey] unknown kind: ${kind}`);
-    const scale = isTablet ? def.size.tablet : def.size.phone;
-    return { id, kind, state: def.behavior.create({ field, isTablet, scale, now, rand, order }) };
-  });
-  return { agents, ripples: [], emptySince: null, lastNow: now, pointer: null, boredMultiplier: { ...NO_BORED_MULTIPLIER }, speedBoostUntil: 0 };
-}
-
-/** 画面に見えている獲物がいるか。 */
-export function isAnythingOnScreen(world: World, field: Field): boolean {
-  'worklet';
-  return world.agents.some((a) => PREY_BEHAVIORS[a.kind].isOnScreen(a.state, field));
-}
-
-function isEarlier(a: RecallRank, b: RecallRank): boolean {
-  'worklet';
-  return a.tier < b.tier || (a.tier === b.tier && a.order < b.order);
+/** 警告を端末のログに残す（値は show で文字にする。投げない）。 */
+function warnFixed(kind: string, name: string, got: unknown, fixed: string): void {
+  console.warn(`[prey] ${kind} ${name}: 受け取った値=${show(got)} → ${fixed}`);
 }
 
 /**
- * 画面に何も見えない状態が callBackAfterEmptyMs 続いたら、隠れている獲物を 1 匹呼び戻す（FR4.5）。
- * 呼び戻す順番は、動きの部品の recallRank が決める。呼び戻したら true。
+ * 数を、使える数にして、min〜max に収める。数でない値（ない・NaN・無限）は fallback にする（BR2.4）。
+ * 値を変えたときは、直した値ごとに警告を残す（BR2.1〜BR2.4）。
  */
-export function keepPreyOnScreen(world: World, field: Field, now: number): boolean {
-  'worklet';
-  if (isAnythingOnScreen(world, field)) {
-    world.emptySince = null;
-    return false;
-  }
-  if (world.emptySince === null) {
-    world.emptySince = now;
-    return false;
-  }
-  if (now - world.emptySince < MOTION.callBackAfterEmptyMs) return false;
+function fixNumber(kind: string, name: string, got: unknown, fallback: number, min: number, max: number, integer: boolean): number {
+  const usable = typeof got === 'number' && Number.isFinite(got);
+  const picked = usable ? (integer ? Math.floor(got) : got) : fallback;
+  const value = Math.min(max, Math.max(min, picked));
+  if (!usable) warnFixed(kind, name, got, `初めの値 ${value} にした`);
+  else if (value !== got) warnFixed(kind, name, got, `${value} に収めた`);
+  return value;
+}
 
-  // 次に呼び戻すまで、また同じだけ待つ
-  world.emptySince = now;
+type FixedSpec = { count: number; intervalSec: number; spreadSec: number; sizeScale: number; speedScale: number };
 
-  let chosen: Agent | null = null;
-  let chosenRank: RecallRank | null = null;
-  for (const a of world.agents) {
-    const rank = PREY_BEHAVIORS[a.kind].recallRank(a.state, now);
-    if (rank && (!chosenRank || isEarlier(rank, chosenRank))) {
-      chosen = a;
-      chosenRank = rank;
+/** 1 つの出し方の値を確かめて収める（BR2.1〜BR2.4）。 */
+function fixSpec(def: PreyKind, spec: PreySpawnSpec): FixedSpec {
+  const id = def.id;
+  const count = fixNumber(id, 'count', spec.count, def.defaultCount, 0, COUNT_MAX, true);
+  const intervalSec = fixNumber(id, 'intervalSec', spec.intervalSec, def.defaultIntervalSec, 0, INTERVAL_MAX_SEC, false);
+  const spreadSec = fixNumber(id, 'spreadSec', spec.spreadSec, Math.min(def.defaultSpreadSec, intervalSec), 0, intervalSec, false);
+  const sizeScale = fixNumber(id, 'sizeScale', spec.sizeScale, 1, SCALE_MIN, SCALE_MAX, false);
+  const speedScale = fixNumber(id, 'speedScale', spec.speedScale, 1, SCALE_MIN, SCALE_MAX, false);
+  return { count, intervalSec, spreadSec, sizeScale, speedScale };
+}
+
+/** 出し方の並びから、使うものだけを選ぶ。知らない種類と、同じ種類の重なりは飛ばす（BR2.5）。 */
+function acceptSpecs(specs: unknown): Map<string, PreySpawnSpec> {
+  const accepted = new Map<string, PreySpawnSpec>();
+  if (!Array.isArray(specs)) {
+    if (specs !== undefined) warnFixed('world', 'specs', specs, '獲物のいない世界');
+    return accepted;
+  }
+  for (const spec of specs as unknown[]) {
+    const kindId = (spec as { kindId?: unknown } | null)?.kindId;
+    if (typeof kindId !== 'string' || !PREY_KINDS.some((k) => k.id === kindId)) {
+      warnFixed('world', 'kindId', kindId, '知らない種類なので飛ばした');
+    } else if (accepted.has(kindId)) {
+      warnFixed(kindId, 'kindId', kindId, '同じ種類が重なったので、あとのものを飛ばした');
+    } else {
+      accepted.set(kindId, spec as PreySpawnSpec);
     }
   }
-  if (!chosen) return false;
-  PREY_BEHAVIORS[chosen.kind].recall(chosen.state, field, now);
-  return true;
+  return accepted;
+}
+
+/**
+ * 獲物の世界を作る（JS スレッドで呼ぶ）。出し方を確かめて収め、種類の一覧の順に、数だけ作る。
+ * 獲物は、画面の外で待っている形から始める。出る時刻は、1 匹ずつ「今の時刻 ＋ 0 秒から間の中」で決める（BR1.4・BR1.5）。
+ */
+export function createWorld({ specs, field, isTablet, now, rand = Math.random, motionVariant = 'full' }: CreateWorldOptions): World {
+  if (motionVariant !== 'full') warnFixed('world', 'motionVariant', motionVariant, 'full（遊びの世界はいつも full）');
+  const accepted = acceptSpecs(specs);
+  const agents: Agent[] = [];
+  for (const def of PREY_KINDS) {
+    const spec = accepted.get(def.id);
+    if (!spec) continue;
+    const fixed = fixSpec(def, spec);
+    const baseSize = isTablet ? def.size.tablet : def.size.phone;
+    for (let i = 0; i < fixed.count; i += 1) {
+      agents.push({
+        id: agents.length,
+        kind: def.id,
+        state: def.behavior.create({ field, isTablet, scale: baseSize, now, rand }),
+        phase: 'waiting',
+        nextAppearAt: now + fixed.intervalSec * 1000 * rand(),
+        intervalSec: fixed.intervalSec,
+        spreadSec: fixed.spreadSec,
+        baseSize,
+        sizeScale: fixed.sizeScale,
+        speedScale: fixed.speedScale,
+        lastTouchedAt: null,
+      });
+    }
+  }
+  return { agents, ripples: [], lastNow: now, pointer: null, boredMultiplier: { ...NO_BORED_MULTIPLIER }, speedBoostUntil: 0 };
+}
+
+/** 画面に見えている獲物がいるか（待っている獲物は見えない）。 */
+export function isAnythingOnScreen(world: World, field: Field): boolean {
+  'worklet';
+  return world.agents.some((a) => a.phase === 'out' && PREY_BEHAVIORS[a.kind].isOnScreen(a.state, field));
 }
 
 /** 触ってから逃げる速さを 1.5 倍にする倍率とその長さ（FR6.3）。カメラは使わない。 */
 export const TOUCH_SPEED_BOOST = 1.5;
 export const TOUCH_SPEED_BOOST_MS = 3_000;
 
+/** 出きったあと、次に出てくるまでの待ち（ミリ秒）。「間 ＋ ばらつき ×（2 × 乱数 − 1）」。実際の時間で数え、倍率は掛けない（BR1.3・BR1.5・BR1.7） */
+function nextWaitMs(a: Agent, rand: Rand): number {
+  'worklet';
+  return (a.intervalSec + a.spreadSec * (2 * rand() - 1)) * 1000;
+}
+
 /**
  * 全部を 1 フレーム進める。鳴らす音の合図を返す。
+ * 待っている獲物は、出る時刻になった最初のコマで「出る」を伝える（そのコマは進めない。BR1.6）。出る時刻の前は何もしない（BR1.1）。
+ * 出ている獲物は進め、出きったら待ちに戻して、次の出る時刻を決める（BR1.2・BR1.3）。
  * ネコが「映っている」だけの状態が続いたとき（FR6.1）は、world.boredMultiplier.speed を
  * dt に掛けて、1 フレームぶんの進み方を速くする（呼び出し側が、見たらまた 1 に戻す）。
  * 動く幅の倍率（size）は、描画（drawWorld）と当たり判定の半径に使う。
@@ -103,12 +162,22 @@ export function stepWorld(world: World, field: Field, now: number, rand: Rand = 
   const cues: SoundCue[] = [];
   for (const a of world.agents) {
     const b = PREY_BEHAVIORS[a.kind];
+    if (a.phase === 'waiting') {
+      if (a.nextAppearAt !== null && now >= a.nextAppearAt) {
+        b.appear(a.state, field, now, rand);
+        a.phase = 'out';
+        a.nextAppearAt = null;
+      }
+      continue;
+    }
     if (b.watch) b.watch(a.state, world.pointer, now);
-    const cue = b.step(a.state, field, now, dt, rand);
-    if (cue) cues.push({ kind: a.kind, cue });
+    const result = b.step(a.state, field, now, dt, rand);
+    if (result.cue) cues.push({ kind: a.kind, cue: result.cue });
+    if (result.done) {
+      a.phase = 'waiting';
+      a.nextAppearAt = now + nextWaitMs(a, rand);
+    }
   }
-  // 何も見えない時間が長くならないよう、隠れているものを呼び戻す
-  keepPreyOnScreen(world, field, now);
   if (world.ripples.length > 0) world.ripples = world.ripples.filter((r) => now - r.start < RIPPLE_LIFE_MS);
   return cues;
 }
@@ -116,6 +185,7 @@ export function stepWorld(world: World, field: Field, now: number, rand: Rand = 
 /**
  * 触った（FR4.2・FR4.3）。当たり範囲の中の獲物は「捕まえた」（0.4 秒止まる）あと逃げる・引っ込む。
  * 当たったら、最初に当たった獲物の色の波紋を当てた場所に広げる。何もない所に触っても何も起きない。
+ * 待っている獲物には当たらない（BR5.1）。
  * 当たっていない獲物のうち、近くの指に気づく部品（react）を持つものには知らせる。
  * 触ったので、TOUCH_SPEED_BOOST_MS の間、逃げる速さを TOUCH_SPEED_BOOST 倍にする（FR6.3）。
  */
@@ -127,6 +197,7 @@ export function touchWorld(world: World, p: Vec, field: Field, now: number, rand
   const hitKinds: string[] = [];
   let hitKind: string | null = null;
   for (const a of world.agents) {
+    if (a.phase === 'waiting') continue;
     const b = PREY_BEHAVIORS[a.kind];
     let cue: string | null = null;
     if (b.distanceTo(a.state, p) <= b.hitRadius(a.state)) {

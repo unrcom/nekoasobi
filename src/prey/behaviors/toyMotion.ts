@@ -3,12 +3,12 @@
  * 動き方・速さ・ネズミの頻度は、ネコの様子を見て調整する値（mockups.md「まだ決めていない点」）。
  *
  * - 紐・しっぽ：画面の端から入り、速さを変えながらクネクネと横切って、反対側から出ていく。
- *   しばらく隠れたあと、別の端からまた入ってくる。
  * - 猫じゃらし：持ち手は画面の下の外。軸の先のふさが「止まる・素早く飛ぶ・小刻みに揺れる」を繰り返す。
- *   触られると下へ引っ込んで消え、しばらくしてまた伸びて出てくる。
- * - ネズミ：ときどき現れ、ゆっくり歩く・止まる・斜めに走る・途中で向きを変える・たまに戻る。
+ *   触られると下へ引っ込んで消える。
+ * - ネズミ：現れ、ゆっくり歩く・止まる・斜めに走る・途中で向きを変え、しばらくしたら端から出ていく。
  *
- * v0.1：獲物の世界（src/prey/world.ts）を UI スレッドで進めるため、関数に 'worklet' を付けた。計算と値は変えていない。
+ * v0.1：獲物の世界（src/prey/engine/world.ts）を UI スレッドで進めるため、関数に 'worklet' を付けた。計算と値は変えていない。
+ * v0.3（U1 点 3）：隠れている間の待ちと呼び戻しをなくした。出る時刻は世界が決め、世界が appearToy・appearMouse を呼ぶ。
  */
 
 export type Vec = { x: number; y: number };
@@ -32,14 +32,10 @@ export type TeaserState = {
 export type TravelState = {
   /** 画面の中にいるか（false の間は隠れていて、触っても当たらない） */
   visible: boolean;
-  /** 隠れているときの、次に入ってくる時刻 */
-  enterAt: number;
   /** 向かう先（出ていく端の、さらに外。そこへ着く前に画面から出て隠れる） */
   exit: Vec;
   /** 入ってきたあと、一度でも頭が画面の中に入ったか */
   hasBeenInside: boolean;
-  /** 呼び戻されたときは、速めに入ってくる */
-  quickEntry: boolean;
   /** いまの速さと、近づけていく先の速さ */
   speed: number;
   speedTarget: number;
@@ -91,7 +87,6 @@ export type Mouse = {
   hasBeenInside: boolean;
   /** 走った道のり。足の動きに使う */
   stride: number;
-  nextAppearAt: number;
   /** 触られて、その場で止まっている時刻まで。過ぎたら逃げる */
   caughtUntil: number;
   /** 大きさ（描く大きさ・当たる範囲・画面の端で出入りする位置にかける倍率） */
@@ -115,11 +110,6 @@ export const MOTION = {
   /** 紐だけ、さらに速くする倍率（動作確認の依頼で2倍にし、さらに2倍にして4倍。秒速 1280） */
   stringSpeedFactor: 4,
   travelSpeedChangeMs: [400, 1400] as const,
-  /** 画面の外に出てから、また入ってくるまでの時間。速くした分、画面にいる時間が短くなったので短くした（前は 2〜7秒） */
-  travelHiddenMs: [1_000, 3_500] as const,
-  /** 紐はしっぽの4倍速く、すぐ横切ってしまうので、しっぽより短く待つ（0.3〜1.2秒では「再登場が早過ぎる」とのことで2倍にした） */
-  stringHiddenMs: [600, 2_400] as const,
-  travelFirstEnterMs: [0, 1_500] as const,
   travelWiggleFreq: [2.5, 5] as const,
   travelWiggleAmp: [0.6, 1.1] as const,
   /** 画面の外の、入ってくる場所・出ていく場所までの距離 */
@@ -131,7 +121,6 @@ export const MOTION = {
   teaserExtendSpeed: 900,
   teaserPauseMs: [400, 1500] as const,
   teaserWiggleMs: [500, 1300] as const,
-  teaserHiddenMs: [2_500, 6_000] as const,
   teaserWiggleAmp: 16,
   /** 軸が重さで下にたわむ量 */
   teaserSag: 70,
@@ -151,21 +140,12 @@ export const MOTION = {
   mouseStopChance: 0.2,
   /** 足を前後に1往復させる道のり */
   mouseStepLength: 36,
-  mouseFirstMs: [6_000, 12_000] as const,
-  /** 出ていってから、また入ってくるまでの時間。走り回る時間が短くなったので短くした（前は 15〜35秒） */
-  mouseGapMs: [7_000, 17_000] as const,
   /** ネズミの大きさ（タブレット）。動作確認の依頼で2倍 */
   mouseScale: 2,
   /** スマートフォンのネズミの大きさ。iPhone で「大き過ぎる」とのことで、タブレットの 75%（前はタブレットと同じ2倍） */
   phoneMouseScale: 1.5,
   /** スマートフォンの紐・しっぽ・猫じゃらしの大きさ（タブレットに対する倍率）。iPhone で「大き過ぎる」とのことで 1.6 の 75% */
   phoneToyScale: 1.2,
-
-  /**
-   * 画面に何も見えない状態がこれだけ続いたら、隠れているものを呼び戻す。
-   * 呼び戻してから見えるまでの時間を足しても、何も見えない時間が5秒を超えないようにする
-   */
-  callBackAfterEmptyMs: 2_000,
 };
 
 type Rand = () => number;
@@ -229,7 +209,8 @@ export function travelSpeedOf(toy: Toy): number {
   return toy.kind === 'string' ? MOTION.travelSpeed * MOTION.stringSpeedFactor : MOTION.travelSpeed;
 }
 
-function enter(toy: Toy, field: Field, now: number, rand: Rand): void {
+/** 紐・しっぽが、画面の外の端から入り始める（世界が出る時刻に呼ぶ。BR1.6）。 */
+function appearTraveler(toy: Toy, field: Field, now: number, rand: Rand): void {
   'worklet';
   const t = toy.travel!;
   const from = Math.floor(rand() * 4) as Edge;
@@ -250,17 +231,9 @@ function enter(toy: Toy, field: Field, now: number, rand: Rand): void {
   t.exit = { x: out.x + (ox / od) * 2000, y: out.y + (oy / od) * 2000 };
   t.hasBeenInside = false;
   t.visible = true;
-  if (t.quickEntry) {
-    // 呼び戻されたときは、すぐ画面に入ってくるよう速めに始める
-    t.speed = between(rand, 260, 340);
-    t.speedTarget = t.speed;
-    t.speedChangeAt = now + 800;
-    t.quickEntry = false;
-  } else {
-    t.speed = travelSpeedOf(toy);
-    t.speedTarget = t.speed;
-    t.speedChangeAt = now;
-  }
+  t.speed = travelSpeedOf(toy);
+  t.speedTarget = t.speed;
+  t.speedChangeAt = now;
   t.wiggleFreq = between(rand, ...MOTION.travelWiggleFreq);
   t.wiggleAmp = between(rand, ...MOTION.travelWiggleAmp);
   toy.vel = { x: 0, y: 0 };
@@ -289,11 +262,8 @@ function isOutside(p: Vec, field: Field, pad: number): boolean {
 function stepTraveler(toy: Toy, field: Field, now: number, dt: number, rand: Rand): boolean {
   'worklet';
   const t = toy.travel!;
-  if (!t.visible) {
-    if (now < t.enterAt) return false;
-    enter(toy, field, now, rand);
-    return false;
-  }
+  // 隠れている間は、世界が出る時刻まで進めない（世界が appearToy を呼ぶ）。念のため、何もしない
+  if (!t.visible) return false;
 
   // 速さは、ときどき選び直した値へなめらかに近づける。いまは一定の速さ（travelSpeedOf）
   if (now >= t.speedChangeAt) {
@@ -327,14 +297,12 @@ function stepTraveler(toy: Toy, field: Field, now: number, dt: number, rand: Ran
   }
   followChain(toy);
 
-  // 全身が画面の外に出たら隠れて、しばらくしたらまた入ってくる。
+  // 全身が画面の外に出たら隠れる（出きった。次に出る時刻は世界が決める）。
   // 入ってきた直後（まだ全身が外）は隠さない
   if (!isOutside(head, field, 0)) t.hasBeenInside = true;
   const pad = MOTION.offscreen * 0.5;
   if (t.hasBeenInside && !startled && toy.points.every((p) => isOutside(p, field, pad))) {
     t.visible = false;
-    const [min, max] = toy.kind === 'string' ? MOTION.stringHiddenMs : MOTION.travelHiddenMs;
-    t.enterAt = now + between(rand, min, max);
     parkOffscreen(toy, field);
   }
   return false;
@@ -391,23 +359,11 @@ function stepTeaser(toy: Toy, field: Field, now: number, dt: number, rand: Rand)
 
   if (t.phase === 'retract') {
     // 持ち手の方へ素早く引っ込む。軸も短くなって画面の下へ消える
-    if (moveToward(tip, anchor, MOTION.teaserRetractSpeed * dt)) {
-      t.phase = 'hidden';
-      t.phaseUntil = now + between(rand, ...MOTION.teaserHiddenMs);
-    }
+    // 引っ込みきったら隠れる（出きった。次に出る時刻は世界が決め、世界が appearToy を呼ぶ）
+    if (moveToward(tip, anchor, MOTION.teaserRetractSpeed * dt)) t.phase = 'hidden';
   } else if (t.phase === 'hidden') {
     tip.x = anchor.x;
     tip.y = anchor.y;
-    if (now >= t.phaseUntil) {
-      // 別の場所から伸びて出てくる
-      t.anchorRatio = between(rand, 0.2, 0.8);
-      const a = teaserAnchor(toy, field);
-      tip.x = a.x;
-      tip.y = a.y;
-      t.bend = { ...a };
-      toy.target = randomPoint(field, rand);
-      t.phase = 'extend';
-    }
   } else if (t.phase === 'extend') {
     if (moveToward(tip, toy.target, MOTION.teaserExtendSpeed * dt)) {
       t.phase = 'pause';
@@ -457,6 +413,20 @@ function stepTeaser(toy: Toy, field: Field, now: number, dt: number, rand: Rand)
   return cue;
 }
 
+/** 猫じゃらしが、画面の下の外の新しい場所から、画面の中のどこかへ伸び始める（世界が出る時刻に呼ぶ。BR1.6）。 */
+function appearTeaser(toy: Toy, field: Field, rand: Rand): void {
+  'worklet';
+  const t = toy.teaser!;
+  const tip = toy.points[0];
+  t.anchorRatio = between(rand, 0.2, 0.8);
+  const a = teaserAnchor(toy, field);
+  tip.x = a.x;
+  tip.y = a.y;
+  t.bend = { ...a };
+  toy.target = randomPoint(field, rand);
+  t.phase = 'extend';
+}
+
 // ---------------------------------------------------------------- 作る・進める
 // （worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く）
 
@@ -485,22 +455,24 @@ export function createToys(
       caughtUntil: 0,
     };
     if (kind === 'teaser') {
+      // 画面の外で待っている形（隠れている）。出る時刻に、世界が appearToy で伸ばし始める
       toy.teaser = {
         anchorRatio: between(rand, 0.3, 0.7),
-        phase: 'pause',
-        phaseUntil: options.now + between(rand, ...MOTION.teaserPauseMs),
+        phase: 'hidden',
+        phaseUntil: 0,
         center: { ...start },
         bend: { ...start },
         clock: 0,
       };
+      const anchor = teaserAnchor(toy, field);
+      toy.points[0] = { x: anchor.x, y: anchor.y };
+      toy.teaser.bend = { ...anchor };
       layTeaser(toy, field);
     } else {
       toy.travel = {
         visible: false,
-        enterAt: options.now + between(rand, ...MOTION.travelFirstEnterMs) + i * 600,
         exit: { ...start },
         hasBeenInside: false,
-        quickEntry: false,
         speed: 0,
         speedTarget: 0,
         speedChangeAt: 0,
@@ -512,6 +484,13 @@ export function createToys(
     }
     return toy;
   });
+}
+
+/** 出る時刻になった紐・しっぽ・猫じゃらしを、画面の外から入り始めさせる（世界が呼ぶ）。 */
+export function appearToy(toy: Toy, field: Field, now: number, rand: Rand = Math.random): void {
+  'worklet';
+  if (toy.teaser) appearTeaser(toy, field, rand);
+  else if (toy.travel) appearTraveler(toy, field, now, rand);
 }
 
 /** 1つのものを dt 秒進める。猫じゃらしが素早く飛び始めたら true（動いた音の合図）。画面に入ってきたときの音は PlayField が鳴らす。 */
@@ -573,7 +552,8 @@ export function startle(toy: Toy, from: Vec, field: Field, now: number): void {
 
 // ---------------------------------------------------------------- ネズミ
 
-export function createMouse(now: number, rand: Rand = Math.random, size: number = MOTION.mouseScale): Mouse {
+/** 画面の外で待っているネズミを作る。出る時刻は世界が決め、世界が appearMouse を呼ぶ。now・rand は今の呼び方のために受け取る（使わない）。 */
+export function createMouse(_now: number, _rand: Rand = Math.random, size: number = MOTION.mouseScale): Mouse {
   'worklet';
   return {
     active: false,
@@ -590,7 +570,6 @@ export function createMouse(now: number, rand: Rand = Math.random, size: number 
     leaveAt: 0,
     hasBeenInside: false,
     stride: 0,
-    nextAppearAt: now + between(rand, ...MOTION.mouseFirstMs),
     caughtUntil: 0,
     size,
   };
@@ -637,25 +616,27 @@ function startLeaving(mouse: Mouse, field: Field, rand: Rand): void {
   setMouseVelocity(mouse, MOTION.mouseRunSpeed, base + between(rand, -0.4, 0.4));
 }
 
-/** ネズミを進める。現れたら 'appeared' を返す（音の合図）。 */
-export function stepMouse(mouse: Mouse, field: Field, now: number, dt: number, rand: Rand = Math.random): 'appeared' | null {
+/** 出る時刻になったネズミを、左右どちらかの端の外から入り始めさせる（世界が呼ぶ。BR1.6）。 */
+export function appearMouse(mouse: Mouse, field: Field, now: number, rand: Rand = Math.random): void {
   'worklet';
+  mouse.active = true;
+  mouse.heading = rand() < 0.5 ? 1 : -1;
+  const edge = 40 * mouse.size;
+  const b = mouseBounds(field, mouse.size);
+  mouse.x = mouse.heading === 1 ? -edge : field.width + edge;
+  mouse.y = between(rand, b.top, b.bottom);
+  mouse.appearedAt = now;
+  mouse.leaveAt = now + between(rand, ...MOTION.mouseRoamMs);
+  mouse.hasBeenInside = false;
+  chooseMouseMode(mouse, field, now, rand);
+}
+
+/** ネズミを進める。出ていない（active が false）間は何もしない。左右の端から出きったら active が false になる（出きった）。 */
+export function stepMouse(mouse: Mouse, field: Field, now: number, dt: number, rand: Rand = Math.random): null {
+  'worklet';
+  if (!mouse.active) return null;
   // 捕まえられている間は、その場で止まる（足も動かない）
-  if (mouse.active && now < mouse.caughtUntil) return null;
-  if (!mouse.active) {
-    if (now < mouse.nextAppearAt) return null;
-    mouse.active = true;
-    mouse.heading = rand() < 0.5 ? 1 : -1;
-    const edge = 40 * mouse.size;
-    const b = mouseBounds(field, mouse.size);
-    mouse.x = mouse.heading === 1 ? -edge : field.width + edge;
-    mouse.y = between(rand, b.top, b.bottom);
-    mouse.appearedAt = now;
-    mouse.leaveAt = now + between(rand, ...MOTION.mouseRoamMs);
-    mouse.hasBeenInside = false;
-    chooseMouseMode(mouse, field, now, rand);
-    return 'appeared';
-  }
+  if (now < mouse.caughtUntil) return null;
 
   const roaming = mouse.mode === 'run' || mouse.mode === 'stop';
   if (roaming && now >= mouse.leaveAt) startLeaving(mouse, field, rand);
@@ -694,7 +675,6 @@ export function stepMouse(mouse: Mouse, field: Field, now: number, dt: number, r
     mouse.active = false;
     mouse.vx = 0;
     mouse.vy = 0;
-    mouse.nextAppearAt = now + between(rand, ...MOTION.mouseGapMs);
   }
   return null;
 }
@@ -715,7 +695,7 @@ export function startleMouse(mouse: Mouse, now: number, rand: Rand = Math.random
   mouse.vy = Math.sin(angle) * MOTION.mouseEscapeSpeed;
 }
 
-// ---------------------------------------------------------------- 画面を空にしない
+// ---------------------------------------------------------------- 画面の中か
 
 /** ものの体のどこかが画面の中に見えているか。 */
 export function isToyOnScreen(toy: Toy, field: Field): boolean {
@@ -730,98 +710,3 @@ export function isMouseOnScreen(mouse: Mouse, field: Field): boolean {
   return mouse.active && mouse.x > -half && mouse.x < field.width + half;
 }
 
-export function isAnythingOnScreen(toys: Toy[], mouse: Mouse, field: Field): boolean {
-  'worklet';
-  return isMouseOnScreen(mouse, field) || toys.some((toy) => isToyOnScreen(toy, field));
-}
-
-/** 画面に何も見えなくなった時刻。見えている間は null。 */
-export type EmptyWatch = { emptySince: number | null };
-
-// 呼び戻し方（keepSomethingOnScreen と、何匹でも扱う src/prey/world.ts の両方で使う）
-
-/** 隠れている猫じゃらしを、すぐ伸びて出てくるようにする。 */
-export function callBackTeaser(toy: Toy, now: number): void {
-  'worklet';
-  if (toy.teaser) toy.teaser.phaseUntil = now;
-}
-
-/** 隠れている紐・しっぽを、すぐ速めに入ってくるようにする。 */
-export function callBackTraveler(toy: Toy, now: number): void {
-  'worklet';
-  if (!toy.travel) return;
-  toy.travel.enterAt = now;
-  toy.travel.quickEntry = true;
-}
-
-/** いないネズミを、すぐ現れるようにする。 */
-export function callBackMouse(mouse: Mouse, now: number): void {
-  'worklet';
-  mouse.nextAppearAt = now;
-}
-
-/** 画面の外を通っている紐・しっぽを、画面の中心へ向け直す。 */
-export function turnTravelerToCenter(toy: Toy, field: Field, now: number): void {
-  'worklet';
-  const t = toy.travel;
-  if (!t) return;
-  const head = toy.points[0];
-  const cx = field.width / 2 - head.x;
-  const cy = field.height / 2 - head.y;
-  const d = Math.hypot(cx, cy) || 1;
-  t.exit = { x: head.x + (cx / d) * 4000, y: head.y + (cy / d) * 4000 };
-  t.hasBeenInside = false;
-  t.speed = Math.max(t.speed, 260);
-  t.speedTarget = t.speed;
-  t.speedChangeAt = now + 800;
-}
-
-/**
- * 画面に何も見えない状態が callBackAfterEmptyMs 続いたら、隠れているものを1つ呼び戻す。
- * 猫じゃらし（下から伸びてすぐ見える）→ 紐・しっぽ → ネズミ の順に選ぶ。呼び戻したら true。
- */
-export function keepSomethingOnScreen(
-  toys: Toy[],
-  mouse: Mouse,
-  field: Field,
-  now: number,
-  watch: EmptyWatch,
-): boolean {
-  'worklet';
-  if (isAnythingOnScreen(toys, mouse, field)) {
-    watch.emptySince = null;
-    return false;
-  }
-  if (watch.emptySince === null) {
-    watch.emptySince = now;
-    return false;
-  }
-  if (now - watch.emptySince < MOTION.callBackAfterEmptyMs) return false;
-
-  // 次に呼び戻すまで、また同じだけ待つ
-  watch.emptySince = now;
-
-  const teaser = toys.find((toy) => toy.teaser?.phase === 'hidden');
-  if (teaser) {
-    callBackTeaser(teaser, now);
-    return true;
-  }
-  const hidden = toys
-    .filter((toy) => toy.travel && !toy.travel.visible)
-    .sort((a, b) => a.travel!.enterAt - b.travel!.enterAt)[0];
-  if (hidden) {
-    callBackTraveler(hidden, now);
-    return true;
-  }
-  if (!mouse.active) {
-    callBackMouse(mouse, now);
-    return true;
-  }
-  // 画面の外を通っている紐・しっぽは、画面の中心へ向け直す
-  const offscreen = toys.find((toy) => toy.travel?.visible);
-  if (offscreen) {
-    turnTravelerToCenter(offscreen, field, now);
-    return true;
-  }
-  return false;
-}

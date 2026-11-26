@@ -16,4 +16,8 @@ export const stringKind: PreyKind<ToyAgentState> = {
   },
   size: { tablet: 1, phone: MOTION.phoneToyScale },
   color: 0,
+  // BR8.1：初めの数と、間 ± ばらつき（出てくるまでの幅 0.5〜2.5 秒）
+  defaultCount: 1,
+  defaultIntervalSec: 1.5,
+  defaultSpreadSec: 1,
 };

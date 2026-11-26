@@ -2,10 +2,9 @@
  * 猫じゃらしの動きの部品（FR1.1・FR1.3）。動きは toyMotion.ts の関数をそのまま使う。
  * 状態：止まる・素早く飛ぶ・小刻みに揺れる・捕まって止まっている・引っ込む・隠れている・伸びて出てくる（teaser.phase）
  */
-import { RECALL_TIER, type Behavior, type RecallRank } from '../types';
-import { createToyState, stepToyState, type ToyAgentState } from './strand';
+import type { Behavior } from '../types';
+import { appearToyState, createToyState, stepToyState, type ToyAgentState } from './strand';
 import {
-  callBackTeaser,
   distanceToToy,
   // worklet にした部品のメソッドと同じ名前にならないよう、別の名前で使う
   hitRadius as toyHitRadius,
@@ -18,6 +17,10 @@ export const teaserBehavior: Behavior<ToyAgentState> = {
   create(ctx) {
     'worklet';
     return createToyState('teaser', ctx);
+  },
+  appear(state, field, now, rand) {
+    'worklet';
+    appearToyState(state, field, now, rand);
   },
   step(state, field, now, dt, rand) {
     'worklet';
@@ -43,14 +46,5 @@ export const teaserBehavior: Behavior<ToyAgentState> = {
   hitRadius(state) {
     'worklet';
     return toyHitRadius(state.toy);
-  },
-  recallRank(state): RecallRank | null {
-    'worklet';
-    // 隠れている猫じゃらしは、下から伸びてすぐ見えるので、いちばん先に呼び戻す
-    return state.toy.teaser?.phase === 'hidden' ? { tier: RECALL_TIER.popUp, order: 0 } : null;
-  },
-  recall(state, _field, now) {
-    'worklet';
-    callBackTeaser(state.toy, now);
   },
 };

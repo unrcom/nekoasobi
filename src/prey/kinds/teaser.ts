@@ -17,4 +17,8 @@ export const teaserKind: PreyKind<ToyAgentState> = {
   },
   size: { tablet: 1, phone: MOTION.phoneToyScale },
   color: 2,
+  // BR8.1：初めの数と、間 ± ばらつき（出てくるまでの幅 2.5〜6.5 秒）
+  defaultCount: 1,
+  defaultIntervalSec: 4.5,
+  defaultSpreadSec: 2,
 };

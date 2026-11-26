@@ -7,6 +7,7 @@ import React from 'react';
 import PlayScreen from '../../app/play';
 import { SETTINGS_STORAGE_KEY } from '../../src/data/settingsStore';
 import * as preyWorld from '../../src/prey/engine/world';
+import { specsOfCounts } from '../../src/ui/playSpecs';
 import { clearLatestResult, getLatestResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
@@ -46,7 +47,7 @@ describe('S3 遊び画面', () => {
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 30, soundOn: true, background: 'dark', preyCounts }));
     const createWorld = jest.spyOn(preyWorld, 'createWorld');
     await renderWithApp(<PlayScreen />, makeHarness());
-    expect(createWorld).toHaveBeenLastCalledWith(expect.objectContaining({ counts: preyCounts, isTablet: true }));
+    expect(createWorld).toHaveBeenLastCalledWith(expect.objectContaining({ specs: specsOfCounts(preyCounts), isTablet: true }));
     const agents = createWorld.mock.results[createWorld.mock.results.length - 1].value.agents as { kind: string }[];
     expect(agents.map((a) => a.kind)).toEqual(['string', 'tail', 'teaser', 'mouse', 'mouse']);
   });

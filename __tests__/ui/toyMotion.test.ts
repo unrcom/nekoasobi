@@ -1,13 +1,13 @@
 import {
+  appearMouse,
+  appearToy,
   createMouse,
   createToys,
   distanceToToy,
   hitRadius,
   travelSpeedOf,
-  isAnythingOnScreen,
   isToyOnScreen,
   isToyVisible,
-  keepSomethingOnScreen,
   MOTION,
   startle,
   startleMouse,
@@ -34,9 +34,10 @@ function toysAt(now = 0): Toy[] {
 
 const inside = (p: { x: number; y: number }) => p.x >= 0 && p.x <= field.width && p.y >= 0 && p.y <= field.height;
 
-/** 紐・しっぽを、頭が画面の中に入るまで進める。 */
+/** 紐・しっぽを、出して（appear。世界が出る時刻にすること）、頭が画面の中に入るまで進める。 */
 function bringIn(toy: Toy, rand: () => number): number {
   let now = 0;
+  appearToy(toy, field, now, rand);
   for (let i = 0; i < 2000 && !(isToyVisible(toy) && inside(toy.points[0])); i += 1) {
     now += STEP_MS;
     stepToy(toy, field, now, DT, rand);
@@ -52,7 +53,7 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     expect(phone[0].width).toBeGreaterThan(toysAt()[0].width);
   });
 
-  it('brings a string in from an edge, sends it across at the travel speed with wiggles, out of the screen, and back again (FR2.1)', () => {
+  it('brings a string in from an edge, sends it across at the travel speed with wiggles, out of the screen, and in again when told to appear (FR2.1)', () => {
     const [toy] = toysAt();
     const rand = seeded(11);
     expect(isToyVisible(toy)).toBe(false);
@@ -64,8 +65,11 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     const speeds: number[] = [];
     const turns: number[] = [];
     let lastAngle: number | null = null;
+    appearToy(toy, field, now, rand); // 出る時刻になった（世界が呼ぶ）
     for (let i = 0; i < 6000; i += 1) {
       now += STEP_MS;
+      // 出きったら、すぐにまた出る（世界の「間」が 0 のとき）。何度も入り直すことは world 側のテスト（appearTiming.test.ts）で確かめる
+      if (!isToyVisible(toy)) appearToy(toy, field, now, rand);
       stepToy(toy, field, now, DT, rand);
       const visible = isToyVisible(toy);
       if (visible && !wasVisible) entered += 1;
@@ -93,22 +97,29 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     expect(Math.max(...turns)).toBeGreaterThan(0.01);
   });
 
-  it('brings the strings onto a tall phone screen too, instead of passing by outside it', () => {
+  it('brings the strings onto a tall phone screen too, within a few seconds of appearing, instead of passing by outside it', () => {
     const phone = { width: 412, height: 915 };
     for (const seed of [1, 2, 3, 4, 5]) {
       const toys = createToys(phone, { kinds: ['string', 'tail'], colors: ['#3D7BFF', '#F2C230'], isTablet: false, now: 0 }, seeded(seed));
       const rand = seeded(seed + 100);
-      const onScreenFrames = toys.map(() => 0);
-      const frames = 60_000 / STEP_MS; // 1分
-      for (let i = 1; i <= frames; i += 1) {
-        toys.forEach((toy, k) => {
-          stepToy(toy, phone, i * STEP_MS, DT, rand);
-          if (isToyOnScreen(toy, phone)) onScreenFrames[k] += 1;
+      // 20 回出して、どの回も、出てから 6 秒のうちに体が画面の中に入り、そのあと出きる（隠れる）
+      for (let round = 0; round < 20; round += 1) {
+        toys.forEach((toy) => {
+          const startAt = round * 60_000;
+          appearToy(toy, phone, startAt, rand);
+          let enteredAt: number | null = null;
+          let leftAt: number | null = null;
+          for (let i = 1; i <= 60_000 / STEP_MS && leftAt === null; i += 1) {
+            const now = startAt + i * STEP_MS;
+            stepToy(toy, phone, now, DT, rand);
+            if (enteredAt === null && isToyOnScreen(toy, phone)) enteredAt = now;
+            if (enteredAt !== null && !isToyVisible(toy)) leftAt = now;
+          }
+          expect(enteredAt).not.toBeNull();
+          expect(enteredAt! - startAt).toBeLessThanOrEqual(6_000);
+          expect(leftAt).not.toBeNull();
         });
       }
-      // しっぽは1分のうち少なくとも3割、紐は4分の1は画面に出ている（紐は速く横切るので、外で待つ時間をしっぽより短くしている）
-      expect(onScreenFrames[0] / frames).toBeGreaterThan(0.25);
-      expect(onScreenFrames[1] / frames).toBeGreaterThan(0.3);
     }
   });
 
@@ -172,13 +183,19 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
   it('moves the teaser like a cat teaser: held from below the screen, its tip pausing, darting and wiggling (FR2.1)', () => {
     const teaser = toysAt()[2];
     expect(teaser.kind).toBe('teaser');
+    expect(teaser.points[teaser.points.length - 1].y).toBeGreaterThan(field.height); // 持ち手は画面の下の外
+
+    const rand = seeded(7);
+    // 出る時刻になったら（appear）、下から伸びて、着いたら「止まる・素早く飛ぶ・小刻みに揺れる」をくり返す
+    appearToy(teaser, field, 0, rand);
+    for (let i = 1; i <= 1000 && teaser.teaser!.phase === 'extend'; i += 1) stepToy(teaser, field, i * STEP_MS, DT, rand);
+    expect(teaser.teaser!.phase).toBe('pause');
     const anchor = teaser.points[teaser.points.length - 1];
-    expect(anchor.y).toBeGreaterThan(field.height); // 持ち手は画面の下の外
+    expect(anchor.y).toBeGreaterThan(field.height);
 
     const phases = new Set<string>();
     let darts = 0;
-    const rand = seeded(7);
-    for (let i = 1; i <= 2000; i += 1) {
+    for (let i = 100; i <= 2100; i += 1) {
       if (stepToy(teaser, field, i * STEP_MS, DT, rand)) darts += 1;
       phases.add(teaser.teaser!.phase);
       const tip = teaser.points[0];
@@ -198,6 +215,8 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
   it('pulls the teaser back out of the screen when touched, and brings it out again later (FR2.3)', () => {
     const teaser = toysAt()[2];
     const rand = seeded(9);
+    appearToy(teaser, field, 0, rand);
+    for (let i = 1; i <= 1000 && teaser.teaser!.phase === 'extend'; i += 1) stepToy(teaser, field, i * STEP_MS, DT, rand);
     const tip = { ...teaser.points[0] };
     startle(teaser, { x: tip.x - 10, y: tip.y }, field, 1000);
     expect(teaser.teaser!.phase).toBe('retract');
@@ -219,7 +238,13 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     expect(isToyVisible(teaser)).toBe(false);
     expect(distanceToToy(teaser, tip)).toBe(Number.POSITIVE_INFINITY);
 
-    // しばらくすると、また伸びて出てくる
+    // 自分では出てこない（出る時刻は世界が決める）。出る時刻になったら（appear）、また伸びて出てくる
+    for (let i = 0; i < 1000; i += 1) {
+      now += STEP_MS;
+      stepToy(teaser, field, now, DT, rand);
+    }
+    expect(isToyVisible(teaser)).toBe(false);
+    appearToy(teaser, field, now, rand);
     for (let i = 0; i < 1000 && teaser.teaser!.phase !== 'pause'; i += 1) {
       now += STEP_MS;
       stepToy(teaser, field, now, DT, rand);
@@ -232,7 +257,9 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     const mouse = createMouse(0, seeded());
     expect(mouse.active).toBe(false);
     const rand = seeded(13);
-    expect(stepMouse(mouse, field, mouse.nextAppearAt, DT, rand)).toBe('appeared');
+    stepMouse(mouse, field, 0, DT, rand);
+    expect(mouse.active).toBe(false); // 出る時刻は世界が決める。appear を呼ぶまで、進めても出てこない
+    appearMouse(mouse, field, 0, rand);
     expect(mouse.active).toBe(true);
     const leaveAt = mouse.leaveAt;
     expect(leaveAt - mouse.appearedAt).toBeGreaterThanOrEqual(MOTION.mouseRoamMs[0]);
@@ -242,7 +269,7 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     let wentRight = false;
     let wentUp = false;
     let wentDown = false;
-    let t = mouse.nextAppearAt;
+    let t = mouse.appearedAt;
     for (let i = 0; i < 5000 && mouse.active; i += 1) {
       t += STEP_MS;
       stepMouse(mouse, field, t, DT, rand);
@@ -260,17 +287,16 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     expect(modes.has('run') && modes.has('stop') && modes.has('leave')).toBe(true);
     // いろいろな向きへ走り回る
     expect(wentLeft && wentRight && wentUp && wentDown).toBe(true);
-    // 走り回ったあとは、画面の外へ出ていく
+    // 走り回ったあとは、画面の外へ出ていく（出きったら active が false。次に出る時刻は世界が決める）
     expect(mouse.active).toBe(false);
     expect(t).toBeGreaterThan(leaveAt);
-    expect(mouse.nextAppearAt).toBeGreaterThan(t);
   });
 
   it('moves the mouse legs only while it is running', () => {
     const mouse = createMouse(0, seeded());
     const rand = seeded(5);
-    let t = mouse.nextAppearAt;
-    stepMouse(mouse, field, t, DT, rand);
+    let t = 0;
+    appearMouse(mouse, field, t, rand);
     let stoppedSteps = 0;
     for (let i = 0; i < 3000 && mouse.active; i += 1) {
       t += STEP_MS;
@@ -287,47 +313,40 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
     expect(stoppedSteps).toBeGreaterThan(0);
   });
 
-  it('never leaves the screen empty for more than 5 seconds, even when the cat keeps chasing everything away', () => {
+  it('does not call a hidden toy or mouse back by itself, even when the screen stays empty for a long time (BR1.1)', () => {
     for (const kinds of [
       ['string', 'tail', 'teaser'],
       ['string', 'tail'],
     ] as const) {
       const toys = createToys(field, { kinds: [...kinds], colors: ['#3D7BFF', '#F2C230', '#111111'], isTablet: true, now: 0 }, seeded(21));
       const mouse = createMouse(0, seeded(22));
-      const watch = { emptySince: null as number | null };
       const rand = seeded(23);
       let now = 0;
-      let emptyFor = 0;
-      let longestEmpty = 0;
+      // 画面は空いている（隠れている・出ていない）。出る時刻（appear）が来るまで、5 分たっても出てこない
       for (let i = 0; i < 20_000; i += 1) {
         now += STEP_MS;
         toys.forEach((toy) => stepToy(toy, field, now, DT, rand));
         stepMouse(mouse, field, now, DT, rand);
-        keepSomethingOnScreen(toys, mouse, field, now, watch);
-
-        // ネコが、見えているものに次々触る（だいたい0.3秒に1回）
-        if (rand() < 0.05) {
-          toys.forEach((toy) => {
-            if (isToyOnScreen(toy, field)) {
-              const p = toy.points.find((q) => q.x >= 0 && q.x <= field.width && q.y >= 0 && q.y <= field.height)!;
-              startle(toy, { x: p.x - 5, y: p.y }, field, now);
-            }
-          });
-          if (mouse.active) startleMouse(mouse, now, rand);
-        }
-
-        if (isAnythingOnScreen(toys, mouse, field)) emptyFor = 0;
-        else emptyFor += STEP_MS;
-        longestEmpty = Math.max(longestEmpty, emptyFor);
+        expect(toys.some((toy) => isToyOnScreen(toy, field))).toBe(false);
+        expect(mouse.active).toBe(false);
       }
-      expect(longestEmpty).toBeLessThanOrEqual(5_000);
+      // 出る時刻になって出した（appear）ものは、画面に入る
+      toys.forEach((toy) => appearToy(toy, field, now, rand));
+      appearMouse(mouse, field, now, rand);
+      for (let i = 0; i < 400; i += 1) {
+        now += STEP_MS;
+        toys.forEach((toy) => stepToy(toy, field, now, DT, rand));
+        stepMouse(mouse, field, now, DT, rand);
+      }
+      expect(mouse.active).toBe(true);
+      expect(toys.every((toy) => isToyVisible(toy) || toy.kind !== 'teaser')).toBe(true);
     }
   });
 
   it('makes a touched mouse run away at full speed', () => {
     const mouse = createMouse(0, seeded());
-    stepMouse(mouse, field, mouse.nextAppearAt, DT, seeded(2));
-    startleMouse(mouse, mouse.nextAppearAt, seeded(4));
+    appearMouse(mouse, field, 0, seeded(2));
+    startleMouse(mouse, 0, seeded(4));
     expect(mouse.mode).toBe('flee');
     expect(Math.hypot(mouse.vx, mouse.vy)).toBeCloseTo(MOTION.mouseEscapeSpeed);
   });
@@ -335,8 +354,8 @@ describe('toy motion (FR2.1〜FR2.4)', () => {
   it('holds a touched mouse still for a moment, as if caught, then lets it run away', () => {
     const mouse = createMouse(0, seeded());
     const rand = seeded(2);
-    let t = mouse.nextAppearAt;
-    stepMouse(mouse, field, t, DT, rand);
+    let t = 0;
+    appearMouse(mouse, field, t, rand);
     for (let i = 0; i < 120; i += 1) stepMouse(mouse, field, (t += STEP_MS), DT, rand);
     startleMouse(mouse, t, rand);
     const caughtAt = { x: mouse.x, y: mouse.y, stride: mouse.stride, angle: mouse.angle };

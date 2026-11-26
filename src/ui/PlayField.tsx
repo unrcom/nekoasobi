@@ -10,7 +10,7 @@
  * - 獲物の種類ごとの情報は src/prey/kinds/index.ts の定義だけから引く。種類を足しても、このファイルは書き換えない（FR1.4）
  */
 import { Canvas, createPicture, Picture, type SkPicture } from '@shopify/react-native-skia';
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useFrameCallback, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
@@ -24,6 +24,7 @@ import { createWorld, pointWorld, stepWorld, touchWorld } from '../prey/engine/w
 import { PREY_KINDS } from '../prey/kinds';
 import { toyPalette } from '../prey/kinds/palette';
 import type { Field, SoundCue, TouchResult, World } from '../prey/types';
+import { specsOfCounts } from './playSpecs';
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
 import { useToySounds } from './useToySounds';
@@ -52,9 +53,6 @@ type Props = {
    */
   showDebug?: boolean;
 };
-
-/** Skia の上に重ねて描く表示（Rive など）を持つ種類。定義から作る（種類を足しても、ここは書き換えない） */
-const OVERLAY_KINDS = PREY_KINDS.filter((k) => k.Overlay);
 
 /** 指の方を見る獲物（動きの部品に watch がある種類）がいるか。いなければ、指を動かした位置は送らない */
 const WATCHES_POINTER = PREY_KINDS.some((k) => k.behavior.watch);
@@ -97,8 +95,6 @@ export function PlayField({
   const colors = useSharedValue(palette);
   const world = useSharedValue<World | null>(null);
   const picture = useSharedValue<SkPicture>(EMPTY_PICTURE);
-  /** 重ねた表示で描いているので、Skia では描かない種類 */
-  const skipKinds = useSharedValue<string[]>([]);
 
   useEffect(() => {
     field.value = { width, height };
@@ -117,7 +113,7 @@ export function PlayField({
   const sizeAtStart = useRef({ width, height, isTablet });
   useEffect(() => {
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;
-    world.value = createWorld({ counts: countsRef.current, field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
+    world.value = createWorld({ specs: specsOfCounts(countsRef.current), field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
   }, [world, countsKey]);
 
   // ネコが「映っている」だけの継続時間（FR6.1・FR6.2）。catVisibleOnly が渡されない
@@ -160,7 +156,8 @@ export function PlayField({
     // ネコが「映っている」だけの継続時間に応じて、速さ・動く幅の倍率を更新する（FR6.1・FR6.2）
     w.boredMultiplier = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
     const cues = stepWorld(w, field.value, now);
-    picture.value = drawWorld(w, colors.value, now, skipKinds.value, field.value);
+    // 重ねて描く表示（Overlay）はなくなった。skipKinds の引数は、点 6（Step 17）で drawWorld から消す
+    picture.value = drawWorld(w, colors.value, now, [], field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);
   });
 
@@ -195,20 +192,6 @@ export function PlayField({
     );
   }
 
-  const overlayHandlers = useMemo(
-    () =>
-      Object.fromEntries(
-        OVERLAY_KINDS.map((k) => [
-          k.id,
-          (drawsKind: boolean) => {
-            const others = skipKinds.value.filter((id) => id !== k.id);
-            skipKinds.value = drawsKind ? [...others, k.id] : others;
-          },
-        ]),
-      ),
-    [skipKinds],
-  );
-
   return (
     <TouchSurface
       style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]}
@@ -223,10 +206,6 @@ export function PlayField({
         <Canvas style={StyleSheet.absoluteFill}>
           <Picture picture={picture} />
         </Canvas>
-        {OVERLAY_KINDS.map((k) => {
-          const Overlay = k.Overlay!;
-          return <Overlay key={k.id} world={world} kind={k.id} onDrawingChange={overlayHandlers[k.id]} />;
-        })}
       </View>
       {showDebug ? <FpsMeter preyCount={preyTotal} /> : null}
     </TouchSurface>

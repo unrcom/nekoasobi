@@ -16,4 +16,8 @@ export const tailKind: PreyKind<ToyAgentState> = {
   },
   size: { tablet: 1, phone: MOTION.phoneToyScale },
   color: 1,
+  // BR8.1：初めの数と、間 ± ばらつき（出てくるまでの幅 1.5〜3.5 秒）
+  defaultCount: 1,
+  defaultIntervalSec: 2.5,
+  defaultSpreadSec: 1,
 };

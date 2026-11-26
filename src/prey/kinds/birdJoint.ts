@@ -16,4 +16,8 @@ export const birdJointKind: PreyKind<BirdJointState> = {
   sounds: birdKind.sounds,
   size: BIRD_SIZE,
   color: birdKind.color,
+  // BR8.1：初めの数と、間 ± ばらつき（出てくるまでの幅 2〜5 秒）
+  defaultCount: 1,
+  defaultIntervalSec: 3.5,
+  defaultSpreadSec: 1.5,
 };

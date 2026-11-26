@@ -5,7 +5,7 @@ import { PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
 import { NO_BORED_MULTIPLIER, type World } from '../../src/prey/types';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';
 import { createWorld, pointWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
-import { RECALL_TIER } from '../../src/prey/types';
+import { specsOf } from '../helpers/preyCounts';
 
 const tablet = { width: 1024, height: 768 };
 const STEP_MS = 16;
@@ -13,7 +13,7 @@ const bird = birdJointKind.behavior;
 const middle = () => 0.5;
 
 function restingBird(at = { x: 512, y: 384 }, now = 0): BirdJointState {
-  const state = bird.create({ field: tablet, isTablet: true, scale: BIRD_SIZE.tablet, now, rand: middle, order: 0 });
+  const state = bird.create({ field: tablet, isTablet: true, scale: BIRD_SIZE.tablet, now, rand: middle });
   Object.assign(state, { mode: 'rest', x: at.x, y: at.y, heading: 0, dir: 1, restUntil: now + 10_000, entering: false });
   return state;
 }
@@ -126,7 +126,6 @@ describe('関節のある小鳥', () => {
     const w: World = {
       agents: [],
       ripples: [],
-      emptySince: null,
       lastNow: 0,
       pointer: null,
       boredMultiplier: { ...NO_BORED_MULTIPLIER },
@@ -210,24 +209,21 @@ describe('関節のある小鳥', () => {
     expect(state.dir).toBe(1);
   });
 
-  it('comes back from the edge when recalled, and is first in line to appear while away (FR2.5, FR4.5)', () => {
+  it('comes in from the edge when the world tells it to appear (FR2.5, BR1.6)', () => {
     const state = restingBird();
-    Object.assign(state, { mode: 'away', returnAt: 60_000, x: -1000, y: -1000 });
+    Object.assign(state, { mode: 'away', x: -1000, y: -1000 });
     expect(bird.isOnScreen(state, tablet)).toBe(false);
-    expect(bird.recallRank(state, 0)).toEqual({ tier: RECALL_TIER.appear, order: 60_000 });
-    bird.recall(state, tablet, 1_000);
-    run(state, 1_000, STEP_MS);
+    bird.appear(state, tablet, 1_000, middle);
     expect(state.mode).toBe('rest');
     expect(state.entering).toBe(true);
     expect(state.act).toBe('idle');
-    run(state, 1_016, 2_000);
+    run(state, 1_000, 2_000);
     expect(bird.isOnScreen(state, tablet)).toBe(true);
-    // 歩いている小鳥は呼び戻しの候補にならない
-    expect(bird.recallRank(state, 3_000)).toBeNull();
   });
 
   it('gets the finger position from the world each step and looks at it (the real bird in the world)', () => {
-    const w = createWorld({ counts: { bird: 1 }, field: tablet, isTablet: true, now: 0, rand: middle });
+    const w = createWorld({ specs: specsOf({ bird: 1 }), field: tablet, isTablet: true, now: 0, rand: middle });
+    stepWorld(w, tablet, 0, middle); // 1 コマ進めて、小鳥を出す
     expect(w.agents.map((a) => a.kind)).toEqual(['bird']);
     const state = w.agents[0].state as BirdJointState;
     Object.assign(state, { mode: 'hop', x: 512, y: 384, heading: 0, dir: 1, entering: false });

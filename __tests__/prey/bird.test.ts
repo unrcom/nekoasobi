@@ -2,9 +2,9 @@ import { birdPose, type BirdState } from '../../src/prey/behaviors/birdHop';
 import { BIRD_MOTION, BIRD_SIZE, birdKind } from '../../src/prey/kinds/bird';
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
 import type { World } from '../../src/prey/types';
-import { createWorld, touchWorld } from '../../src/prey/engine/world';
+import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';
-import { evenly } from '../helpers/preyCounts';
+import { evenly, specsOf } from '../helpers/preyCounts';
 
 const tablet = { width: 1024, height: 768 };
 const phone = { width: 390, height: 844 };
@@ -15,7 +15,7 @@ const middle = () => 0.5;
 
 /** 画面の真ん中で止まっている（次のフレームで跳ねる）小鳥を作る。 */
 function restingBird(at = { x: 512, y: 384 }, heading = 0, now = 0): BirdState {
-  const state = bird.create({ field: tablet, isTablet: true, scale: BIRD_SIZE.tablet, now, rand: middle, order: 0 });
+  const state = bird.create({ field: tablet, isTablet: true, scale: BIRD_SIZE.tablet, now, rand: middle });
   Object.assign(state, { mode: 'rest', x: at.x, y: at.y, heading, restUntil: now, entering: false });
   return state;
 }
@@ -26,7 +26,7 @@ function run(state: BirdState, field: typeof tablet, from: number, ms: number, r
   let now = from;
   for (let t = 0; t < ms; t += STEP_MS) {
     now += STEP_MS;
-    const cue = bird.step(state, field, now, STEP_MS / 1000, rand);
+    const { cue } = bird.step(state, field, now, STEP_MS / 1000, rand);
     if (cue) cues.push(cue);
   }
   return { now, cues };
@@ -35,10 +35,10 @@ function run(state: BirdState, field: typeof tablet, from: number, ms: number, r
 describe('小鳥 (FR2.1〜FR2.8)', () => {
   it('is one of the kinds, with its numbers in the definition and the phone scale (FR1.4, FR2.7, FR2.8)', () => {
     expect(PREY_KIND_IDS).toContain('bird');
-    expect(BIRD_MOTION).toMatchObject({ hopLength: 40, hopMs: 150, restMs: [300, 900], noticeRadius: 150, fleeSpeed: 900, edgeTurn: 40, returnMs: [2_000, 5_000] });
+    expect(BIRD_MOTION).toMatchObject({ hopLength: 40, hopMs: 150, restMs: [300, 900], noticeRadius: 150, fleeSpeed: 900, edgeTurn: 40 });
     expect(BIRD_SIZE.phone).toBeLessThan(BIRD_SIZE.tablet);
-    const p = createWorld({ counts: evenly(5), field: phone, isTablet: false, now: 0, rand: middle });
-    const t = createWorld({ counts: evenly(5), field: tablet, isTablet: true, now: 0, rand: middle });
+    const p = createWorld({ specs: specsOf(evenly(5)), field: phone, isTablet: false, now: 0, rand: middle });
+    const t = createWorld({ specs: specsOf(evenly(5)), field: tablet, isTablet: true, now: 0, rand: middle });
     const sizeOf = (w: World) => (w.agents.find((a) => a.kind === 'bird')!.state as BirdState).size;
     expect(sizeOf(p)).toBe(BIRD_SIZE.phone);
     expect(sizeOf(t)).toBe(BIRD_SIZE.tablet);
@@ -47,7 +47,7 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
   it('hops 40 pt in 0.15 s, then rests 0.3 to 0.9 s, with a hop sound (FR2.1, FR2.6)', () => {
     const state = restingBird();
     const first = bird.step(state, tablet, 16, 0.016, middle);
-    expect(first).toBe('hop');
+    expect(first.cue).toBe('hop');
     expect(state.mode).toBe('hop');
     // 跳ねの途中は浮いていて、0.15 秒で着地する
     bird.step(state, tablet, 16 + 75, 0.016, middle);
@@ -78,7 +78,8 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
   });
 
   it('is caught for 0.4 s when the touch hits it, then flees with a flap (FR2.2, FR4.2)', () => {
-    const w = createWorld({ counts: evenly(5), field: tablet, isTablet: true, now: 0, rand: middle });
+    const w = createWorld({ specs: specsOf(evenly(5)), field: tablet, isTablet: true, now: 0, rand: middle });
+    stepWorld(w, tablet, 0, middle); // 1 コマ進めて、獲物を出す（待っている獲物には当たらない）
     const state = w.agents.find((a) => a.kind === 'bird')!.state as BirdState;
     Object.assign(state, restingBird({ x: 300, y: 300 }, 0, 1_000));
     const result = touchWorld(w, { x: 310, y: 300 }, tablet, 1_000, middle);
@@ -141,20 +142,21 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
     }
   });
 
-  it.each([0, 0.999])('walks back in from an edge 2 to 5 s after fleeing off-screen (FR2.5, rand %p)', (r) => {
+  it.each([0, 0.999])('finishes (done) when it has fled off-screen, then walks back in from an edge when it appears again (FR2.5, rand %p)', (r) => {
     const state = restingBird({ x: 980, y: 384 });
     bird.react!(state, { x: 900, y: 384 }, tablet, 0, middle);
     let now = 0;
-    while (state.mode === 'flee') now = run(state, tablet, now, STEP_MS, () => r).now;
-    const leftAt = now;
-    const wait = state.returnAt - leftAt;
-    expect(wait).toBeGreaterThanOrEqual(2_000);
-    expect(wait).toBeLessThanOrEqual(5_000);
-
-    // 戻る時刻までは画面の外にいる
-    now = run(state, tablet, now, wait - 100, () => r).now;
+    let done = false;
+    while (state.mode === 'flee') {
+      now += STEP_MS;
+      done = bird.step(state, tablet, now, STEP_MS / 1000, () => r).done;
+    }
+    // 画面の外へ出きったら、出きった（次に出る時刻は世界が決める。待ちの長さは world.test.ts の BR1.3 で確かめる）
+    expect(done).toBe(true);
+    expect(state.mode).toBe('away');
     expect(bird.isVisible(state)).toBe(false);
-    // 戻る時刻を過ぎたら端に立ち、跳ねて画面に入ってくる
+    // 出る時刻になったら（appear）端に立ち、跳ねて画面に入ってくる
+    bird.appear(state, tablet, now, () => r);
     let seenAt: number | null = null;
     for (let t = now; t < now + 3_000; t += STEP_MS) {
       bird.step(state, tablet, t, STEP_MS / 1000, () => r);
@@ -164,17 +166,16 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
     expect(['hop', 'rest']).toContain(state.mode);
   });
 
-  it('can be called back by the world when the screen has been empty', () => {
-    const state = bird.create({ field: tablet, isTablet: true, scale: 1.6, now: 0, rand: middle, order: 0 });
-    expect(bird.recallRank(state, 0)).toEqual({ tier: expect.any(Number), order: state.returnAt });
-    bird.recall(state, tablet, 100);
+  it('comes in from an edge when the world tells it to appear (BR1.6)', () => {
+    const state = bird.create({ field: tablet, isTablet: true, scale: 1.6, now: 0, rand: middle });
+    expect(bird.isVisible(state)).toBe(false);
+    bird.appear(state, tablet, 100, middle);
     bird.step(state, tablet, 116, 0.016, middle);
     expect(bird.isVisible(state)).toBe(true);
-    expect(bird.recallRank(state, 116)).toBeNull();
   });
 
   it('ignores touches while it is away, and does not lengthen the catch (edge cases)', () => {
-    const away = bird.create({ field: tablet, isTablet: true, scale: 1.6, now: 0, rand: middle, order: 0 });
+    const away = bird.create({ field: tablet, isTablet: true, scale: 1.6, now: 0, rand: middle });
     expect(bird.distanceTo(away, { x: 0, y: 0 })).toBe(Number.POSITIVE_INFINITY);
     expect(bird.react!(away, { x: away.x, y: away.y }, tablet, 0, middle)).toBeNull();
     expect(away.mode).toBe('away');

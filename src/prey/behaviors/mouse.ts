@@ -2,9 +2,9 @@
  * ネズミの動きの部品（FR1.1・FR1.3）。動きは toyMotion.ts の関数をそのまま使う。
  * 状態：いない（active = false）・走る・止まる・出ていく・捕まって止まっている・逃げる（mouse.mode・caughtUntil）
  */
-import { RECALL_TIER, type Behavior, type RecallRank } from '../types';
+import type { Behavior } from '../types';
 import {
-  callBackMouse,
+  appearMouse,
   createMouse,
   isMouseOnScreen,
   MOTION,
@@ -27,6 +27,10 @@ export const mouseBehavior: Behavior<MouseAgentState> = {
     'worklet';
     return { mouse: createMouse(ctx.now, ctx.rand, ctx.scale), lastStepCount: 0 };
   },
+  appear(state, field, now, rand) {
+    'worklet';
+    appearMouse(state.mouse, field, now, rand);
+  },
   step(state, field, now, dt, rand) {
     'worklet';
     const m = state.mouse;
@@ -35,7 +39,8 @@ export const mouseBehavior: Behavior<MouseAgentState> = {
     const stepCount = Math.floor(m.stride / ((MOTION.mouseStepLength * m.size) / 2));
     const stepped = stepCount !== state.lastStepCount && isMouseOnScreen(m, field);
     state.lastStepCount = stepCount;
-    return stepped ? 'step' : null;
+    // 左右の端から出きったら（active が false になったら）、出きった
+    return { cue: stepped ? 'step' : null, done: !m.active };
   },
   startle(state, _from, _field, now, rand) {
     'worklet';
@@ -59,13 +64,5 @@ export const mouseBehavior: Behavior<MouseAgentState> = {
   hitRadius(state) {
     'worklet';
     return MOUSE_HIT_RADIUS * state.mouse.size;
-  },
-  recallRank(state): RecallRank | null {
-    'worklet';
-    return state.mouse.active ? null : { tier: RECALL_TIER.appear, order: state.mouse.nextAppearAt };
-  },
-  recall(state, _field, now) {
-    'worklet';
-    callBackMouse(state.mouse, now);
   },
 };

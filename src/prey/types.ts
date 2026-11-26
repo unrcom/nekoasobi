@@ -19,24 +19,6 @@ export type Rand = () => number;
 /** 鳴らす音の合図。種類（kind）の定義の sounds にある名前（cue）で鳴らす。 */
 export type SoundCue = { kind: string; cue: string };
 
-/**
- * 何も見えない時間が続いたときに、隠れている獲物を呼び戻す順番。
- * 段（tier）の小さいものから選び、同じ段の中では order の小さいものを選ぶ。
- * 今の順番（猫じゃらし → 紐・しっぽ → ネズミ → 画面の外を通っている紐・しっぽ）を段で表す。
- */
-export const RECALL_TIER = {
-  /** 下から伸びてすぐ見える（猫じゃらし） */
-  popUp: 0,
-  /** 端から入ってくる（紐・しっぽ） */
-  enter: 1,
-  /** 端から現れる（ネズミ） */
-  appear: 2,
-  /** 画面の外を通っているものを、画面の中心へ向け直す */
-  redirect: 3,
-} as const;
-
-export type RecallRank = { tier: number; order: number };
-
 /** 獲物を 1 匹作るときに渡すもの。 */
 export type CreateContext = {
   field: Field;
@@ -45,18 +27,25 @@ export type CreateContext = {
   scale: number;
   now: number;
   rand: Rand;
-  /** 世界の中で何番目に作られたか（種類を順に回した順番）。登場の時刻をずらすのに使う */
-  order: number;
 };
+
+/**
+ * 1 回進めた結果。cue は鳴らす音の合図（なければ null）。
+ * done は「出きった」（体のどこも画面に見えなくなった）。世界は、これを受けて待ちに戻す（BR1.2）。
+ */
+export type StepResult = { cue: string | null; done: boolean };
 
 /**
  * 動きの部品。S はその部品が 1 匹ごとに持つ状態。すべて 'worklet' で書く。
  * 合図（cue）は、定義の sounds にある音の名前。鳴らさないときは null。
  */
 export type Behavior<S> = {
+  /** 画面の外で待っている形の状態を返す。出る時刻は世界が決める（BR1.4） */
   create(ctx: CreateContext): S;
-  /** dt 秒進める */
-  step(state: S, field: Field, now: number, dt: number, rand: Rand): string | null;
+  /** 出る時刻になったコマで、画面の外から入り始める（世界が呼ぶ。そのコマは進めない。BR1.6） */
+  appear(state: S, field: Field, now: number, rand: Rand): void;
+  /** dt 秒進める。出ている間だけ呼ばれる */
+  step(state: S, field: Field, now: number, dt: number, rand: Rand): StepResult;
   /** 当たり範囲の中に触れられた（「捕まえた」で止まってから逃げる） */
   startle(state: S, from: Vec, field: Field, now: number, rand: Rand): string | null;
   /** 当たっていない所に触れられた（近くの指に気づいて逃げる獲物のため。なくてもよい） */
@@ -68,10 +57,6 @@ export type Behavior<S> = {
   /** 点から体までのいちばん近い距離（隠れているときは Infinity） */
   distanceTo(state: S, p: Vec): number;
   hitRadius(state: S): number;
-  /** 呼び戻せるなら順番、呼び戻せないなら null */
-  recallRank(state: S, now: number): RecallRank | null;
-  /** 呼び戻す */
-  recall(state: S, field: Field, now: number): void;
   /**
    * 毎フレーム、step の前に、いちばん新しい指の位置を知らせる（指の方を見る獲物のため。なくてもよい）。
    * まだ一度も触られていないときは pointer が null。
@@ -120,12 +105,54 @@ export type PreyKind<S = unknown> = {
   /** 大きさの倍率（タブレット・スマートフォン） */
   size: { tablet: number; phone: number };
   color: PreyColor;
+  /** 初めの数・間・ばらつき（BR8.1）。出し方に数でない値が来たときの置きかえ先（BR2.4）と、画面（U3・U8）の初めの値 */
+  defaultCount: number;
+  defaultIntervalSec: number;
+  defaultSpreadSec: number;
   /** Skia の上に重ねて描く表示（なければ Skia だけで描く） */
   Overlay?: ComponentType<OverlayProps>;
 };
 
-/** 獲物 1 匹。state の中身は種類の動きの部品が決める。 */
-export type Agent = { id: number; kind: string; state: unknown };
+/** 獲物の出ている・待っている（世界が持つのはこの 2 つだけ。出ている間の細かい状態は動きの部品が持つ） */
+export type AgentPhase = 'waiting' | 'out';
+
+/**
+ * 獲物 1 匹。state の中身は種類の動きの部品が決める（entities.md の motionState）。
+ * waiting の間は nextAppearAt に出る時刻があり、out の間は null。
+ */
+export type Agent = {
+  id: number;
+  kind: string;
+  state: unknown;
+  phase: AgentPhase;
+  nextAppearAt: number | null;
+  /** 「間」と「ばらつき」（秒。世界を作るときに収めた値。BR2.2） */
+  intervalSec: number;
+  spreadSec: number;
+  /** 種類の基準の大きさ（タブレットかスマートフォンかで選んだ値） */
+  baseSize: number;
+  /** 大きさ・速さの倍率（収めた値。使うのは点 4。BR3.1・BR4.1） */
+  sizeScale: number;
+  speedScale: number;
+  /** 当たったいちばん新しい時刻。まだ触られていないとき null（N6） */
+  lastTouchedAt: number | null;
+};
+
+/** 種類ごとの出し方（FR5.1〜FR5.6）。世界を作るときに渡す。範囲の外の値は、世界が収める（BR2.1〜BR2.5） */
+export type PreySpawnSpec = {
+  kindId: string;
+  count: number;
+  intervalSec: number;
+  spreadSec: number;
+  sizeScale: number;
+  speedScale: number;
+};
+
+/** 動きの選び方。full はふつうの動き、base は部品をかぶせる前の動き（BR6.5） */
+export type MotionVariant = 'full' | 'base';
+
+/** 見本の指定（BR6.4・BR6.5）。使うのは点 6（Step 17） */
+export type PreviewSpec = { boxWidth: number; boxHeight: number; motionVariant: MotionVariant };
 
 /** ネコが当てた場所に広がる波紋。 */
 export type Ripple = { x: number; y: number; start: number; color: PreyColor };
@@ -134,8 +161,6 @@ export type Ripple = { x: number; y: number; start: number; color: PreyColor };
 export type World = {
   agents: Agent[];
   ripples: Ripple[];
-  /** 画面に何も見えなくなった時刻。見えている間は null */
-  emptySince: number | null;
   /** 前のフレームの時刻 */
   lastNow: number;
   /** いちばん新しい指の位置（指の方を見る獲物のため。まだ触られていなければ null） */
