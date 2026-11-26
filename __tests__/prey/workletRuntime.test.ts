@@ -3,7 +3,7 @@
  * Jest の worklet は「ふつうの関数」なので、閉じ込みの取りこぼしが見えない。helpers/asUiRuntime.ts は、
  * worklet を、UI スレッドへ渡る文字（`__initData.code`）から作り直し、`this.__closure` を渡して動かす。
  * 世界を作るのは JS のスレッドの仕事（ふつうの関数のまま）。毎コマの操作だけを、UI スレッドの形で動かす。
- * 一時のコード（TEMP-U1-CHECK）には頼らない。試しの獲物は、helpers/notesProbe.ts の物を使う。
+ * 実機の確かめ用に一時に入れて消したコードには頼らない。試しの獲物は、helpers/notesProbe.ts の物を使う。
  */
 import { createMouse, MOTION } from '../../src/prey/behaviors/toyMotion';
 import { noteOnce } from '../../src/prey/behaviors/notes';

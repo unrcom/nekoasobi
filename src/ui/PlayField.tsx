@@ -10,8 +10,8 @@
  * - 獲物の種類ごとの情報は src/prey/kinds/index.ts の定義だけから引く。種類を足しても、このファイルは書き換えない（FR1.4）
  */
 import { Canvas, createPicture, Picture, type SkPicture } from '@shopify/react-native-skia';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native'; // Text は TEMP-U1-CHECK
+import React, { useCallback, useEffect, useRef } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useFrameCallback, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
@@ -24,7 +24,6 @@ import { createWorld, pointWorld, setBoredMultiplier, stepWorld, touchWorld } fr
 import { PREY_KINDS } from '../prey/kinds';
 import type { Field, SoundCue, TouchResult, World } from '../prey/types';
 import { specsOfCounts } from './playSpecs';
-import { tempDiagText, withTempAgent } from './tempU1Check'; // TEMP-U1-CHECK（Step 30 で消す）
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
 import { useToySounds } from './useToySounds';
@@ -95,43 +94,6 @@ export function PlayField({
   const backgroundValue = useSharedValue<Background>(background);
   const world = useSharedValue<World | null>(null);
   const picture = useSharedValue<SkPicture>(EMPTY_PICTURE);
-  const tempBadBackground = useSharedValue(true); // TEMP-U1-CHECK：知らない背景を、最初の 1 コマだけ渡す（①）
-  const tempTouches = useRef(0); // TEMP-U1-CHECK：3 回目のタッチの前に、世界を読んで書き戻す（③）
-  const tempDiag = useSharedValue(''); // TEMP-U1-CHECK 診断 3：UI スレッドが書く、世界の状態の文（ビルド 16。Step 30 で消す）
-  const tempTouchNo = useSharedValue(0); // TEMP-U1-CHECK 診断 3：UI スレッドで数えるタッチの回数
-  const tempUiRan = useSharedValue(false); // TEMP-U1-CHECK 診断 2：UI スレッドで、包みを入れる仕事が動いたか
-  const tempUiWarnCount = useSharedValue(0); // TEMP-U1-CHECK 診断 2：UI スレッドの console.warn が呼ばれた回数
-  const tempUiWarnLast = useSharedValue(''); // TEMP-U1-CHECK 診断 2：最後に呼ばれた文（新しい 3 件まで）
-  const [tempText, setTempText] = useState('診断 JS=動いた UI=まだ'); // TEMP-U1-CHECK：画面に出す文
-
-  // TEMP-U1-CHECK 診断 1・2・3（ビルド 16。Release では JS の console.warn が Console に出ないので、画面に出す。Step 30 で、この effect と下の表示を消す）
-  useEffect(() => {
-    // 診断 2：UI スレッドの console.warn を包み、呼ばれた回数と文を共有の値に残す（JS のスレッドへの送りが効いているかに関わらず、呼ばれたかが分かる）
-    scheduleOnUI(() => {
-      'worklet';
-      tempUiRan.value = true;
-      const original = console.warn;
-      console.warn = (...args: unknown[]) => {
-        tempUiWarnCount.value += 1;
-        const lines = tempUiWarnLast.value === '' ? [] : tempUiWarnLast.value.split('\n');
-        lines.push(String(args[0]));
-        tempUiWarnLast.value = lines.slice(-3).join('\n');
-        original(...args);
-      };
-    });
-    // 診断 1・3：JS のスレッドが、共有の値を 0.5 秒ごとに読んで、画面の文を作る（変わったときだけ書きかえる）
-    let last = '';
-    const timer = setInterval(() => {
-      const text =
-        `診断 JS=動いた UI=${tempUiRan.value ? '動いた' : 'まだ'} UI の warn=${tempUiWarnCount.value} 回\n` +
-        `${tempUiWarnLast.value}\n${tempDiag.value}`;
-      if (text !== last) {
-        last = text;
-        setTempText(text);
-      }
-    }, 500);
-    return () => clearInterval(timer);
-  }, [tempDiag, tempUiRan, tempUiWarnCount, tempUiWarnLast]);
 
   useEffect(() => {
     field.value = { width, height };
@@ -150,8 +112,7 @@ export function PlayField({
   const sizeAtStart = useRef({ width, height, isTablet });
   useEffect(() => {
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;
-    const created = createWorld({ specs: specsOfCounts(countsRef.current), field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
-    world.value = withTempAgent(created); // TEMP-U1-CHECK（Step 30 で、`world.value = created;` に戻す）
+    world.value = createWorld({ specs: specsOfCounts(countsRef.current), field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
   }, [world, countsKey]);
 
   // ネコが「映っている」だけの継続時間（FR6.1・FR6.2）。catVisibleOnly が渡されない
@@ -195,20 +156,11 @@ export function PlayField({
     const bored = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
     setBoredMultiplier(w, bored.speed, bored.size); // 世界の持ち物を直接書かず、操作で書く（下限 1 の守り。SD6）
     const cues = stepWorld(w, field.value, now);
-    // TEMP-U1-CHECK（Step 30 で、`backgroundValue.value` だけに戻す）：最初の 1 コマだけ、知らない背景 'sepia' を渡す（①）
-    const background = tempBadBackground.value ? 'sepia' : backgroundValue.value;
-    tempBadBackground.value = false;
-    picture.value = drawWorld(w, background, now, field.value);
+    picture.value = drawWorld(w, backgroundValue.value, now, field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);
   });
 
   function handleTouchDown(p: Point) {
-    // TEMP-U1-CHECK（Step 30 で、この 4 行を消す）：3 回目のタッチの前に、JS のスレッドで世界を 1 回読んで書き戻す（③。U2 の GR13-d と同じ形）
-    tempTouches.current += 1;
-    if (tempTouches.current === 3) {
-      const copy = world.value;
-      world.value = copy;
-    }
     // 当たり判定・「捕まえた」・逃げる・波紋は UI スレッドの世界で行い、音を鳴らすかどうかだけを返してもらう
     scheduleOnUI(
       (x: number, y: number) => {
@@ -216,8 +168,6 @@ export function PlayField({
         const w = world.value;
         if (!w) return;
         const result = touchWorld(w, { x, y }, field.value, Date.now());
-        tempTouchNo.value += 1; // TEMP-U1-CHECK 診断 3（Step 30 で、この 2 行を消す）
-        tempDiag.value = tempDiagText(w, tempTouchNo.value);
         if (result.hit || result.cues.length > 0) scheduleOnRN(playTouch, result);
       },
       p.x,
@@ -257,15 +207,6 @@ export function PlayField({
         </Canvas>
       </View>
       {showDebug ? <FpsMeter preyCount={preyTotal} /> : null}
-      <View style={tempStyles.box} pointerEvents="none">
-        <Text style={tempStyles.text}>{tempText}</Text>
-      </View>{/* TEMP-U1-CHECK 画面に出す診断（ビルド 16。Step 30 で消す） */}
     </TouchSurface>
   );
 }
-
-// TEMP-U1-CHECK：画面に出す診断の見た目（左下。FpsMeter は右上、CameraDebugOverlay は左上）。Step 30 で消す
-const tempStyles = StyleSheet.create({
-  box: { position: 'absolute', left: 8, bottom: 16, maxWidth: '92%', paddingHorizontal: 6, paddingVertical: 4, backgroundColor: 'rgba(0, 0, 0, 0.75)', borderRadius: 4 },
-  text: { color: '#FFFFFF', fontSize: 11 },
-});
