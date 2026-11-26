@@ -51,6 +51,10 @@ export type Toy = {
   color: string;
   width: number;
   segLen: number;
+  /** 作ったときの基準の大きさ（タブレット 1・スマートフォン phoneToyScale）。大きさの倍率 ＝ 体の大きさ ÷ これ（BR3.2） */
+  baseScale: number;
+  /** 大きさの倍率（基準の大きさに対する、体の大きさの割合。当たる範囲の下限 36 にも掛ける。BR3.2） */
+  sizeScale: number;
   /** points[0] が先（猫じゃらしではふさ）、最後が後ろ（猫じゃらしでは持ち手） */
   points: Vec[];
   vel: Vec;
@@ -430,6 +434,30 @@ function appearTeaser(toy: Toy, field: Field, rand: Rand): void {
 // ---------------------------------------------------------------- 作る・進める
 // （worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く）
 
+/** 体の大きさ 1 のときの、太さと節の長さ（紐・しっぽは動作確認の依頼で太さも長さも 2 倍にした。猫じゃらしの軸はそのまま） */
+function toyWidthOf(kind: ToyKind): number {
+  'worklet';
+  return kind === 'tail' ? 32 : kind === 'teaser' ? 5 : 12;
+}
+
+function toySegLenOf(kind: ToyKind): number {
+  'worklet';
+  return kind === 'tail' ? 18 : 24;
+}
+
+/**
+ * 体の大きさ（基準の大きさ × 大きさの倍率。BR3.1）を、太さ・節の長さ・当たる範囲に当てる。世界が呼ぶたびに渡す。
+ * 変わったときだけ書き、位置は変えない（体は今いる所から、次のコマで新しい大きさになる。BR6.3）。
+ */
+export function setToyBodySize(toy: Toy, bodySize: number): void {
+  'worklet';
+  const width = toyWidthOf(toy.kind) * bodySize;
+  if (toy.width === width) return;
+  toy.width = width;
+  toy.segLen = toySegLenOf(toy.kind) * bodySize;
+  toy.sizeScale = bodySize / toy.baseScale;
+}
+
 export function createToys(
   field: Field,
   options: { kinds: ToyKind[]; colors: string[]; isTablet: boolean; now: number },
@@ -440,13 +468,14 @@ export function createToys(
   return options.kinds.map((kind, i) => {
     const start = randomPoint(field, rand);
     // 紐・しっぽは動作確認の依頼で太さも長さも2倍にした。猫じゃらしの軸はそのまま（先のふさだけ teaserPuffScale で大きくする）
-    const baseWidth = kind === 'tail' ? 32 : kind === 'teaser' ? 5 : 12;
-    const segLen = (kind === 'tail' ? 18 : 24) * scale;
+    const segLen = toySegLenOf(kind) * scale;
     const toy: Toy = {
       kind,
       color: options.colors[i % options.colors.length],
-      width: baseWidth * scale,
+      width: toyWidthOf(kind) * scale,
       segLen,
+      baseScale: scale,
+      sizeScale: 1,
       points: Array.from({ length: MOTION.segments }, (_, k) => ({ x: start.x - k * segLen * 0.5, y: start.y })),
       vel: { x: 0, y: 0 },
       target: randomPoint(field, rand),
@@ -514,9 +543,11 @@ export function distanceToToy(toy: Toy, p: Vec): number {
 
 export function hitRadius(toy: Toy): number {
   'worklet';
-  // 猫じゃらしは、先のふさ（毛の長さ = 太さ × 6 × teaserPuffScale）のどこを触っても当たる
-  if (toy.kind === 'teaser') return Math.max(36, toy.width * 6 * MOTION.teaserPuffScale);
-  return Math.max(36, toy.width * 2);
+  // 猫じゃらしは、先のふさ（毛の長さ = 太さ × 6 × teaserPuffScale）のどこを触っても当たる。
+  // 下限の 36 にも大きさの倍率を掛けるので、2 倍ならいつもちょうど 2 倍になる（BR3.2）
+  const floor = 36 * toy.sizeScale;
+  if (toy.kind === 'teaser') return Math.max(floor, toy.width * 6 * MOTION.teaserPuffScale);
+  return Math.max(floor, toy.width * 2);
 }
 
 /**

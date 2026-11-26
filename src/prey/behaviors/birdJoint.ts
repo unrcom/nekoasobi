@@ -306,19 +306,19 @@ export function birdJointBehavior(m: BirdMotion): Behavior<BirdJointState> {
       'worklet';
       state.pointer = pointer;
     },
-    appear(state, field, now, rand) {
+    appear(state, field, now, rand, bodySize, visible) {
       'worklet';
-      base.appear(state, field, now, rand);
+      base.appear(state, field, now, rand, bodySize, visible);
       // 端のすぐ外に立った。まだ入ってきている途中なので、ふるまい（つつく・見回す）は選ばない
       state.act = 'idle';
     },
-    step(state, field, now, dt, rand) {
+    step(state, field, now, dt, rand, bodySize, visible, timeScale) {
       'worklet';
       const before = state.mode;
       // 飛び立つときは、だんだん速くする（位置の動きは今の小鳥の部品に任せ、進める時間だけを縮める）
       let moveDt = dt;
       if (before === 'flee') moveDt = dt * clampTo(0.25 + (now - state.fleeStart) / J.takeoffMs, 0.25, 1);
-      const result = base.step(state, field, now, moveDt, rand);
+      const result = base.step(state, field, now, moveDt, rand, bodySize, visible, timeScale);
       if (state.mode !== before) {
         if (state.mode === 'flee') state.fleeStart = now;
         if (state.mode === 'rest' && !state.entering) chooseAct(state, now, rand);
@@ -327,20 +327,20 @@ export function birdJointBehavior(m: BirdMotion): Behavior<BirdJointState> {
       poseJoints(state, now, dt, rand, J.hopHeight);
       return result;
     },
-    startle(state, from, field, now, rand) {
+    startle(state, from, field, now, rand, bodySize) {
       'worklet';
       const before = state.mode;
-      const cue = base.startle(state, from, field, now, rand);
+      const cue = base.startle(state, from, field, now, rand, bodySize);
       if (before !== 'caught' && state.mode === 'caught') {
         state.tapStart = now;
         state.act = 'idle';
       }
       return cue;
     },
-    react(state, from, field, now, rand) {
+    react(state, from, field, now, rand, bodySize) {
       'worklet';
       const before = state.mode;
-      const cue = base.react ? base.react(state, from, field, now, rand) : null;
+      const cue = base.react ? base.react(state, from, field, now, rand, bodySize) : null;
       if (before !== 'flee' && state.mode === 'flee') {
         state.fleeStart = now;
         state.act = 'idle';
@@ -359,9 +359,9 @@ export function birdJointBehavior(m: BirdMotion): Behavior<BirdJointState> {
       'worklet';
       return base.distanceTo(state, p);
     },
-    hitRadius(state) {
+    hitRadius(state, bodySize) {
       'worklet';
-      return base.hitRadius(state);
+      return base.hitRadius(state, bodySize);
     },
   };
 }

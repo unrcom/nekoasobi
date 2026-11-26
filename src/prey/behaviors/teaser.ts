@@ -3,7 +3,7 @@
  * 状態：止まる・素早く飛ぶ・小刻みに揺れる・捕まって止まっている・引っ込む・隠れている・伸びて出てくる（teaser.phase）
  */
 import type { Behavior } from '../types';
-import { appearToyState, createToyState, stepToyState, type ToyAgentState } from './strand';
+import { appearToyState, createToyState, stepToyState, syncToySize, type ToyAgentState } from './strand';
 import {
   distanceToToy,
   // worklet にした部品のメソッドと同じ名前にならないよう、別の名前で使う
@@ -18,16 +18,17 @@ export const teaserBehavior: Behavior<ToyAgentState> = {
     'worklet';
     return createToyState('teaser', ctx);
   },
-  appear(state, field, now, rand) {
+  appear(state, field, now, rand, bodySize) {
     'worklet';
-    appearToyState(state, field, now, rand);
+    appearToyState(state, field, now, rand, bodySize);
   },
-  step(state, field, now, dt, rand) {
+  step(state, field, now, dt, rand, bodySize) {
     'worklet';
-    return stepToyState(state, field, now, dt, rand);
+    return stepToyState(state, field, now, dt, rand, bodySize);
   },
-  startle(state, from, field, now) {
+  startle(state, from, field, now, _rand, bodySize) {
     'worklet';
+    syncToySize(state, bodySize);
     startleToy(state.toy, from, field, now);
     return null;
   },
@@ -43,8 +44,9 @@ export const teaserBehavior: Behavior<ToyAgentState> = {
     'worklet';
     return distanceToToy(state.toy, p);
   },
-  hitRadius(state) {
+  hitRadius(state, bodySize) {
     'worklet';
+    syncToySize(state, bodySize);
     return toyHitRadius(state.toy);
   },
 };

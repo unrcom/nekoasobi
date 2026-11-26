@@ -11,6 +11,7 @@ import {
   hitRadius as toyHitRadius,
   isToyOnScreen,
   isToyVisible,
+  setToyBodySize,
   startle as startleToy,
   stepToy,
   type Toy,
@@ -28,12 +29,20 @@ export type ToyAgentState = {
 export function createToyState(kind: ToyKind, ctx: CreateContext): ToyAgentState {
   'worklet';
   const toy = createToys(ctx.field, { kinds: [kind], colors: [''], isTablet: ctx.isTablet, now: ctx.now }, ctx.rand)[0];
+  setToyBodySize(toy, ctx.scale); // 体の大きさ ＝ 基準の大きさ × 大きさの倍率（BR3.1）
   return { toy, wasOnScreen: false };
 }
 
-/** 画面の外から入り始める（出る）。 */
-export function appearToyState(state: ToyAgentState, field: Field, now: number, rand: Rand): void {
+/** 世界が渡した体の大きさを、太さ・節の長さ・当たる範囲に当てる（渡されなければ、作ったときの大きさのまま）。 */
+export function syncToySize(state: ToyAgentState, bodySize: number | undefined): void {
   'worklet';
+  if (bodySize !== undefined) setToyBodySize(state.toy, bodySize);
+}
+
+/** 画面の外から入り始める（出る）。 */
+export function appearToyState(state: ToyAgentState, field: Field, now: number, rand: Rand, bodySize?: number): void {
+  'worklet';
+  syncToySize(state, bodySize);
   appearToy(state.toy, field, now, rand);
 }
 
@@ -41,8 +50,9 @@ export function appearToyState(state: ToyAgentState, field: Field, now: number, 
  * 1 フレーム進める。猫じゃらしが素早く飛び始めたとき・画面に入ってきて見えたときに 'move' を返す。
  * 体が全部見えなくなった（紐・しっぽは画面の外へ出きった、猫じゃらしは引っ込みきった）ら、done を返す。
  */
-export function stepToyState(state: ToyAgentState, field: Field, now: number, dt: number, rand: Rand): StepResult {
+export function stepToyState(state: ToyAgentState, field: Field, now: number, dt: number, rand: Rand, bodySize?: number): StepResult {
   'worklet';
+  syncToySize(state, bodySize);
   const wasVisible = isToyVisible(state.toy);
   const darted = stepToy(state.toy, field, now, dt, rand);
   const onScreen = isToyOnScreen(state.toy, field);
@@ -57,16 +67,17 @@ export function strandBehavior(kind: 'string' | 'tail'): Behavior<ToyAgentState>
       'worklet';
       return createToyState(kind, ctx);
     },
-    appear(state, field, now, rand) {
+    appear(state, field, now, rand, bodySize) {
       'worklet';
-      appearToyState(state, field, now, rand);
+      appearToyState(state, field, now, rand, bodySize);
     },
-    step(state, field, now, dt, rand) {
+    step(state, field, now, dt, rand, bodySize) {
       'worklet';
-      return stepToyState(state, field, now, dt, rand);
+      return stepToyState(state, field, now, dt, rand, bodySize);
     },
-    startle(state, from, field, now) {
+    startle(state, from, field, now, _rand, bodySize) {
       'worklet';
+      syncToySize(state, bodySize);
       startleToy(state.toy, from, field, now);
       return null;
     },
@@ -82,8 +93,9 @@ export function strandBehavior(kind: 'string' | 'tail'): Behavior<ToyAgentState>
       'worklet';
       return distanceToToy(state.toy, p);
     },
-    hitRadius(state) {
+    hitRadius(state, bodySize) {
       'worklet';
+      syncToySize(state, bodySize);
       return toyHitRadius(state.toy);
     },
   };

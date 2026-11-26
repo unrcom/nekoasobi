@@ -20,6 +20,7 @@ import {
   type SoundCue,
   type TouchResult,
   type Vec,
+  type VisibleRect,
   type World,
 } from '../types';
 import { show } from './guards';
@@ -113,7 +114,8 @@ export function createWorld({ specs, field, isTablet, now, rand = Math.random, m
       agents.push({
         id: agents.length,
         kind: def.id,
-        state: def.behavior.create({ field, isTablet, scale: baseSize, now, rand }),
+        // 体の大きさ ＝ 基準の大きさ × 大きさの倍率（BR3.1）。動きには、呼ぶたびにも渡す
+        state: def.behavior.create({ field, isTablet, scale: baseSize * fixed.sizeScale, now, rand }),
         phase: 'waiting',
         nextAppearAt: now + fixed.intervalSec * 1000 * rand(),
         intervalSec: fixed.intervalSec,
@@ -145,6 +147,29 @@ function nextWaitMs(a: Agent, rand: Rand): number {
 }
 
 /**
+ * 見えている広さ（BR4.5）。飽きてきたときの大きさの倍率 s が 1 なら世界の広さそのもの。
+ * 1 より大きければ、画面の中心を真ん中に、幅 ÷ s・高さ ÷ s の四角（拡大して画面に見える世界の範囲）。
+ */
+export function visibleRectOf(field: Field, sizeMultiplier: number): VisibleRect {
+  'worklet';
+  const width = field.width / sizeMultiplier;
+  const height = field.height / sizeMultiplier;
+  return { left: (field.width - width) / 2, top: (field.height - height) / 2, width, height };
+}
+
+/**
+ * 画面で触った点を、世界の点に直す（BR3.5）。飽きてきたときの大きさの倍率 s が 1 でなければ、
+ * 絵が画面の中心から拡大されているので、「中心 ＋（触った点 − 中心）÷ s」にする。s が 1 なら、触った点のまま。
+ */
+export function toWorldPoint(p: Vec, field: Field, sizeMultiplier: number): Vec {
+  'worklet';
+  if (sizeMultiplier === 1) return { x: p.x, y: p.y };
+  const cx = field.width / 2;
+  const cy = field.height / 2;
+  return { x: cx + (p.x - cx) / sizeMultiplier, y: cy + (p.y - cy) / sizeMultiplier };
+}
+
+/**
  * 全部を 1 フレーム進める。鳴らす音の合図を返す。
  * 待っている獲物は、出る時刻になった最初のコマで「出る」を伝える（そのコマは進めない。BR1.6）。出る時刻の前は何もしない（BR1.1）。
  * 出ている獲物は進め、出きったら待ちに戻して、次の出る時刻を決める（BR1.2・BR1.3）。
@@ -152,26 +177,32 @@ function nextWaitMs(a: Agent, rand: Rand): number {
  * dt に掛けて、1 フレームぶんの進み方を速くする（呼び出し側が、見たらまた 1 に戻す）。
  * 動く幅の倍率（size）は、描画（drawWorld）と当たり判定の半径に使う。
  * 触ってから TOUCH_SPEED_BOOST_MS の間は、さらに TOUCH_SPEED_BOOST 倍にする（FR6.3）。
+ * 進める時間 ＝ 実際の時間（0〜0.05 秒）× 獲物の速さの倍率 × 飽きてきたときの速さ × 触ったあとの倍率（BR4.1）。
+ * 体の大きさ（基準 × 大きさの倍率。BR3.1）と、見えている広さ（BR4.5）を、動きに毎回渡す。
  * 両方が重なっていれば、掛け合わせる。
  */
 export function stepWorld(world: World, field: Field, now: number, rand: Rand = Math.random): SoundCue[] {
   'worklet';
   const touchBoost = now < world.speedBoostUntil ? TOUCH_SPEED_BOOST : 1;
-  const dt = Math.max(0, Math.min(MAX_DT, (now - world.lastNow) / 1000)) * world.boredMultiplier.speed * touchBoost;
+  const realDt = Math.max(0, Math.min(MAX_DT, (now - world.lastNow) / 1000));
+  const worldScale = world.boredMultiplier.speed * touchBoost;
   world.lastNow = now;
+  const visible = visibleRectOf(field, world.boredMultiplier.size);
   const cues: SoundCue[] = [];
   for (const a of world.agents) {
     const b = PREY_BEHAVIORS[a.kind];
+    const bodySize = a.baseSize * a.sizeScale;
     if (a.phase === 'waiting') {
       if (a.nextAppearAt !== null && now >= a.nextAppearAt) {
-        b.appear(a.state, field, now, rand);
+        b.appear(a.state, field, now, rand, bodySize, visible);
         a.phase = 'out';
         a.nextAppearAt = null;
       }
       continue;
     }
     if (b.watch) b.watch(a.state, world.pointer, now);
-    const result = b.step(a.state, field, now, dt, rand);
+    const timeScale = a.speedScale * worldScale;
+    const result = b.step(a.state, field, now, realDt * timeScale, rand, bodySize, visible, timeScale);
     if (result.cue) cues.push({ kind: a.kind, cue: result.cue });
     if (result.done) {
       a.phase = 'waiting';
@@ -189,8 +220,10 @@ export function stepWorld(world: World, field: Field, now: number, rand: Rand = 
  * 当たっていない獲物のうち、近くの指に気づく部品（react）を持つものには知らせる。
  * 触ったので、TOUCH_SPEED_BOOST_MS の間、逃げる速さを TOUCH_SPEED_BOOST 倍にする（FR6.3）。
  */
-export function touchWorld(world: World, p: Vec, field: Field, now: number, rand: Rand = Math.random): TouchResult {
+export function touchWorld(world: World, touched: Vec, field: Field, now: number, rand: Rand = Math.random): TouchResult {
   'worklet';
+  // 絵が拡大されているときは、触った点を拡大の前の位置に戻して、当たりを調べる（BR3.5）。波紋も、その位置に置く
+  const p = toWorldPoint(touched, field, world.boredMultiplier.size);
   world.pointer = { x: p.x, y: p.y, at: now };
   world.speedBoostUntil = now + TOUCH_SPEED_BOOST_MS;
   const cues: SoundCue[] = [];
@@ -199,13 +232,14 @@ export function touchWorld(world: World, p: Vec, field: Field, now: number, rand
   for (const a of world.agents) {
     if (a.phase === 'waiting') continue;
     const b = PREY_BEHAVIORS[a.kind];
+    const bodySize = a.baseSize * a.sizeScale;
     let cue: string | null = null;
-    if (b.distanceTo(a.state, p) <= b.hitRadius(a.state)) {
+    if (b.distanceTo(a.state, p) <= b.hitRadius(a.state, bodySize)) {
       hitKind = hitKind ?? a.kind;
       hitKinds.push(a.kind); // 同じタッチで複数匹に当たったら、それぞれの種類を残す（FR5.3）
-      cue = b.startle(a.state, p, field, now, rand);
+      cue = b.startle(a.state, p, field, now, rand, bodySize);
     } else if (b.react) {
-      cue = b.react(a.state, p, field, now, rand);
+      cue = b.react(a.state, p, field, now, rand, bodySize);
     }
     if (cue) cues.push({ kind: a.kind, cue });
   }
@@ -213,8 +247,12 @@ export function touchWorld(world: World, p: Vec, field: Field, now: number, rand
   return { hit: hitKind !== null, cues, hitKinds };
 }
 
-/** 指を動かした（FR なし。指の方を見る獲物のために、いちばん新しい指の位置だけを覚える）。 */
-export function pointWorld(world: World, p: Vec, now: number): void {
+/**
+ * 指を動かした（FR なし。指の方を見る獲物のために、いちばん新しい指の位置だけを覚える）。
+ * field を渡すと、絵が拡大されているとき、触ったときと同じく、拡大の前の位置に戻して覚える（BR3.5）。
+ */
+export function pointWorld(world: World, touched: Vec, now: number, field?: Field): void {
   'worklet';
+  const p = field ? toWorldPoint(touched, field, world.boredMultiplier.size) : touched;
   world.pointer = { x: p.x, y: p.y, at: now };
 }

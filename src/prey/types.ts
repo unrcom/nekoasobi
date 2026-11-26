@@ -16,6 +16,12 @@ export type Vec = { x: number; y: number };
 export type Field = { width: number; height: number };
 export type Rand = () => number;
 
+/**
+ * 見えている広さ（BR4.5）。画面に見えている世界の範囲。世界が毎コマ決め、動きの「出る」「進める」に渡す。
+ * 飽きてきたときの大きさの倍率が 1 なら世界の広さそのもの。1 より大きければ、画面の中心を真ん中に、幅・高さを倍率で割った四角。
+ */
+export type VisibleRect = { left: number; top: number; width: number; height: number };
+
 /** 鳴らす音の合図。種類（kind）の定義の sounds にある名前（cue）で鳴らす。 */
 export type SoundCue = { kind: string; cue: string };
 
@@ -42,21 +48,30 @@ export type StepResult = { cue: string | null; done: boolean };
 export type Behavior<S> = {
   /** 画面の外で待っている形の状態を返す。出る時刻は世界が決める（BR1.4） */
   create(ctx: CreateContext): S;
-  /** 出る時刻になったコマで、画面の外から入り始める（世界が呼ぶ。そのコマは進めない。BR1.6） */
-  appear(state: S, field: Field, now: number, rand: Rand): void;
-  /** dt 秒進める。出ている間だけ呼ばれる */
-  step(state: S, field: Field, now: number, dt: number, rand: Rand): StepResult;
+  /**
+   * 出る時刻になったコマで、画面の外から入り始める（世界が呼ぶ。そのコマは進めない。BR1.6）。
+   * bodySize（体の大きさ。BR3.1）と visible（見えている広さ。BR4.5）は、世界が呼ぶたびに渡す。
+   * 渡されなければ（動きだけを単体で呼ぶとき）、作ったときの体の大きさを使い、見えている広さは使わない
+   */
+  appear(state: S, field: Field, now: number, rand: Rand, bodySize?: number, visible?: VisibleRect): void;
+  /**
+   * dt 秒進める。出ている間だけ呼ばれる。bodySize・visible は appear と同じ。
+   * dt には、速さの倍率・飽きてきたときの速さ・触ったあとの倍率が掛かっている（BR4.1）。timeScale はその掛けた合計（なければ 1）。
+   * 実際の時刻（now）で数える長さは変えない（BR4.2）が、小鳥の 1 回の跳ねだけは timeScale で速くする（BR4.3）
+   */
+  step(state: S, field: Field, now: number, dt: number, rand: Rand, bodySize?: number, visible?: VisibleRect, timeScale?: number): StepResult;
   /** 当たり範囲の中に触れられた（「捕まえた」で止まってから逃げる） */
-  startle(state: S, from: Vec, field: Field, now: number, rand: Rand): string | null;
+  startle(state: S, from: Vec, field: Field, now: number, rand: Rand, bodySize?: number): string | null;
   /** 当たっていない所に触れられた（近くの指に気づいて逃げる獲物のため。なくてもよい） */
-  react?(state: S, from: Vec, field: Field, now: number, rand: Rand): string | null;
+  react?(state: S, from: Vec, field: Field, now: number, rand: Rand, bodySize?: number): string | null;
   /** 体のどこかが画面の中に見えているか */
   isOnScreen(state: S, field: Field): boolean;
   /** 描くか（隠れているものは描かず、触っても当たらない） */
   isVisible(state: S): boolean;
   /** 点から体までのいちばん近い距離（隠れているときは Infinity） */
   distanceTo(state: S, p: Vec): number;
-  hitRadius(state: S): number;
+  /** 当たる範囲の半径。bodySize を渡すと、その大きさで返す（大きさの倍率を掛けたあと。BR3.2） */
+  hitRadius(state: S, bodySize?: number): number;
   /**
    * 毎フレーム、step の前に、いちばん新しい指の位置を知らせる（指の方を見る獲物のため。なくてもよい）。
    * まだ一度も触られていないときは pointer が null。

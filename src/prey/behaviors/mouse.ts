@@ -27,13 +27,15 @@ export const mouseBehavior: Behavior<MouseAgentState> = {
     'worklet';
     return { mouse: createMouse(ctx.now, ctx.rand, ctx.scale), lastStepCount: 0 };
   },
-  appear(state, field, now, rand) {
+  appear(state, field, now, rand, bodySize) {
     'worklet';
+    if (bodySize !== undefined) state.mouse.size = bodySize;
     appearMouse(state.mouse, field, now, rand);
   },
-  step(state, field, now, dt, rand) {
+  step(state, field, now, dt, rand, bodySize) {
     'worklet';
     const m = state.mouse;
+    if (bodySize !== undefined) m.size = bodySize; // 体の大きさ（BR3.1）。速さには掛けない（BR3.3）
     stepMouse(m, field, now, dt, rand);
     // ネズミの足が地面につくたびに足音を鳴らす
     const stepCount = Math.floor(m.stride / ((MOTION.mouseStepLength * m.size) / 2));
@@ -42,8 +44,9 @@ export const mouseBehavior: Behavior<MouseAgentState> = {
     // 左右の端から出きったら（active が false になったら）、出きった
     return { cue: stepped ? 'step' : null, done: !m.active };
   },
-  startle(state, _from, _field, now, rand) {
+  startle(state, _from, _field, now, rand, bodySize) {
     'worklet';
+    if (bodySize !== undefined) state.mouse.size = bodySize;
     startleMouse(state.mouse, now, rand);
     return null;
   },
@@ -61,8 +64,9 @@ export const mouseBehavior: Behavior<MouseAgentState> = {
     if (!m.active) return Number.POSITIVE_INFINITY;
     return Math.hypot(m.x - p.x, m.y - p.y);
   },
-  hitRadius(state) {
+  hitRadius(state, bodySize) {
     'worklet';
+    if (bodySize !== undefined) state.mouse.size = bodySize;
     return MOUSE_HIT_RADIUS * state.mouse.size;
   },
 };

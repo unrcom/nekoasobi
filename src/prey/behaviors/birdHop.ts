@@ -145,7 +145,7 @@ function enterFromEdge(state: BirdState, field: Field, now: number, rand: Rand, 
 }
 
 /** 次の 1 回の跳ねを始める。歩いていて端に着きそうなら、向きを変えて画面の中へ戻る（FR2.4）。 */
-function beginHop(state: BirdState, field: Field, now: number, rand: Rand, m: BirdMotion): void {
+function beginHop(state: BirdState, field: Field, now: number, rand: Rand, m: BirdMotion, timeScale: number): void {
   'worklet';
   if (!state.entering) state.heading += (rand() - 0.5) * 2 * m.wander;
   let dx = Math.cos(state.heading) * m.hopLength;
@@ -162,7 +162,8 @@ function beginHop(state: BirdState, field: Field, now: number, rand: Rand, m: Bi
   state.hopFrom = { x: state.x, y: state.y };
   state.hopTo = { x: state.x + dx, y: state.y + dy };
   state.hopStart = now;
-  state.hopEnd = now + m.hopMs;
+  // 1 回の跳ね（0.15 秒で 40 点）も、進める時間に合わせて速くなる（BR4.3）。止まる長さ（restMs）は変えない（BR4.2）
+  state.hopEnd = now + m.hopMs / timeScale;
   state.mode = 'hop';
 }
 
@@ -246,13 +247,15 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
         size: ctx.scale,
       };
     },
-    appear(state, field, now, rand) {
+    appear(state, field, now, rand, bodySize) {
       'worklet';
+      if (bodySize !== undefined) state.size = bodySize;
       // 画面の外にいる小鳥が、端のすぐ外に立ち、画面の中へ向く（次のフレームから跳ね始める）
       if (state.mode === 'away') enterFromEdge(state, field, now, rand, m);
     },
-    step(state, field, now, dt, rand) {
+    step(state, field, now, dt, rand, bodySize, _visible, timeScale = 1) {
       'worklet';
+      if (bodySize !== undefined) state.size = bodySize; // 体の大きさ（BR3.1）。速さ・跳ねる長さには掛けない（BR3.3）
       switch (state.mode) {
         case 'away':
           return { cue: null, done: false };
@@ -275,13 +278,14 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
           return { cue: null, done: false };
         default:
           if (now < state.restUntil) return { cue: null, done: false };
-          beginHop(state, field, now, rand, m);
+          beginHop(state, field, now, rand, m, timeScale > 0 ? timeScale : 1);
           // 跳ねる音は、画面に見えているときだけ
           return { cue: isBirdOnScreen(state, field, m) ? 'hop' : null, done: false };
       }
     },
-    startle(state, from, _field, now) {
+    startle(state, from, _field, now, _rand, bodySize) {
       'worklet';
+      if (bodySize !== undefined) state.size = bodySize;
       // 止まっている間にまた触られても、止まる時間は延ばさない。逃げているものは止めない
       if (state.mode === 'away' || state.mode === 'caught' || state.mode === 'flee') return null;
       state.mode = 'caught';
@@ -289,8 +293,9 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
       state.caughtFrom = { x: from.x, y: from.y };
       return null;
     },
-    react(state, from) {
+    react(state, from, _field, _now, _rand, bodySize) {
       'worklet';
+      if (bodySize !== undefined) state.size = bodySize;
       // 歩いている小鳥だけが、近くの指に気づいて逃げる（FR2.2）
       if (state.mode !== 'hop' && state.mode !== 'rest') return null;
       if (Math.hypot(state.x - from.x, state.y - from.y) > m.noticeRadius) return null;
@@ -310,8 +315,9 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
       if (state.mode === 'away') return Number.POSITIVE_INFINITY;
       return Math.hypot(state.x - p.x, state.y - p.y);
     },
-    hitRadius(state) {
+    hitRadius(state, bodySize) {
       'worklet';
+      if (bodySize !== undefined) state.size = bodySize;
       return m.hitRadius * state.size;
     },
   };

@@ -184,7 +184,7 @@ export function PlayField({
       (x: number, y: number, t: number) => {
         'worklet';
         const w = world.value;
-        if (w) pointWorld(w, { x, y }, t);
+        if (w) pointWorld(w, { x, y }, t, field.value);
       },
       p.x,
       p.y,
