@@ -72,6 +72,32 @@ const tempBehavior: Behavior<TempState> = {
 (NOTE_LABELS as unknown as string[])[2] = '[prey] TEMP-U1-CHECK 範囲の外の値 code2（読み戻したあと）';
 
 /**
+ * TEMP-U1-CHECK 診断 3（ビルド 15。ビルド 14 で `[prey]` の行が 0 行だった切り分け）：
+ * 触ったあとの世界（UI スレッド）の状態を、1 行の文にして返す。UI スレッドの console.warn を使わず、
+ * 共有の値に入れて、JS のスレッドが読んで出す（UI スレッドから JS への送りが効いていなくても読めるように）。
+ * 見るもの：入れ直し済みか（boundTo === notes）・試しの獲物の notes が世界の notes と同じ物か・記録の数・出した印。
+ */
+export function tempDiagText(world: World, touchNo: number): string {
+  'worklet';
+  const warned = world.warned;
+  if (!warned) return `[prey] TEMP-U1-CHECK 診断3 タッチ=${touchNo} warned なし`;
+  let own: unknown = null;
+  let found = false;
+  for (let i = 0; i < world.agents.length; i += 1) {
+    if (world.agents[i].kind === TEMP_KIND_ID) {
+      found = true;
+      own = (world.agents[i].state as { notes?: unknown }).notes;
+    }
+  }
+  const sameAsWorld = own === warned.notes;
+  const bound = warned.boundTo === warned.notes;
+  return (
+    `[prey] TEMP-U1-CHECK 診断3 タッチ=${touchNo} 獲物の数=${world.agents.length} 試しの獲物=${found ? 'あり' : 'なし'} ` +
+    `背景の警告の印=${warned.background} boundTo===notes:${bound} 獲物の notes===世界の notes:${sameAsWorld} 記録の数=${warned.notes.count} 出した印=${warned.notes.seen.join(',')}`
+  );
+}
+
+/**
  * TEMP-U1-CHECK：試しの獲物を 1 匹足した世界を返す（JS のスレッドで、世界を作った直後に呼ぶ）。
  * 作った世界は書きかえず、獲物の並びだけを足した写しを返す（今のテストが、createWorld の返した世界の獲物の並びを見るため）。
  */
