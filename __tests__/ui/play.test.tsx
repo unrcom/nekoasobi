@@ -6,7 +6,7 @@ import React from 'react';
 
 import PlayScreen from '../../app/play';
 import { SETTINGS_STORAGE_KEY } from '../../src/data/settingsStore';
-import * as preyWorld from '../../src/prey/world';
+import * as preyWorld from '../../src/prey/engine/world';
 import { clearLatestResult, getLatestResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';

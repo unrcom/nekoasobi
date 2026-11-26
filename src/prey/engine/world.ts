@@ -9,11 +9,12 @@
  * 獲物ごとの違いは、種類の動きの部品（kinds/index.ts の PREY_BEHAVIORS）に任せる。ここには種類ごとの分岐を書かない。
  * UI スレッドで動かす関数は 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  */
-import { MOTION } from './behaviors/toyMotion';
-import { PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from './kinds';
-import { lineUpPrey, type PreyCounts } from './mix';
-import { RIPPLE_LIFE_MS } from './render/ripple';
-import { NO_BORED_MULTIPLIER, type Agent, type Field, type Rand, type RecallRank, type SoundCue, type TouchResult, type Vec, type World } from './types';
+import { MOTION } from '../behaviors/toyMotion';
+import { PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from '../kinds';
+import type { PreyCounts } from '../mix';
+import { NO_BORED_MULTIPLIER, type Agent, type Field, type Rand, type RecallRank, type SoundCue, type TouchResult, type Vec, type World } from '../types';
+import { lineUpPrey } from './lineUp';
+import { RIPPLE_LIFE_MS } from './ripple';
 
 /** 1 フレームで進める時間の上限（秒）。止まっていたあとに大きく飛ばないように */
 const MAX_DT = 0.05;

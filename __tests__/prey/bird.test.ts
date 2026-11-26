@@ -2,7 +2,7 @@ import { birdPose, type BirdState } from '../../src/prey/behaviors/birdHop';
 import { BIRD_MOTION, BIRD_SIZE, birdKind } from '../../src/prey/kinds/bird';
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
 import type { World } from '../../src/prey/types';
-import { createWorld, touchWorld } from '../../src/prey/world';
+import { createWorld, touchWorld } from '../../src/prey/engine/world';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';
 import { evenly } from '../helpers/preyCounts';
 

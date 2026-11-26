@@ -97,7 +97,7 @@ export type Render<S> = (canvas: SkCanvas, state: S, ctx: DrawContext) => void;
 /** 1 つの音。sources が 2 つ以上なら順番に鳴らす（ネズミの「テ」「ケ」）。 */
 export type PreySound = { sources: AudioSource[]; minGapMs: number };
 
-/** 色の番号。数は遊び画面の色（toyPalette の toys）の何番目か、'mouse' はネズミの色。 */
+/** 色の番号。数は遊び画面の色（kinds/palette.ts の toyPalette の toys）の何番目か、'mouse' はネズミの色。 */
 export type PreyColor = number | 'mouse';
 
 /** 世界の上に重ねて描く表示（Rive など）に渡すもの。 */

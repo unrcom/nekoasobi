@@ -4,7 +4,7 @@
 import type { SkCanvas, SkPaint } from '@shopify/react-native-skia';
 
 import type { Ripple } from '../types';
-import { setStroke } from './strand';
+import { setStroke } from '../render/strand';
 
 export const RIPPLE_MS = 700;
 /** 少しずつ遅れて広がる3つの輪 */

@@ -5,13 +5,13 @@
  */
 import { createPicture, PaintStyle, Skia, type SkPicture } from '@shopify/react-native-skia';
 
-import type { ToyPalette } from '../../ui/theme';
 import { PREY_BEHAVIORS, PREY_COLORS, PREY_RENDERERS } from '../kinds';
+import type { PlayPalette } from '../kinds/palette';
 import type { PreyColor, World } from '../types';
 import { drawRipple } from './ripple';
 
 /** 色の番号を、遊び画面の色（背景の明暗で変わる）の色にする。 */
-export function colorOf(color: PreyColor, palette: ToyPalette): string {
+export function colorOf(color: PreyColor, palette: PlayPalette): string {
   'worklet';
   if (color === 'mouse') return palette.mouse;
   return palette.toys[color % palette.toys.length];
@@ -22,7 +22,7 @@ export function colorOf(color: PreyColor, palette: ToyPalette): string {
  * world.boredMultiplier.size が 1 より大きいとき（FR6.1）は、画面の中心を基準に
  * 拡大して描く（「大きく動かす」を、見た目の動く幅が広がって見える形で表す）。
  */
-export function drawWorld(world: World, palette: ToyPalette, now: number, skipKinds: readonly string[], field?: { width: number; height: number }): SkPicture {
+export function drawWorld(world: World, palette: PlayPalette, now: number, skipKinds: readonly string[], field?: { width: number; height: number }): SkPicture {
   'worklet';
   return createPicture((canvas) => {
     const stroke = Skia.Paint();

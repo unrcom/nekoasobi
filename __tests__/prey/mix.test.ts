@@ -1,5 +1,6 @@
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
-import { lineUpPrey, splitEvenly, toPreyCounts, totalOf } from '../../src/prey/mix';
+import { lineUpPrey } from '../../src/prey/engine/lineUp';
+import { splitEvenly, toPreyCounts, totalOf } from '../../src/prey/mix';
 
 const FIVE_KINDS = ['string', 'tail', 'teaser', 'mouse', 'bird'];
 const countsOf = (total: number, kinds: readonly string[] = FIVE_KINDS) => splitEvenly(total, kinds).map((m) => m.count);

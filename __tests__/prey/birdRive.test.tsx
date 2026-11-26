@@ -6,7 +6,7 @@ import { birdKind } from '../../src/prey/kinds/bird';
 import { BIRD_RIVE_START_TIMEOUT_MS, createBirdRiveOverlay } from '../../src/prey/render/BirdRive';
 import { BIRD_RIVE_SOURCE } from '../../src/prey/render/birdRiveAsset';
 import type { World } from '../../src/prey/types';
-import { createWorld } from '../../src/prey/world';
+import { createWorld } from '../../src/prey/engine/world';
 import { evenly } from '../helpers/preyCounts';
 
 type RiveProps = { onPlay?: () => void; onError?: (e: { type: string; message: string }) => void; source?: unknown };

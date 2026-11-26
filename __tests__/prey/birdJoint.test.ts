@@ -4,7 +4,7 @@ import { birdJointKind } from '../../src/prey/kinds/birdJoint';
 import { PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
 import { NO_BORED_MULTIPLIER, type World } from '../../src/prey/types';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';
-import { createWorld, pointWorld, stepWorld, touchWorld } from '../../src/prey/world';
+import { createWorld, pointWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { RECALL_TIER } from '../../src/prey/types';
 
 const tablet = { width: 1024, height: 768 };

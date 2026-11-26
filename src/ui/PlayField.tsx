@@ -1,6 +1,6 @@
 /**
  * 遊び場（interaction-spec.md の PlayField。FR2.1〜FR2.6。v0.1 で FR3.1・FR4.1・FR5.1 の作りに替えた）
- * - 獲物は一体ずつのエージェント（src/prey/world.ts）。種類ごとの数は設定から受け取る（FR5.2）
+ * - 獲物は一体ずつのエージェント（src/prey/engine/world.ts）。種類ごとの数は設定から受け取る（FR5.2）
  * - 世界は reanimated の useFrameCallback で UI スレッドで進め、Skia の Picture をそのフレームの中で描き直す
  *   （毎フレームの React の再描画をしない）
  * - 触られた獲物は「捕まえた」で止まってから逃げる。何もない所に触っても何も起きない（当たり判定も UI スレッド）
@@ -19,11 +19,12 @@ import type { Point, StrokeEnd } from '../domain/alphaGesture';
 import { DEFAULT_SETTINGS, preyCountsKey, totalPrey, type Background, type PreyCounts } from '../data/settingsStore';
 import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
+import { drawWorld } from '../prey/engine/drawWorld';
+import { createWorld, pointWorld, stepWorld, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
-import { drawWorld } from '../prey/render/drawWorld';
+import { toyPalette } from '../prey/kinds/palette';
 import type { Field, SoundCue, TouchResult, World } from '../prey/types';
-import { createWorld, pointWorld, stepWorld, touchWorld } from '../prey/world';
-import { TABLET_MIN_SIDE, toyPalette } from './theme';
+import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
 import { useToySounds } from './useToySounds';
 

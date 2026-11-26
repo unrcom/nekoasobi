@@ -3,7 +3,7 @@ import type { MouseAgentState } from '../../src/prey/behaviors/mouse';
 import type { ToyAgentState } from '../../src/prey/behaviors/strand';
 import { PREY_BEHAVIORS, PREY_COLORS, PREY_KIND_IDS } from '../../src/prey/kinds';
 import type { Agent, World } from '../../src/prey/types';
-import { createWorld, isAnythingOnScreen, stepWorld, touchWorld } from '../../src/prey/world';
+import { createWorld, isAnythingOnScreen, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { MOTION, travelSpeedOf } from '../../src/prey/behaviors/toyMotion';
 import { evenly } from '../helpers/preyCounts';
 

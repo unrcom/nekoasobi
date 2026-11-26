@@ -7,8 +7,8 @@
  * それを見て、付け忘れを見つける。
  */
 import { boredMultiplierOf } from '../../src/prey/boredom';
-import { drawWorld } from '../../src/prey/render/drawWorld';
-import { stepWorld, touchWorld } from '../../src/prey/world';
+import { drawWorld } from '../../src/prey/engine/drawWorld';
+import { stepWorld, touchWorld } from '../../src/prey/engine/world';
 
 type Fn = (...args: never[]) => unknown;
 

@@ -1,7 +1,7 @@
 import { PREY_RENDERERS } from '../../src/prey/kinds';
-import { colorOf, drawWorld } from '../../src/prey/render/drawWorld';
-import { createWorld, stepWorld, touchWorld } from '../../src/prey/world';
-import { toyPalette } from '../../src/ui/theme';
+import { colorOf, drawWorld } from '../../src/prey/engine/drawWorld';
+import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
+import { toyPalette } from '../../src/prey/kinds/palette';
 import { evenly } from '../helpers/preyCounts';
 
 const field = { width: 1024, height: 768 };
