@@ -1,6 +1,6 @@
 /**
  * 小鳥の動きの部品（FR2.1〜FR2.5・FR2.7）。数（跳ねる長さ・止まる時間・逃げる速さなど）は小鳥の定義
- * （kinds/bird.ts の BIRD_MOTION）に置き、ここでは受け取って使う（FR2.8）。
+ * （kinds/birdJoint.ts の BIRD_MOTION）に置き、ここでは受け取って使う（FR2.8）。
  * 状態：画面の外にいる（away）・跳ねている（hop）・止まっている（rest）・捕まって止まっている（caught）・逃げている（flee）
  *
  * - 地面をちょこちょこ跳ねて歩く。1 回の跳ねで hopLength 進み、hopMs かけて着地し、restMs の間止まる

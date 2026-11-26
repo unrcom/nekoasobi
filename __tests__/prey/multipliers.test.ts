@@ -3,7 +3,7 @@ import type { MouseAgentState } from '../../src/prey/behaviors/mouse';
 import type { ToyAgentState } from '../../src/prey/behaviors/strand';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
-import { BIRD_SIZE } from '../../src/prey/kinds/bird';
+import { BIRD_SIZE } from '../../src/prey/kinds/birdJoint';
 import { PREY_BEHAVIORS, PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
 import type { Agent, PreySpawnSpec, World } from '../../src/prey/types';
 

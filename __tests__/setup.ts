@@ -94,14 +94,6 @@ jest.mock('@shopify/react-native-skia', () => {
   };
 });
 
-// Rive の表示も、テストでは何も描かない部品に置き換える
-jest.mock('rive-react-native', () => ({
-  __esModule: true,
-  default: () => null,
-  Fit: { Contain: 'contain' },
-  Alignment: { Center: 'center' },
-}));
-
 jest.mock('expo-keep-awake', () => ({
   useKeepAwake: jest.fn(),
   activateKeepAwakeAsync: jest.fn(() => Promise.resolve()),

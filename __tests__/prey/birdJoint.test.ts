@@ -1,6 +1,5 @@
 import { BIRD_JOINT_MOTION, type BirdAct, type BirdJointState } from '../../src/prey/behaviors/birdJoint';
-import { BIRD_MOTION, BIRD_SIZE } from '../../src/prey/kinds/bird';
-import { birdJointKind } from '../../src/prey/kinds/birdJoint';
+import { BIRD_MOTION, BIRD_SIZE, birdJointKind } from '../../src/prey/kinds/birdJoint';
 import { PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
 import { NO_BORED_MULTIPLIER, type World } from '../../src/prey/types';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';

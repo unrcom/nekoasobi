@@ -1,5 +1,5 @@
-import { birdPose, type BirdState } from '../../src/prey/behaviors/birdHop';
-import { BIRD_MOTION, BIRD_SIZE, birdKind } from '../../src/prey/kinds/bird';
+import { birdHopBehavior, birdPose, type BirdState } from '../../src/prey/behaviors/birdHop';
+import { BIRD_MOTION, BIRD_SIZE } from '../../src/prey/kinds/birdJoint';
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
 import type { World } from '../../src/prey/types';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
@@ -9,7 +9,7 @@ import { evenly, specsOf } from '../helpers/preyCounts';
 const tablet = { width: 1024, height: 768 };
 const phone = { width: 390, height: 844 };
 const STEP_MS = 16;
-const bird = birdKind.behavior;
+const bird = birdHopBehavior(BIRD_MOTION);
 /** いつも真ん中の値を返す乱数（向きを振らない・範囲の真ん中を選ぶ） */
 const middle = () => 0.5;
 

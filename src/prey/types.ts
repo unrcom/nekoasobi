@@ -9,8 +9,6 @@
  */
 import type { SkCanvas, SkPaint } from '@shopify/react-native-skia';
 import type { AudioSource } from 'expo-audio';
-import type { ComponentType } from 'react';
-import type { SharedValue } from 'react-native-reanimated';
 
 export type Vec = { x: number; y: number };
 export type Field = { width: number; height: number };
@@ -151,14 +149,6 @@ export type PreySound = { sources: AudioSource[]; minGapMs: number };
 /** 色の番号。数は遊び画面の色（kinds/palette.ts の toyPalette の toys）の何番目か、'mouse' はネズミの色。 */
 export type PreyColor = number | 'mouse';
 
-/** 世界の上に重ねて描く表示（Rive など）に渡すもの。 */
-export type OverlayProps = {
-  world: SharedValue<World | null>;
-  kind: string;
-  /** true にすると、その種類を Skia では描かない（重ねた表示で描く）。描けなくなったら false に戻す */
-  onDrawingChange: (drawsKind: boolean) => void;
-};
-
 /** 止まった形を作る働き（D3・BR6.6）。体の大きさと広さを受け取り、ふだんの動きの状態を返す。体がまるごと世界の真ん中あたりに見え、右を向いた形。notes は持たない */
 export type PreyStillPose<S> = (args: { bodySize: number; field: Field }) => S;
 
@@ -217,8 +207,6 @@ export type PreyKind<S = unknown> = {
   defaultCount: number;
   defaultIntervalSec: number;
   defaultSpreadSec: number;
-  /** Skia の上に重ねて描く表示（なければ Skia だけで描く） */
-  Overlay?: ComponentType<OverlayProps>;
 };
 
 /** 獲物の出ている・待っている（世界が持つのはこの 2 つだけ。出ている間の細かい状態は動きの部品が持つ） */
