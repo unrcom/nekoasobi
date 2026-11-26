@@ -4,8 +4,8 @@
  */
 import { Skia, StrokeCap, StrokeJoin, type SkCanvas, type SkPaint } from '@shopify/react-native-skia';
 
-import type { Toy } from '../../ui/toyMotion';
 import type { ToyAgentState } from '../behaviors/strand';
+import type { Toy } from '../behaviors/toyMotion';
 import type { DrawContext, Render } from '../types';
 
 /** 線の筆を整える（端と角は丸く）。 */

@@ -14,7 +14,7 @@ import {
   stepMouse,
   stepToy,
   type Toy,
-} from '../../src/ui/toyMotion';
+} from '../../src/prey/behaviors/toyMotion';
 
 const field = { width: 1024, height: 768 };
 const STEP_MS = 16;

@@ -2,6 +2,7 @@
  * ネズミの動きの部品（FR1.1・FR1.3）。動きは toyMotion.ts の関数をそのまま使う。
  * 状態：いない（active = false）・走る・止まる・出ていく・捕まって止まっている・逃げる（mouse.mode・caughtUntil）
  */
+import { RECALL_TIER, type Behavior, type RecallRank } from '../types';
 import {
   callBackMouse,
   createMouse,
@@ -10,8 +11,7 @@ import {
   startleMouse,
   stepMouse,
   type Mouse,
-} from '../../ui/toyMotion';
-import { RECALL_TIER, type Behavior, type RecallRank } from '../types';
+} from './toyMotion';
 
 /** ネズミの当たる範囲（大きさ1のとき） */
 export const MOUSE_HIT_RADIUS = 48;

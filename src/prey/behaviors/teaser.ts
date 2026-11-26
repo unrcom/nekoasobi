@@ -2,6 +2,8 @@
  * 猫じゃらしの動きの部品（FR1.1・FR1.3）。動きは toyMotion.ts の関数をそのまま使う。
  * 状態：止まる・素早く飛ぶ・小刻みに揺れる・捕まって止まっている・引っ込む・隠れている・伸びて出てくる（teaser.phase）
  */
+import { RECALL_TIER, type Behavior, type RecallRank } from '../types';
+import { createToyState, stepToyState, type ToyAgentState } from './strand';
 import {
   callBackTeaser,
   distanceToToy,
@@ -10,9 +12,7 @@ import {
   isToyOnScreen,
   isToyVisible,
   startle as startleToy,
-} from '../../ui/toyMotion';
-import { RECALL_TIER, type Behavior, type RecallRank } from '../types';
-import { createToyState, stepToyState, type ToyAgentState } from './strand';
+} from './toyMotion';
 
 export const teaserBehavior: Behavior<ToyAgentState> = {
   create(ctx) {

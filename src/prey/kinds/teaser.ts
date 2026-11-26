@@ -1,7 +1,7 @@
 /** 猫じゃらしの定義（FR1.2・FR1.3）。値は v0.0.0 と同じ（動きと速さは toyMotion.ts の MOTION）。 */
-import { MOTION } from '../../ui/toyMotion';
 import { type ToyAgentState } from '../behaviors/strand';
 import { teaserBehavior } from '../behaviors/teaser';
+import { MOTION } from '../behaviors/toyMotion';
 import { drawTeaser } from '../render/teaser';
 import type { PreyKind } from '../types';
 

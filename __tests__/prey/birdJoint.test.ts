@@ -3,7 +3,7 @@ import { BIRD_MOTION, BIRD_SIZE } from '../../src/prey/kinds/bird';
 import { birdJointKind } from '../../src/prey/kinds/birdJoint';
 import { PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
 import { NO_BORED_MULTIPLIER, type World } from '../../src/prey/types';
-import { MOTION } from '../../src/ui/toyMotion';
+import { MOTION } from '../../src/prey/behaviors/toyMotion';
 import { createWorld, pointWorld, stepWorld, touchWorld } from '../../src/prey/world';
 import { RECALL_TIER } from '../../src/prey/types';
 

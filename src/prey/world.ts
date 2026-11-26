@@ -9,7 +9,7 @@
  * 獲物ごとの違いは、種類の動きの部品（kinds/index.ts の PREY_BEHAVIORS）に任せる。ここには種類ごとの分岐を書かない。
  * UI スレッドで動かす関数は 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  */
-import { MOTION } from '../ui/toyMotion';
+import { MOTION } from './behaviors/toyMotion';
 import { PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from './kinds';
 import { lineUpPrey, type PreyCounts } from './mix';
 import { RIPPLE_LIFE_MS } from './render/ripple';

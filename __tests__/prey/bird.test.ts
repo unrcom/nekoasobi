@@ -3,7 +3,7 @@ import { BIRD_MOTION, BIRD_SIZE, birdKind } from '../../src/prey/kinds/bird';
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
 import type { World } from '../../src/prey/types';
 import { createWorld, touchWorld } from '../../src/prey/world';
-import { MOTION } from '../../src/ui/toyMotion';
+import { MOTION } from '../../src/prey/behaviors/toyMotion';
 import { evenly } from '../helpers/preyCounts';
 
 const tablet = { width: 1024, height: 768 };

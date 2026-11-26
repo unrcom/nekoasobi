@@ -12,8 +12,8 @@
  * UI スレッドで動かすので関数はすべて 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  * 部品のメソッドと同じ名前の関数は使わない（worklet の取り込みで取り違えないように）。
  */
-import { MOTION } from '../../ui/toyMotion';
 import { RECALL_TIER, type Behavior, type Field, type Rand, type RecallRank, type Vec } from '../types';
+import { MOTION } from './toyMotion';
 
 /** 小鳥の動きの数（タブレットを基準にした画面の点・ミリ秒）。小鳥の定義に置く（FR2.8） */
 export type BirdMotion = {

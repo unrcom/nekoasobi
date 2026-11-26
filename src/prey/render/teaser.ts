@@ -4,8 +4,8 @@
  */
 import { Skia } from '@shopify/react-native-skia';
 
-import { MOTION } from '../../ui/toyMotion';
 import type { ToyAgentState } from '../behaviors/strand';
+import { MOTION } from '../behaviors/toyMotion';
 import type { Render } from '../types';
 import { drawToyBody, setFill, setStroke, toyWidth } from './strand';
 

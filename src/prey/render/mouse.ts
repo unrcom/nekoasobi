@@ -5,8 +5,8 @@
  */
 import { Skia } from '@shopify/react-native-skia';
 
-import { MOTION } from '../../ui/toyMotion';
 import type { MouseAgentState } from '../behaviors/mouse';
+import { MOTION } from '../behaviors/toyMotion';
 import type { Render } from '../types';
 import { setFill, setStroke } from './strand';
 

@@ -1,6 +1,6 @@
 /** ネズミの定義（FR1.2・FR1.3）。値は v0.0.0 と同じ（動きと速さは toyMotion.ts の MOTION）。 */
-import { MOTION } from '../../ui/toyMotion';
 import { mouseBehavior, type MouseAgentState } from '../behaviors/mouse';
+import { MOTION } from '../behaviors/toyMotion';
 import { drawMouse } from '../render/mouse';
 import type { PreyKind } from '../types';
 

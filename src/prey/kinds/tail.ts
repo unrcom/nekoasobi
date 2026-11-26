@@ -1,6 +1,6 @@
 /** しっぽの定義（FR1.2・FR1.3）。値は v0.0.0 と同じ（動きと速さは toyMotion.ts の MOTION）。 */
-import { MOTION } from '../../ui/toyMotion';
 import { strandBehavior, type ToyAgentState } from '../behaviors/strand';
+import { MOTION } from '../behaviors/toyMotion';
 import { drawStrand } from '../render/strand';
 import type { PreyKind } from '../types';
 

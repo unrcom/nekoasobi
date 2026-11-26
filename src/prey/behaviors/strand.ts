@@ -2,6 +2,7 @@
  * 紐・しっぽの動きの部品（FR1.1・FR1.3）。動きは toyMotion.ts の関数をそのまま使う（値と動きを変えない）。
  * 状態：隠れている（travel.visible = false）・横切っている・捕まって止まっている（caughtUntil）・逃げている（startledUntil）
  */
+import { RECALL_TIER, type Behavior, type CreateContext, type Field, type Rand, type RecallRank } from '../types';
 import {
   callBackTraveler,
   createToys,
@@ -15,8 +16,7 @@ import {
   turnTravelerToCenter,
   type Toy,
   type ToyKind,
-} from '../../ui/toyMotion';
-import { RECALL_TIER, type Behavior, type CreateContext, type Field, type Rand, type RecallRank } from '../types';
+} from './toyMotion';
 
 /** 紐・しっぽ・猫じゃらしの状態。toy は toyMotion.ts の形のまま。 */
 export type ToyAgentState = {
