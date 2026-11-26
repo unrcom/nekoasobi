@@ -41,13 +41,16 @@ export function bindNotes(world: World): void {
  * 記録を、順に端末のログへ 1 回ずつ出し、count を 0 に戻す。seen は戻さない（同じ code は、このあと並びに入らない）。
  * 文は `${名前} 受け取った値=${値}`。表にない code は `note#<code>`。投げない。
  */
-export function drainNotes(world: World, labels: readonly string[] = NOTE_LABELS): void {
+export function drainNotes(world: World, labels?: readonly string[]): void {
   'worklet';
+  // 表の初めの値は、引数の初めの値（`labels = NOTE_LABELS`）にしない：worklet では、閉じ込みの変数を本体の先頭で取り出すので、
+  // 引数の初めの値の中では、まだ読めない（UI スレッドで ReferenceError になる。ビルド 13 の落ち）。本体の中で読む
+  const names = labels ?? NOTE_LABELS;
   const n = warnedOf(world).notes;
   const count = n.count;
   for (let i = 0; i < count; i += 1) {
     const code = n.codes[i];
-    const label = labels[code] ?? `note#${code}`;
+    const label = names[code] ?? `note#${code}`;
     console.warn(`${label} 受け取った値=${show(n.got[i])}`);
   }
   n.count = 0;

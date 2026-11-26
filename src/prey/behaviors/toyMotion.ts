@@ -603,8 +603,11 @@ export function startle(toy: Toy, from: Vec, field: Field, now: number): void {
 // ---------------------------------------------------------------- ネズミ
 
 /** 画面の外で待っているネズミを作る。出る時刻は世界が決め、世界が appearMouse を呼ぶ。now・rand は今の呼び方のために受け取る（使わない）。 */
-export function createMouse(_now: number, _rand: Rand = Math.random, size: number = MOTION.mouseScale): Mouse {
+export function createMouse(_now: number, _rand: Rand = Math.random, size?: number): Mouse {
   'worklet';
+  // 大きさの初めの値は、引数の初めの値（`size = MOTION.mouseScale`）にしない：worklet では、閉じ込みの変数（MOTION）は本体の先頭で取り出すので、
+  // 引数の初めの値の中では読めない（UI スレッドで ReferenceError になる）。本体の中で読む
+  const bodySize = size ?? MOTION.mouseScale;
   return {
     active: false,
     x: 0,
@@ -621,7 +624,7 @@ export function createMouse(_now: number, _rand: Rand = Math.random, size: numbe
     hasBeenInside: false,
     stride: 0,
     caughtUntil: 0,
-    size,
+    size: bodySize,
   };
 }
 
