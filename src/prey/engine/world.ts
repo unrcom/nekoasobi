@@ -26,7 +26,8 @@ import {
   type VisibleRect,
   type World,
 } from '../types';
-import { isUsableSize, show } from './guards';
+import { createWarned, finiteOr, isUsableSize, show, warnedOf, warnOnce } from './guards';
+import { bindNotes, drainNotes } from './notes';
 import { RIPPLE_LIFE_MS } from './ripple';
 
 /** 1 フレームで進める時間の上限（秒）。止まっていたあとに大きく飛ばないように */
@@ -138,6 +139,7 @@ export function createWorld({ specs, field, isTablet, now, rand = Math.random, m
     warnFixed('world', 'motionVariant', motionVariant, 'full（遊びの世界はいつも full）');
   }
   const accepted = usable ? acceptSpecs(specs) : new Map<string, PreySpawnSpec>();
+  const warned = createWarned();
   const agents: Agent[] = [];
   for (const def of PREY_KINDS) {
     const spec = accepted.get(def.id);
@@ -150,7 +152,8 @@ export function createWorld({ specs, field, isTablet, now, rand = Math.random, m
         id: agents.length,
         kind: def.id,
         // 体の大きさ ＝ 基準の大きさ × 大きさの倍率（BR3.1）。動きには、呼ぶたびにも渡す
-        state: motion.create({ field: worldField, isTablet: tablet, scale: baseSize * fixed.sizeScale, now, rand }),
+        // 警告の入れ物は、この世界の warned.notes と同じ参照を渡す（JS のスレッドの上ではこれで同じ物。UI スレッドへ渡したあとは bindNotes が入れ直す）
+        state: motion.create({ field: worldField, isTablet: tablet, scale: baseSize * fixed.sizeScale, now, rand, notes: warned.notes }),
         phase: 'waiting',
         // 見本は、最初のコマで出す（BR6.1）。遊びは、1 匹ずつ 0 秒から間の中（BR1.4）
         nextAppearAt: isPreview ? now : now + fixed.intervalSec * 1000 * rand(),
@@ -174,6 +177,7 @@ export function createWorld({ specs, field, isTablet, now, rand = Math.random, m
     previewMode: isPreview,
     previewScale,
     motionVariant: variant,
+    warned,
   };
 }
 
@@ -183,18 +187,53 @@ function behaviorsOf(world: World): Record<string, Behavior<unknown>> {
   return world.motionVariant === 'base' ? PREY_BASE_BEHAVIORS : PREY_BEHAVIORS;
 }
 
-/** この世界で使う広さ。見本の世界は、作るときに決めた広さ（渡された広さは使わない。BR6.4）。遊びの世界は、渡された広さを覚えて使う。 */
-function fieldOf(world: World, given: Field): Field {
+/**
+ * この世界で使う広さ。見本の世界は、作るときに決めた広さ（渡された広さは使わない。BR6.4）。遊びの世界は、渡された広さ。
+ * 使えない広さ（0 以下・数でない・ない。0 × 0 の動かない見本の世界を含む）なら null（その操作は何もしない。SD2・SD5。警告は世界ごとに 1 回）。
+ * 遊びの世界で使えるときは、World.field に書く（使えないときは書きかえない）。
+ */
+function usableFieldOf(world: World, given: unknown): Field | null {
   'worklet';
-  if (world.previewMode === true && world.field) return world.field;
-  world.field = given;
-  return given;
+  let field: Field | null;
+  if (world.previewMode === true && world.field) field = world.field;
+  else field = typeof given === 'object' && given !== null ? (given as Field) : null;
+  if (field === null || !isUsableSize(field.width, field.height)) {
+    warnOnce(world, 'size', () => `[prey] 使えない広さのとき、この操作は何もしない: 幅=${show(field?.width)} 高さ=${show(field?.height)}`);
+    return null;
+  }
+  if (world.previewMode !== true) world.field = field;
+  return field;
 }
 
-/** 使える広さか（0 × 0 の動かない見本の世界などは、何もしない。SD2・SD5） */
-function isUsableField(f: Field): boolean {
+/** 数で、有限か（時刻・点の確かめ。SD7） */
+function isFiniteNumber(v: unknown): boolean {
   'worklet';
-  return isUsableSize(f.width, f.height);
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+/** 点が使えるか（x・y とも有限の数）。 */
+function isUsablePoint(p: unknown): p is Vec {
+  'worklet';
+  return typeof p === 'object' && p !== null && isFiniteNumber((p as Vec).x) && isFiniteNumber((p as Vec).y);
+}
+
+/** 使えない時刻・点を見つけたときの警告（世界ごとに 1 回。SD7） */
+function warnInput(world: World, name: string, got: unknown): void {
+  'worklet';
+  warnOnce(world, 'input', () => `[prey] 使えない値のとき、この操作は何もしない: ${name}=${show(got)}`);
+}
+
+/** 各操作の最初：入れ直し済みでなければ、入れ直す（D11）。 */
+export function enterOperation(world: World): void {
+  'worklet';
+  const warned = warnedOf(world);
+  if (warned.boundTo !== warned.notes) bindNotes(world);
+}
+
+/** 各操作の最後：記録があれば、端末のログに出す。 */
+export function leaveOperation(world: World): void {
+  'worklet';
+  if (warnedOf(world).notes.count !== 0) drainNotes(world);
 }
 
 /** 画面に見えている獲物がいるか（待っている獲物は見えない）。 */
@@ -211,17 +250,44 @@ export function isAnythingOnScreen(world: World, field: Field): boolean {
  */
 export function setPreviewScales(world: World, kindId: string, sizeScale: number, speedScale: number): void {
   'worklet';
+  enterOperation(world);
   if (world.previewMode !== true) {
     warnFixed(kindId, 'setPreviewScales', sizeScale, '遊びの世界では倍率を変えられない（見本の世界だけ）');
-    return;
+  } else {
+    const size = fixNumber(kindId, 'sizeScale', sizeScale, 1, SCALE_MIN, SCALE_MAX, false);
+    const speed = fixNumber(kindId, 'speedScale', speedScale, 1, SCALE_MIN, SCALE_MAX, false);
+    for (const a of world.agents) {
+      if (a.kind !== kindId) continue;
+      a.sizeScale = size;
+      a.speedScale = speed;
+    }
   }
-  const size = fixNumber(kindId, 'sizeScale', sizeScale, 1, SCALE_MIN, SCALE_MAX, false);
-  const speed = fixNumber(kindId, 'speedScale', speedScale, 1, SCALE_MIN, SCALE_MAX, false);
-  for (const a of world.agents) {
-    if (a.kind !== kindId) continue;
-    a.sizeScale = size;
-    a.speedScale = speed;
+  leaveOperation(world);
+}
+
+/**
+ * 飽きてきたときの倍率を書く（WF7・SD6）。速さと大きさのそれぞれについて、数でない値（ない・NaN・無限・文字）と、
+ * 1 より小さい値（0・負を含む）を 1 にする。1 以上の有限の値はそのまま書く。直したときは、原因 bored の警告を世界ごとに 1 回残す。
+ * 見本の世界では、書かれても 1・1 のまま変えない。
+ */
+export function setBoredMultiplier(world: World, speed: number, size: number): void {
+  'worklet';
+  enterOperation(world);
+  if (world.previewMode !== true) {
+    const s = finiteOr(speed, 1) < 1 ? 1 : finiteOr(speed, 1);
+    const z = finiteOr(size, 1) < 1 ? 1 : finiteOr(size, 1);
+    if (s !== speed || z !== size) {
+      warnOnce(world, 'bored', () => `[prey] 飽きの倍率を 1 以上の数にした: 速さ=${show(speed)} 大きさ=${show(size)} → ${s}・${z}`);
+    }
+    const current = world.boredMultiplier;
+    if (Object.isFrozen(current)) {
+      world.boredMultiplier = { speed: s, size: z };
+    } else {
+      current.speed = s;
+      current.size = z;
+    }
   }
+  leaveOperation(world);
 }
 
 /** 触ってから逃げる速さを 1.5 倍にする倍率とその長さ（FR6.3）。カメラは使わない。 */
@@ -269,12 +335,17 @@ export function toWorldPoint(p: Vec, field: Field, sizeMultiplier: number): Vec 
  * 体の大きさ（基準 × 大きさの倍率。BR3.1）と、見えている広さ（BR4.5）を、動きに毎回渡す。
  * 両方が重なっていれば、掛け合わせる。
  */
-export function stepWorld(world: World, givenField: Field, now: number, rand: Rand = Math.random): SoundCue[] {
+function stepCore(world: World, givenField: Field, now: number, rand: Rand): SoundCue[] {
   'worklet';
-  // 見本の世界は、作るときに決めた広さを使い、渡された広さは使わない（BR6.4）。使えない広さなら、何もしない（SD2・SD5）
-  const field = fieldOf(world, givenField);
   const cues: SoundCue[] = [];
-  if (!isUsableField(field)) return cues;
+  // 使えない時刻・広さなら、何もしない。世界の広さ・前のコマの時刻も書きかえない（SD2・SD5・SD7）
+  if (!isFiniteNumber(now)) {
+    warnInput(world, 'now', now);
+    return cues;
+  }
+  // 見本の世界は、作るときに決めた広さを使い、渡された広さは使わない（BR6.4）
+  const field = usableFieldOf(world, givenField);
+  if (field === null) return cues;
   const touchBoost = now < world.touchBoostUntil ? TOUCH_SPEED_BOOST : 1;
   const realDt = Math.max(0, Math.min(MAX_DT, (now - world.lastNow) / 1000));
   const worldScale = world.boredMultiplier.speed * touchBoost;
@@ -307,6 +378,14 @@ export function stepWorld(world: World, givenField: Field, now: number, rand: Ra
   return cues;
 }
 
+export function stepWorld(world: World, givenField: Field, now: number, rand: Rand = Math.random): SoundCue[] {
+  'worklet';
+  enterOperation(world);
+  const cues = stepCore(world, givenField, now, rand);
+  leaveOperation(world);
+  return cues;
+}
+
 /** 点が、獲物の今触れる所の中か。点の並びが空なら、いつも当たらない。いちばん近い点までが半径以下なら当たり（BR5.1）。 */
 function isTouching(area: TouchArea, p: Vec): boolean {
   'worklet';
@@ -324,11 +403,21 @@ function isTouching(area: TouchArea, p: Vec): boolean {
  * 当たっていない獲物のうち、近くの指に気づく部品（react）を持つものには知らせる。
  * 触ったので、TOUCH_SPEED_BOOST_MS の間、逃げる速さを TOUCH_SPEED_BOOST 倍にする（FR6.3）。
  */
-export function touchWorld(world: World, touched: Vec, givenField: Field, now: number, rand: Rand = Math.random): TouchResult {
+function touchCore(world: World, touched: Vec, givenField: Field, now: number, rand: Rand): TouchResult {
   'worklet';
   // 見本の世界は、触っても何も変えない（当たりなし・合図なし・種類なし・波紋なし・指の位置なし・触ったあとの倍率なし。BR6.2）
   if (world.previewMode === true) return { hit: false, cues: [], hitKinds: [] };
-  const field = fieldOf(world, givenField);
+  // 使えない点・時刻・広さなら、何もしない。指の位置と触ったあとの期限も変えない（SD2・SD7）
+  if (!isUsablePoint(touched)) {
+    warnInput(world, 'point', touched);
+    return { hit: false, cues: [], hitKinds: [] };
+  }
+  if (!isFiniteNumber(now)) {
+    warnInput(world, 'now', now);
+    return { hit: false, cues: [], hitKinds: [] };
+  }
+  const field = usableFieldOf(world, givenField);
+  if (field === null) return { hit: false, cues: [], hitKinds: [] };
   // 絵が拡大されているときは、触った点を拡大の前の位置に戻して、当たりを調べる（BR3.5）。波紋も、その位置に置く
   const p = toWorldPoint(touched, field, world.boredMultiplier.size);
   world.pointer = { x: p.x, y: p.y, at: now };
@@ -356,13 +445,36 @@ export function touchWorld(world: World, touched: Vec, givenField: Field, now: n
   return { hit: hitKind !== null, cues, hitKinds };
 }
 
+export function touchWorld(world: World, touched: Vec, givenField: Field, now: number, rand: Rand = Math.random): TouchResult {
+  'worklet';
+  enterOperation(world);
+  const result = touchCore(world, touched, givenField, now, rand);
+  leaveOperation(world);
+  return result;
+}
+
 /**
  * 指を動かした（FR なし。指の方を見る獲物のために、いちばん新しい指の位置だけを覚える）。
  * field を渡すと、絵が拡大されているとき、触ったときと同じく、拡大の前の位置に戻して覚える（BR3.5）。
  */
+function pointCore(world: World, touched: Vec, now: number, field: Field | undefined): void {
+  'worklet';
+  // 使えない点・時刻なら、何もしない（SD2・SD7）。広さが使えなければ、拡大を戻さず、そのまま覚える
+  if (!isUsablePoint(touched)) {
+    warnInput(world, 'point', touched);
+    return;
+  }
+  if (!isFiniteNumber(now)) {
+    warnInput(world, 'now', now);
+    return;
+  }
+  const p = field && isUsableSize(field.width, field.height) ? toWorldPoint(touched, field, world.boredMultiplier.size) : touched;
+  world.pointer = { x: p.x, y: p.y, at: now };
+}
+
 export function pointWorld(world: World, touched: Vec, now: number, field?: Field): void {
   'worklet';
-  if (world.previewMode === true) return; // 見本の世界は、指の位置を覚えない（BR6.2）
-  const p = field ? toWorldPoint(touched, field, world.boredMultiplier.size) : touched;
-  world.pointer = { x: p.x, y: p.y, at: now };
+  enterOperation(world);
+  if (world.previewMode !== true) pointCore(world, touched, now, field); // 見本の世界は、指の位置を覚えない（BR6.2）
+  leaveOperation(world);
 }

@@ -7,8 +7,7 @@ import { definePreyKind } from './define';
 
 export const teaserKind = definePreyKind<ToyAgentState>({
   id: 'teaser',
-  // BR8.2 は「じゃらし」。今の home.test.tsx（94 行目）が「猫じゃらし」の文字を探すので、本人の決め待ちの間は今の名前のままにしている
-  name: '猫じゃらし',
+  name: 'じゃらし', // BR8.2（今は「猫じゃらし」）
   baseMotion: teaserBehavior,
   baseRender: drawTeaser,
   stillPose: teaserStillPose,

@@ -20,7 +20,7 @@ import { DEFAULT_SETTINGS, preyCountsKey, totalPrey, type Background, type PreyC
 import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
 import { drawWorld } from '../prey/engine/drawWorld';
-import { createWorld, pointWorld, stepWorld, touchWorld } from '../prey/engine/world';
+import { createWorld, pointWorld, setBoredMultiplier, stepWorld, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
 import type { Field, SoundCue, TouchResult, World } from '../prey/types';
 import { specsOfCounts } from './playSpecs';
@@ -153,7 +153,8 @@ export function PlayField({
     if (!w) return;
     const now = Date.now();
     // ネコが「映っている」だけの継続時間に応じて、速さ・動く幅の倍率を更新する（FR6.1・FR6.2）
-    w.boredMultiplier = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
+    const bored = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
+    setBoredMultiplier(w, bored.speed, bored.size); // 世界の持ち物を直接書かず、操作で書く（下限 1 の守り。SD6）
     const cues = stepWorld(w, field.value, now);
     picture.value = drawWorld(w, backgroundValue.value, now, field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);

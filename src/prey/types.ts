@@ -33,6 +33,39 @@ export type CreateContext = {
   scale: number;
   now: number;
   rand: Rand;
+  /**
+   * 警告の受け渡しの入れ物（N2）。世界が獲物を作るときは、その世界の world.warned.notes と同じ参照。止まった形を作るときは null。
+   * 動きの単体のテストなどで省略されたら、null と同じに読む。applyModifiers は、部品の own を作るときにも、同じ CreateContext を渡す
+   */
+  notes?: NoteSlots | null;
+};
+
+/**
+ * U2 から頼まれた警告の受け渡しの入れ物（N1・D4）。1 世界に 1 つ、createWorld が作る。
+ * 動きの中（UI スレッド）で noteOnce が書き、操作の終わりに drainNotes が端末のログへ出す。配列は作るときに埋め、長さを変えない
+ */
+export type NoteSlots = {
+  /** code ごとの「出した」印（ビット）。長さ 2 */
+  seen: number[];
+  /** まだ出していない記録の数 */
+  count: number;
+  /** 記録した code。長さ 64 */
+  codes: number[];
+  /** code ごとに受け取った値。長さ 64 */
+  got: number[];
+};
+
+/**
+ * 世界ごとの警告の「1 回だけ」の印と、警告の受け渡しの入れ物（D4・SD3）。
+ * boundTo は、動きの状態へ入れ直し（bindNotes）をした入れ物への参照。notes と同じ物なら入れ直し済み（D11・GR13：数でなく参照で覚える）
+ */
+export type Warned = {
+  background: boolean;
+  size: boolean;
+  bored: boolean;
+  input: boolean;
+  notes: NoteSlots;
+  boundTo: NoteSlots | null;
 };
 
 /**
@@ -264,6 +297,11 @@ export type World = {
   previewScale?: number;
   /** 動きの選び方（BR6.5）。遊びの世界はいつも full。作ったあとは変えない。省略されたら full */
   motionVariant?: MotionVariant;
+  /**
+   * 警告の印と受け渡しの入れ物（D4）。createWorld が作る。今のテストが World を文字どおりに書くので、省略できる形にしている
+   * （省略された世界は、最初に使うときに作る）
+   */
+  warned?: Warned;
 };
 
 /** 速さ・動く幅の倍率（FR6.1）。倍率なしのときは speed=1, size=1。 */

@@ -18,8 +18,9 @@ import {
 import { PREY_BASE_RENDERERS, PREY_BEHAVIORS, PREY_BASE_BEHAVIORS, PREY_COLORS, PREY_RENDERERS } from '../kinds';
 import type { PlayPalette } from '../kinds/palette';
 import type { Field, PreyColor, World } from '../types';
-import { isUsableSize, pickPalette } from './guards';
+import { isUsableSize, pickPalette, show, warnOnce } from './guards';
 import { drawRipple } from './ripple';
+import { enterOperation, leaveOperation } from './world';
 
 /** 色の番号を、遊び画面の色（背景の明暗で変わる）の色にする。 */
 export function colorOf(color: PreyColor, palette: PlayPalette): string {
@@ -56,13 +57,20 @@ export function paintGroundAndClip(canvas: SkCanvas, field: Field, color: string
  * world.boredMultiplier.size が 1 より大きいとき（FR6.1）は、画面の中心を基準に
  * 拡大して描く（「大きく動かす」を、見た目の動く幅が広がって見える形で表す）。
  */
-export function drawWorld(world: World, background: unknown, now: number, field: Field): SkPicture {
+function drawCore(world: World, background: unknown, now: number, field: Field): SkPicture {
   'worklet';
-  const palette = pickPalette(background);
   const preview = world.previewMode === true;
-  const size: Field = preview && world.field ? world.field : field;
-  // 使えない広さ（0 × 0 の動かない見本の世界など）は、何も描かない（SD2・SD5）
-  if (!isUsableSize(size.width, size.height)) return createPicture(() => undefined);
+  const size = (preview && world.field ? world.field : field) as Field | null | undefined;
+  // 使えない広さ（0 × 0 の動かない見本の世界など）・使えない時刻は、何も描かない（SD2・SD5・SD7）
+  if (!size || !isUsableSize(size.width, size.height)) {
+    warnOnce(world, 'size', () => `[prey] 使えない広さのとき、描かない: 幅=${show(size?.width)} 高さ=${show(size?.height)}`);
+    return createPicture(() => undefined);
+  }
+  if (typeof now !== 'number' || !Number.isFinite(now)) {
+    warnOnce(world, 'input', () => `[prey] 使えない値のとき、描かない: now=${show(now)}`);
+    return createPicture(() => undefined);
+  }
+  const palette = pickPalette(world, background);
   const renderers = world.motionVariant === 'base' ? PREY_BASE_RENDERERS : PREY_RENDERERS;
   const behaviors = world.motionVariant === 'base' ? PREY_BASE_BEHAVIORS : PREY_BEHAVIORS;
   return createPicture((canvas) => {
@@ -104,4 +112,12 @@ export function drawWorld(world: World, background: unknown, now: number, field:
     if (scaling) canvas.restore();
     canvas.restore();
   });
+}
+
+export function drawWorld(world: World, background: unknown, now: number, field: Field): SkPicture {
+  'worklet';
+  enterOperation(world);
+  const picture = drawCore(world, background, now, field);
+  leaveOperation(world);
+  return picture;
 }

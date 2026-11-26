@@ -39,11 +39,14 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
 
   it('BR8.2: the order is string, tail, teaser, mouse, bird, and the id of the teaser stays teaser', () => {
     expect(PREY_KINDS.map((k) => k.id)).toEqual(['string', 'tail', 'teaser', 'mouse', 'bird']);
-    expect(PREY_KINDS.map((k) => k.name).filter((n, i) => i !== 2)).toEqual(['紐', 'しっぽ', 'ネズミ', '小鳥']);
+    expect(PREY_KINDS.map((k) => k.name)).toEqual(['紐', 'しっぽ', 'じゃらし', 'ネズミ', '小鳥']);
   });
 
-  // 名前を「猫じゃらし」から「じゃらし」にかえるには、home.test.tsx の 94 行目（「猫じゃらし」の文字を探す）の書きかえが要る。本人の決め待ち
-  it.todo('BR8.2: the name of the teaser is じゃらし（本人の決め待ち。home.test.tsx の書きかえが要る）');
+  it('BR8.2: the name of the teaser is じゃらし, not 猫じゃらし, and the id is still teaser', () => {
+    const teaser = PREY_KINDS.find((k) => k.id === 'teaser')!;
+    expect(teaser.name).toBe('じゃらし');
+    expect(PREY_KINDS.some((k) => k.name.includes('猫'))).toBe(false);
+  });
 
   it('BR7.7: the palette hands the contrast color, #111111 on the dark background and #F5F5F5 on the light one', () => {
     expect(toyPalette('dark').contrast).toBe('#111111');

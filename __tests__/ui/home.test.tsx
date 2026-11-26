@@ -91,7 +91,7 @@ describe('S2 ホーム', () => {
   it('lets the owner choose the number of each kind from 0, with a total of 1 to 50, and saves it (FR5.1, FR5.3)', async () => {
     await renderWithApp(<HomeScreen />, makeHarness());
     expect(screen.getByTestId('settings-prey-total')).toHaveTextContent('獲物の数（合計 5匹、50匹まで）');
-    for (const label of ['紐', 'しっぽ', '猫じゃらし', 'ネズミ', '小鳥']) expect(screen.getByText(label)).toBeOnTheScreen();
+    for (const label of ['紐', 'しっぽ', 'じゃらし', 'ネズミ', '小鳥']) expect(screen.getByText(label)).toBeOnTheScreen();
     expect(screen.getByTestId('settings-prey-bird-count')).toHaveTextContent('1匹');
 
     await fireEvent.press(screen.getByTestId('settings-prey-bird-minus'));
