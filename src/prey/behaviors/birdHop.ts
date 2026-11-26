@@ -310,6 +310,12 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
       'worklet';
       return state.mode !== 'away';
     },
+    touchArea(state, bodySize) {
+      'worklet';
+      if (bodySize !== undefined) state.size = bodySize;
+      if (state.mode === 'away') return { points: [], radius: 0 };
+      return { points: [{ x: state.x, y: state.y }], radius: m.hitRadius * state.size };
+    },
     distanceTo(state, p) {
       'worklet';
       if (state.mode === 'away') return Number.POSITIVE_INFINITY;

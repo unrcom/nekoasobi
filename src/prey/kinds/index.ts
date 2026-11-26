@@ -19,9 +19,12 @@ export const PREY_KIND_IDS: readonly string[] = PREY_KINDS.map((k) => k.id);
 
 // UI スレッドの関数（worklet）に渡すのは、ここから下の、React の部品を含まない表だけにする
 /** 種類 → 動きの部品 */
-export const PREY_BEHAVIORS: Record<string, Behavior<any>> = Object.fromEntries(PREY_KINDS.map((k) => [k.id, k.behavior]));
+export const PREY_BEHAVIORS: Record<string, Behavior<any>> = Object.fromEntries(PREY_KINDS.map((k) => [k.id, k.motion]));
 /** 種類 → 描き方 */
 export const PREY_RENDERERS: Record<string, Render<any>> = Object.fromEntries(PREY_KINDS.map((k) => [k.id, k.render]));
+/** 種類 → かぶせる前の動き・描き方（見本の base で使う。BR6.5） */
+export const PREY_BASE_BEHAVIORS: Record<string, Behavior<any>> = Object.fromEntries(PREY_KINDS.map((k) => [k.id, k.baseMotion]));
+export const PREY_BASE_RENDERERS: Record<string, Render<any>> = Object.fromEntries(PREY_KINDS.map((k) => [k.id, k.baseRender]));
 /* eslint-enable @typescript-eslint/no-explicit-any */
 /** 種類 → 色の番号 */
 export const PREY_COLORS: Record<string, PreyColor> = Object.fromEntries(PREY_KINDS.map((k) => [k.id, k.color]));

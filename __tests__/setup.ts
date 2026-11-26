@@ -35,17 +35,24 @@ jest.mock('@shopify/react-native-skia', () => {
   const React = require('react');
   const { View } = require('react-native');
   const noop = () => undefined;
-  const makePaint = () => ({
-    setColor: noop,
-    setAlphaf: noop,
-    setAntiAlias: noop,
-    setStyle: noop,
-    setStrokeWidth: noop,
-    setStrokeCap: noop,
-    setStrokeJoin: noop,
-  });
+  // 筆は、最後に決めた色を color に覚える（canvas の呼びを覚えるとき、呼んだ時点の色を残せるように）
+  const makePaint = () => {
+    const paint = {
+      color: undefined as unknown,
+      setColor: (c: unknown) => {
+        paint.color = c;
+      },
+      setAlphaf: noop,
+      setAntiAlias: noop,
+      setStyle: noop,
+      setStrokeWidth: noop,
+      setStrokeCap: noop,
+      setStrokeJoin: noop,
+    };
+    return paint;
+  };
   const makePathBuilder = () => {
-    const builder = { moveTo: () => builder, lineTo: () => builder, quadTo: () => builder, detach: () => ({}) };
+    const builder = { moveTo: () => builder, lineTo: () => builder, quadTo: () => builder, close: () => builder, detach: () => ({}) };
     return builder;
   };
   return {
@@ -58,12 +65,29 @@ jest.mock('@shopify/react-native-skia', () => {
       Color: (c: string) => c,
       XYWHRect: (x: number, y: number, width: number, height: number) => ({ x, y, width, height }),
     },
-    // 描く関数は何も描かない canvas で呼ぶ（描き方の関数が最後まで動くかだけを確かめられるように）
+    // 描く関数は何も描かない canvas で呼ぶ（描き方の関数が最後まで動くかだけを確かめられるように）。
+    // 呼ばれた操作（塗る・切る・描く・縮めるなど）は、絵の __calls（数えられない持ち物）に順に残す。
+    // `toEqual({ __picture: true })` を壊さないよう、__calls は enumerable にしない
     createPicture: (draw: (canvas: unknown) => void) => {
-      const canvas = new Proxy({}, { get: () => noop });
+      const calls: { name: string; args: unknown[] }[] = [];
+      const canvas = new Proxy(
+        {},
+        {
+          get:
+            (_target, name) =>
+            (...args: unknown[]) => {
+              // 筆は、呼んだ時点の色の写しにする（あとで筆の色が変わっても、呼んだときの色が分かるように）
+              const seen = args.map((a) => (a && typeof a === 'object' && 'setColor' in a ? { paintColor: (a as { color?: unknown }).color } : a));
+              calls.push({ name: String(name), args: seen });
+            },
+        },
+      );
       draw(canvas);
-      return { __picture: true };
+      const picture = { __picture: true };
+      Object.defineProperty(picture, '__calls', { value: calls, enumerable: false });
+      return picture;
     },
+    ClipOp: { Difference: 0, Intersect: 1 },
     PaintStyle: { Fill: 0, Stroke: 1 },
     StrokeCap: { Butt: 0, Round: 1, Square: 2 },
     StrokeJoin: { Miter: 0, Round: 1, Bevel: 2 },

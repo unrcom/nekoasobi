@@ -417,6 +417,25 @@ function stepTeaser(toy: Toy, field: Field, now: number, dt: number, rand: Rand)
   return cue;
 }
 
+/**
+ * 猫じゃらしを、ふさ（先）が tip にあり、軸が画面の下の外の持ち手へ伸びた、止まった形にする（見本の止まった絵。BR6.6）。
+ * 持ち手は、画面の幅の真ん中の下の外。見えるか（hidden でない）は phase で決まるので、止まる（pause）にする。
+ */
+export function poseTeaserStill(toy: Toy, field: Field, tip: Vec): void {
+  'worklet';
+  const t = toy.teaser;
+  if (!t) return;
+  t.anchorRatio = 0.5;
+  t.phase = 'pause';
+  t.phaseUntil = 0;
+  toy.points[0] = { x: tip.x, y: tip.y };
+  const anchor = teaserAnchor(toy, field);
+  const length = Math.hypot(tip.x - anchor.x, tip.y - anchor.y);
+  const sag = MOTION.teaserSag * Math.min(1, length / 400);
+  t.bend = { x: (tip.x + anchor.x) / 2, y: (tip.y + anchor.y) / 2 + sag };
+  layTeaser(toy, field);
+}
+
 /** 猫じゃらしが、画面の下の外の新しい場所から、画面の中のどこかへ伸び始める（世界が出る時刻に呼ぶ。BR1.6）。 */
 function appearTeaser(toy: Toy, field: Field, rand: Rand): void {
   'worklet';

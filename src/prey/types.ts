@@ -68,9 +68,17 @@ export type Behavior<S> = {
   isOnScreen(state: S, field: Field): boolean;
   /** 描くか（隠れているものは描かず、触っても当たらない） */
   isVisible(state: S): boolean;
-  /** 点から体までのいちばん近い距離（隠れているときは Infinity） */
+  /**
+   * 今触れる所（BR5.1）：点の並びと、その点からの半径（大きさの倍率を掛けたあと。BR3.2）。見えている所だけを入れ、隠れていれば点は空。
+   * 世界は、当たりをこれだけで決める（種類で分けない）
+   */
+  touchArea(state: S, bodySize?: number): TouchArea;
+  /**
+   * 点から体までのいちばん近い距離（隠れているときは Infinity）。touchArea の元で、動きの側のテストが使う。
+   * 世界は使わない（touchArea を使う）
+   */
   distanceTo(state: S, p: Vec): number;
-  /** 当たる範囲の半径。bodySize を渡すと、その大きさで返す（大きさの倍率を掛けたあと。BR3.2） */
+  /** 当たる範囲の半径。bodySize を渡すと、その大きさで返す（大きさの倍率を掛けたあと。BR3.2）。touchArea の元。世界は使わない */
   hitRadius(state: S, bodySize?: number): number;
   /**
    * 毎フレーム、step の前に、いちばん新しい指の位置を知らせる（指の方を見る獲物のため。なくてもよい）。
@@ -82,13 +90,23 @@ export type Behavior<S> = {
 /** いちばん新しい指の位置と、その時刻（触った・動かした）。 */
 export type Pointer = { x: number; y: number; at: number };
 
-/** 描くときに渡すもの。筆（paint）はフレームごとに作り、獲物どうしで使い回す。 */
+/** 獲物の今触れる所（BR5.1）。points が空なら、今は触れない。 */
+export type TouchArea = { points: Vec[]; radius: number };
+
+/**
+ * 描くときに渡すもの。筆（paint）はフレームごとに作り、獲物どうしで使い回す。
+ * touchedAt は、その獲物が当たったいちばん新しい時刻（まだなら null。BR5.3）、bodySize は体の大きさ（BR3.1）。
+ */
 export type DrawContext = {
   color: string;
   outline: string | null;
   now: number;
   stroke: SkPaint;
   fill: SkPaint;
+  /** 体と反対の色（暗い背景で #111111、明るい背景で #F5F5F5。BR7.7）。使わない描き方は読まない */
+  contrast: string;
+  touchedAt: number | null;
+  bodySize: number;
 };
 
 /** 獲物 1 匹を Skia で描く関数（'worklet'）。 */
@@ -108,13 +126,55 @@ export type OverlayProps = {
   onDrawingChange: (drawsKind: boolean) => void;
 };
 
-/** 獲物の種類の定義（データ）。FR1.2 */
+/** 止まった形を作る働き（D3・BR6.6）。体の大きさと広さを受け取り、ふだんの動きの状態を返す。体がまるごと世界の真ん中あたりに見え、右を向いた形。notes は持たない */
+export type PreyStillPose<S> = (args: { bodySize: number; field: Field }) => S;
+
+/** 種類に付ける動きの部品 1 つ（BR7.4）。どの部品を何番目にかぶせるかと、その種類での部品の数。U1 の 5 種類の並びは空 */
+export type ModifierUse = { id: string; params: Record<string, unknown> };
+
+/**
+ * 動きの約束に、部品のための追加の働きを足してよい形（BR7.5）。追加の働きは、どれも 1 つ目に、その動きの状態を受け取る。
+ * 部品が作りかえない追加の働きは、applyModifiers が state.inner を渡して内側へ通す
+ */
+export type BehaviorWithExtras<S = unknown> = Behavior<S> & { [extra: string]: unknown };
+
+/**
+ * 部品をかぶせた動きの、1 匹の状態（entities.md の ModifiedState）。入れ子で、いちばん中は、かぶせる前の動きの状態。
+ * own は、その部品だけの状態（中身は部品が決める）
+ */
+export type ModifiedState = { modifierId: string; inner: unknown; own: unknown };
+
+/**
+ * どの動きにもかぶせられる動きの部品（entities.md の MotionModifier）。形（受け取るもの・返すもの）は U1 が決め、
+ * 中身（peek・dash）は U2 が足す。
+ * - wrap：1 つ内側の動きと、部品の数（ModifierUse の params）を受け取り、かぶせた動き（状態は ModifiedState）を返す
+ * - requires：内側の動きに求める追加の働きの名前（なければ空）。足りなければ、種類の定義を作るときにまちがいになる
+ * - timeOffset：自分の状態（own）と今の時刻を受け取り、中の時計が遅れている長さ（ミリ秒）を返す。なければ 0。包んだ描き方が使う（BR7.5）
+ */
+export type MotionModifier = {
+  id: string;
+  wrap(inner: BehaviorWithExtras, params: Record<string, unknown>): BehaviorWithExtras<ModifiedState>;
+  requires: readonly string[];
+  timeOffset?(own: unknown, now: number): number;
+};
+
+/**
+ * 獲物の種類の定義（データ）。FR1.2
+ * motion は、baseMotion に modifiers をかぶせたもの（U1 の 5 種類は空なので同じ）。世界は motion・render だけを使う（BR7.4）。
+ * baseMotion・baseRender は、かぶせる前のふだんの動き・描き方（見本の base と止まった絵で使う。BR6.5・BR6.6）
+ */
 export type PreyKind<S = unknown> = {
   id: string;
-  /** 設定の画面に出す名前 */
-  label: string;
+  /** 設定の画面に出す名前（BR8.2） */
+  name: string;
+  motion: Behavior<S>;
+  /** motion と同じ物。今のテスト・呼び出しのために残している（世界は motion を使う） */
   behavior: Behavior<S>;
   render: Render<S>;
+  baseMotion: Behavior<S>;
+  baseRender: Render<S>;
+  modifiers: readonly ModifierUse[];
+  stillPose: PreyStillPose<S>;
   /** 合図の名前 → 音 */
   sounds: Record<string, PreySound>;
   /** 大きさの倍率（タブレット・スマートフォン） */
@@ -191,7 +251,19 @@ export type World = {
    * 触ってから、逃げる速さ（紐・しっぽの移動速度）を 1.5 倍にする期限（ミリ秒。FR6.3）。
    * この時刻を過ぎていなければ速さ 1.5 倍。カメラは使わない（touchWorld が now + 3 秒を設定する）
    */
-  speedBoostUntil: number;
+  touchBoostUntil: number;
+  /**
+   * 世界の広さ（BR6.4）。遊びの世界は、毎コマ呼ぶ側が渡した広さを書く。見本の世界は、作るときに決めた広さ（短い辺 320 点）を持ち、
+   * 毎コマ渡された広さは使わない。見本の四角が使えない値のときだけ、動かない見本の世界として 0 × 0（D6）。
+   * 今のテストが World を文字どおりに書くので、省略できる形にしている（省略されたら、渡された広さを使う遊びの世界と同じ）
+   */
+  field?: Field;
+  /** 見本の世界か（BR6.1〜BR6.3）。作ったあとは変えない。省略されたら false */
+  previewMode?: boolean;
+  /** 見本の縮める割合 ＝ 見本の四角の短い辺 ÷ 320（BR6.4）。遊びの世界は 1。省略されたら 1 */
+  previewScale?: number;
+  /** 動きの選び方（BR6.5）。遊びの世界はいつも full。作ったあとは変えない。省略されたら full */
+  motionVariant?: MotionVariant;
 };
 
 /** 速さ・動く幅の倍率（FR6.1）。倍率なしのときは speed=1, size=1。 */

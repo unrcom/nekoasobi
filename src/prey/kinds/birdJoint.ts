@@ -3,16 +3,19 @@
  * 入れ替わるので ID は前と同じ bird にした（設定に保存した種類ごとの数を、そのまま使える）。
  * 位置の動きの数・大きさ・音・色は前の小鳥と同じ。
  */
-import { birdJointBehavior, type BirdJointState } from '../behaviors/birdJoint';
+import { birdJointBehavior, birdJointStillPose, type BirdJointState } from '../behaviors/birdJoint';
 import { drawBirdJoint } from '../render/birdJoint';
-import type { PreyKind } from '../types';
 import { BIRD_MOTION, BIRD_SIZE, birdKind } from './bird';
+import { definePreyKind } from './define';
 
-export const birdJointKind: PreyKind<BirdJointState> = {
+const behavior = birdJointBehavior(BIRD_MOTION);
+
+export const birdJointKind = definePreyKind<BirdJointState>({
   id: 'bird',
-  label: '小鳥',
-  behavior: birdJointBehavior(BIRD_MOTION),
-  render: drawBirdJoint,
+  name: '小鳥',
+  baseMotion: behavior,
+  baseRender: drawBirdJoint,
+  stillPose: birdJointStillPose(behavior),
   sounds: birdKind.sounds,
   size: BIRD_SIZE,
   color: birdKind.color,
@@ -20,4 +23,4 @@ export const birdJointKind: PreyKind<BirdJointState> = {
   defaultCount: 1,
   defaultIntervalSec: 3.5,
   defaultSpreadSec: 1.5,
-};
+});

@@ -190,7 +190,7 @@ function PreyCountsPicker({ counts, onSelect }: { counts: PreyCounts; onSelect: 
           );
         })}
       </View>
-      {PREY_KINDS.map(({ id, label }) => {
+      {PREY_KINDS.map(({ id, name: label }) => {
         const n = counts[id] ?? 0;
         return (
           <View key={id} style={styles.kindRow} testID={`settings-prey-${id}`}>

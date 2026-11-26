@@ -129,7 +129,7 @@ describe('関節のある小鳥', () => {
       lastNow: 0,
       pointer: null,
       boredMultiplier: { ...NO_BORED_MULTIPLIER },
-      speedBoostUntil: 0,
+      touchBoostUntil: 0,
     };
     touchWorld(w, { x: 10, y: 20 }, tablet, 5);
     expect(w.pointer).toEqual({ x: 10, y: 20, at: 5 });

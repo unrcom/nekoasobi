@@ -169,7 +169,7 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
     const w = oneWorld('string', 12, 0, rand);
     w.boredMultiplier = { speed: 2, size: 1.5 };
     touchWorld(w, { x: 5, y: 5 }, tablet, 0, rand);
-    expect(w.speedBoostUntil).toBeGreaterThan(0);
+    expect(w.touchBoostUntil).toBeGreaterThan(0);
     expect(cycleOnce(w, rand, 0).wait).toBe(12_000);
   });
 

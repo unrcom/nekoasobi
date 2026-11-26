@@ -8,7 +8,7 @@
 import { birdHopBehavior, type BirdMotion, type BirdState } from '../behaviors/birdHop';
 import { drawBird } from '../render/bird';
 import { BirdRive } from '../render/BirdRive';
-import type { PreyKind } from '../types';
+import { definePreyKind } from './define';
 
 /** 小鳥の動きの数（タブレットを基準にした画面の点・ミリ秒） */
 export const BIRD_MOTION: BirdMotion = {
@@ -33,11 +33,20 @@ export const BIRD_MOTION: BirdMotion = {
 export const BIRD_SIZE = { tablet: 1.6, phone: 1.2 };
 
 /* eslint-disable @typescript-eslint/no-require-imports */
-export const birdKind: PreyKind<BirdState> = {
+const hopBehavior = birdHopBehavior(BIRD_MOTION);
+
+export const birdKind = definePreyKind<BirdState>({
   id: 'bird',
-  label: '小鳥',
-  behavior: birdHopBehavior(BIRD_MOTION),
-  render: drawBird,
+  name: '小鳥',
+  baseMotion: hopBehavior,
+  baseRender: drawBird,
+  // 止まった形：世界の真ん中に立ち、右を向く（前の小鳥は一覧に入れないが、型のために持つ）
+  stillPose: ({ bodySize, field }) => {
+    'worklet';
+    const state = hopBehavior.create({ field, isTablet: false, scale: bodySize, now: 0, rand: () => 0.5 });
+    Object.assign(state, { mode: 'rest', x: field.width / 2, y: field.height / 2, heading: 0, dir: 1, entering: false, restUntil: Number.POSITIVE_INFINITY });
+    return state;
+  },
   sounds: {
     // 跳ねるたびの小さな「チッ」（たくさんの小鳥が同時に跳ねても鳴りすぎないよう、間隔を空ける）
     hop: { sources: [require('../../../assets/sounds/bird-hop.wav')], minGapMs: 90 },
@@ -52,5 +61,5 @@ export const birdKind: PreyKind<BirdState> = {
   defaultCount: 1,
   defaultIntervalSec: 3.5,
   defaultSpreadSec: 1.5,
-};
+});
 /* eslint-enable @typescript-eslint/no-require-imports */

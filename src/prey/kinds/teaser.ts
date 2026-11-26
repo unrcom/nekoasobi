@@ -1,15 +1,17 @@
-/** 猫じゃらしの定義（FR1.2・FR1.3）。値は v0.0.0 と同じ（動きと速さは toyMotion.ts の MOTION）。 */
-import { type ToyAgentState } from '../behaviors/strand';
+/** じゃらしの定義（FR1.2・FR1.3。id は teaser のまま）。値は v0.0.0 と同じ（動きと速さは toyMotion.ts の MOTION）。 */
+import { teaserStillPose, type ToyAgentState } from '../behaviors/strand';
 import { teaserBehavior } from '../behaviors/teaser';
 import { MOTION } from '../behaviors/toyMotion';
 import { drawTeaser } from '../render/teaser';
-import type { PreyKind } from '../types';
+import { definePreyKind } from './define';
 
-export const teaserKind: PreyKind<ToyAgentState> = {
+export const teaserKind = definePreyKind<ToyAgentState>({
   id: 'teaser',
-  label: '猫じゃらし',
-  behavior: teaserBehavior,
-  render: drawTeaser,
+  // BR8.2 は「じゃらし」。今の home.test.tsx（94 行目）が「猫じゃらし」の文字を探すので、本人の決め待ちの間は今の名前のままにしている
+  name: '猫じゃらし',
+  baseMotion: teaserBehavior,
+  baseRender: drawTeaser,
+  stillPose: teaserStillPose,
   sounds: {
     // 素早く飛び始めたとき・画面に出てきたとき（「ボヨーン」）
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -21,4 +23,4 @@ export const teaserKind: PreyKind<ToyAgentState> = {
   defaultCount: 1,
   defaultIntervalSec: 4.5,
   defaultSpreadSec: 2,
-};
+});

@@ -8,22 +8,25 @@
  * 獲物ごとの違いは、種類の動きの部品（kinds/index.ts の PREY_BEHAVIORS）に任せる。ここには種類ごとの分岐を書かない。
  * UI スレッドで動かす関数は 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  */
-import { PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from '../kinds';
+import { PREY_BASE_BEHAVIORS, PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from '../kinds';
 import {
   NO_BORED_MULTIPLIER,
   type Agent,
+  type Behavior,
   type Field,
   type MotionVariant,
   type PreyKind,
   type PreySpawnSpec,
+  type PreviewSpec,
   type Rand,
   type SoundCue,
+  type TouchArea,
   type TouchResult,
   type Vec,
   type VisibleRect,
   type World,
 } from '../types';
-import { show } from './guards';
+import { isUsableSize, show } from './guards';
 import { RIPPLE_LIFE_MS } from './ripple';
 
 /** 1 フレームで進める時間の上限（秒）。止まっていたあとに大きく飛ばないように */
@@ -42,12 +45,21 @@ export type CreateWorldOptions = {
   isTablet: boolean;
   now: number;
   rand?: Rand;
-  /** 動きの選び方（BR6.5）。遊びの世界はいつも full。base が来たら full にして警告を残す */
+  /** 動きの選び方（BR6.5）。遊びの世界はいつも full。base が来たら full にして警告を残す。見本は preview の motionVariant を使う */
   motionVariant?: MotionVariant;
+  /**
+   * 見本の指定（BR6.4・BR6.5）。渡すと見本の世界になる：広さ・タブレットかは使わず、見本の四角（短い辺 320 点）から世界の広さと縮める割合を決め、
+   * スマートフォンの基準の大きさで作る。最初も、出きったあとも、待たずに出す（BR6.1）
+   */
+  preview?: PreviewSpec;
 };
+
+/** 見本の世界の短い辺（点）。今の動きの数（端からの余白 40 点など）は遊びの画面の広さを前提にしているので、この広さで動かして縮めて描く */
+export const PREVIEW_SHORT_SIDE = 320;
 
 /** 警告を端末のログに残す（値は show で文字にする。投げない）。 */
 function warnFixed(kind: string, name: string, got: unknown, fixed: string): void {
+  'worklet';
   console.warn(`[prey] ${kind} ${name}: 受け取った値=${show(got)} → ${fixed}`);
 }
 
@@ -56,6 +68,7 @@ function warnFixed(kind: string, name: string, got: unknown, fixed: string): voi
  * 値を変えたときは、直した値ごとに警告を残す（BR2.1〜BR2.4）。
  */
 function fixNumber(kind: string, name: string, got: unknown, fallback: number, min: number, max: number, integer: boolean): number {
+  'worklet';
   const usable = typeof got === 'number' && Number.isFinite(got);
   const picked = usable ? (integer ? Math.floor(got) : got) : fallback;
   const value = Math.min(max, Math.max(min, picked));
@@ -101,23 +114,46 @@ function acceptSpecs(specs: unknown): Map<string, PreySpawnSpec> {
  * 獲物の世界を作る（JS スレッドで呼ぶ）。出し方を確かめて収め、種類の一覧の順に、数だけ作る。
  * 獲物は、画面の外で待っている形から始める。出る時刻は、1 匹ずつ「今の時刻 ＋ 0 秒から間の中」で決める（BR1.4・BR1.5）。
  */
-export function createWorld({ specs, field, isTablet, now, rand = Math.random, motionVariant = 'full' }: CreateWorldOptions): World {
-  if (motionVariant !== 'full') warnFixed('world', 'motionVariant', motionVariant, 'full（遊びの世界はいつも full）');
-  const accepted = acceptSpecs(specs);
+export function createWorld({ specs, field, isTablet, now, rand = Math.random, motionVariant = 'full', preview }: CreateWorldOptions): World {
+  const isPreview = preview !== undefined;
+  let worldField = field;
+  let previewScale = 1;
+  let tablet = isTablet;
+  let variant: MotionVariant = 'full';
+  let usable = true;
+  if (isPreview) {
+    // 見本の広さと縮める割合は、見本の四角から決める。渡された広さとタブレットかは使わない（BR6.4）
+    tablet = false;
+    if (isUsableSize(preview.boxWidth, preview.boxHeight)) {
+      previewScale = Math.min(preview.boxWidth, preview.boxHeight) / PREVIEW_SHORT_SIDE;
+      worldField = { width: preview.boxWidth / previewScale, height: preview.boxHeight / previewScale };
+      variant = preview.motionVariant === 'base' ? 'base' : 'full';
+    } else {
+      // 使えない四角のときは、獲物のいない動かない世界（広さは 0 × 0。D6・SD5）
+      warnFixed('world', 'preview', preview.boxWidth, '獲物のいない動かない見本の世界');
+      worldField = { width: 0, height: 0 };
+      usable = false;
+    }
+  } else if (motionVariant !== 'full') {
+    warnFixed('world', 'motionVariant', motionVariant, 'full（遊びの世界はいつも full）');
+  }
+  const accepted = usable ? acceptSpecs(specs) : new Map<string, PreySpawnSpec>();
   const agents: Agent[] = [];
   for (const def of PREY_KINDS) {
     const spec = accepted.get(def.id);
     if (!spec) continue;
     const fixed = fixSpec(def, spec);
-    const baseSize = isTablet ? def.size.tablet : def.size.phone;
+    const baseSize = tablet ? def.size.tablet : def.size.phone;
+    const motion = variant === 'base' ? def.baseMotion : def.motion;
     for (let i = 0; i < fixed.count; i += 1) {
       agents.push({
         id: agents.length,
         kind: def.id,
         // 体の大きさ ＝ 基準の大きさ × 大きさの倍率（BR3.1）。動きには、呼ぶたびにも渡す
-        state: def.behavior.create({ field, isTablet, scale: baseSize * fixed.sizeScale, now, rand }),
+        state: motion.create({ field: worldField, isTablet: tablet, scale: baseSize * fixed.sizeScale, now, rand }),
         phase: 'waiting',
-        nextAppearAt: now + fixed.intervalSec * 1000 * rand(),
+        // 見本は、最初のコマで出す（BR6.1）。遊びは、1 匹ずつ 0 秒から間の中（BR1.4）
+        nextAppearAt: isPreview ? now : now + fixed.intervalSec * 1000 * rand(),
         intervalSec: fixed.intervalSec,
         spreadSec: fixed.spreadSec,
         baseSize,
@@ -127,13 +163,65 @@ export function createWorld({ specs, field, isTablet, now, rand = Math.random, m
       });
     }
   }
-  return { agents, ripples: [], lastNow: now, pointer: null, boredMultiplier: { ...NO_BORED_MULTIPLIER }, speedBoostUntil: 0 };
+  return {
+    agents,
+    ripples: [],
+    lastNow: now,
+    pointer: null,
+    boredMultiplier: { ...NO_BORED_MULTIPLIER },
+    touchBoostUntil: 0,
+    field: worldField,
+    previewMode: isPreview,
+    previewScale,
+    motionVariant: variant,
+  };
+}
+
+/** 世界の動きの表（種類 → 動き）。見本の base は、かぶせる前の動き（BR6.5）。 */
+function behaviorsOf(world: World): Record<string, Behavior<unknown>> {
+  'worklet';
+  return world.motionVariant === 'base' ? PREY_BASE_BEHAVIORS : PREY_BEHAVIORS;
+}
+
+/** この世界で使う広さ。見本の世界は、作るときに決めた広さ（渡された広さは使わない。BR6.4）。遊びの世界は、渡された広さを覚えて使う。 */
+function fieldOf(world: World, given: Field): Field {
+  'worklet';
+  if (world.previewMode === true && world.field) return world.field;
+  world.field = given;
+  return given;
+}
+
+/** 使える広さか（0 × 0 の動かない見本の世界などは、何もしない。SD2・SD5） */
+function isUsableField(f: Field): boolean {
+  'worklet';
+  return isUsableSize(f.width, f.height);
 }
 
 /** 画面に見えている獲物がいるか（待っている獲物は見えない）。 */
 export function isAnythingOnScreen(world: World, field: Field): boolean {
   'worklet';
-  return world.agents.some((a) => a.phase === 'out' && PREY_BEHAVIORS[a.kind].isOnScreen(a.state, field));
+  const behaviors = behaviorsOf(world);
+  return world.agents.some((a) => a.phase === 'out' && behaviors[a.kind].isOnScreen(a.state, field));
+}
+
+/**
+ * 見本の世界で、種類の大きさと速さの倍率を変える（WF6。BR2.3・BR2.4・BR6.3）。その種類の獲物すべてに入れる。
+ * 獲物は今いる所から続けて動き、次のコマから、新しい大きさで描き・当たり、新しい速さで動く（入り直さない）。
+ * 数でない値は 1 にし、0.5〜2 に収める（直したら警告）。遊びの世界では、受け付けず、警告を残す（BR2.6）。
+ */
+export function setPreviewScales(world: World, kindId: string, sizeScale: number, speedScale: number): void {
+  'worklet';
+  if (world.previewMode !== true) {
+    warnFixed(kindId, 'setPreviewScales', sizeScale, '遊びの世界では倍率を変えられない（見本の世界だけ）');
+    return;
+  }
+  const size = fixNumber(kindId, 'sizeScale', sizeScale, 1, SCALE_MIN, SCALE_MAX, false);
+  const speed = fixNumber(kindId, 'speedScale', speedScale, 1, SCALE_MIN, SCALE_MAX, false);
+  for (const a of world.agents) {
+    if (a.kind !== kindId) continue;
+    a.sizeScale = size;
+    a.speedScale = speed;
+  }
 }
 
 /** 触ってから逃げる速さを 1.5 倍にする倍率とその長さ（FR6.3）。カメラは使わない。 */
@@ -181,16 +269,21 @@ export function toWorldPoint(p: Vec, field: Field, sizeMultiplier: number): Vec 
  * 体の大きさ（基準 × 大きさの倍率。BR3.1）と、見えている広さ（BR4.5）を、動きに毎回渡す。
  * 両方が重なっていれば、掛け合わせる。
  */
-export function stepWorld(world: World, field: Field, now: number, rand: Rand = Math.random): SoundCue[] {
+export function stepWorld(world: World, givenField: Field, now: number, rand: Rand = Math.random): SoundCue[] {
   'worklet';
-  const touchBoost = now < world.speedBoostUntil ? TOUCH_SPEED_BOOST : 1;
+  // 見本の世界は、作るときに決めた広さを使い、渡された広さは使わない（BR6.4）。使えない広さなら、何もしない（SD2・SD5）
+  const field = fieldOf(world, givenField);
+  const cues: SoundCue[] = [];
+  if (!isUsableField(field)) return cues;
+  const touchBoost = now < world.touchBoostUntil ? TOUCH_SPEED_BOOST : 1;
   const realDt = Math.max(0, Math.min(MAX_DT, (now - world.lastNow) / 1000));
   const worldScale = world.boredMultiplier.speed * touchBoost;
   world.lastNow = now;
+  const preview = world.previewMode === true;
+  const behaviors = behaviorsOf(world);
   const visible = visibleRectOf(field, world.boredMultiplier.size);
-  const cues: SoundCue[] = [];
   for (const a of world.agents) {
-    const b = PREY_BEHAVIORS[a.kind];
+    const b = behaviors[a.kind];
     const bodySize = a.baseSize * a.sizeScale;
     if (a.phase === 'waiting') {
       if (a.nextAppearAt !== null && now >= a.nextAppearAt) {
@@ -206,11 +299,22 @@ export function stepWorld(world: World, field: Field, now: number, rand: Rand = 
     if (result.cue) cues.push({ kind: a.kind, cue: result.cue });
     if (result.done) {
       a.phase = 'waiting';
-      a.nextAppearAt = now + nextWaitMs(a, rand);
+      // 見本は、出きったら次のコマでまた出す（BR6.1）。遊びは、間 ± ばらつき（BR1.3）
+      a.nextAppearAt = preview ? now : now + nextWaitMs(a, rand);
     }
   }
   if (world.ripples.length > 0) world.ripples = world.ripples.filter((r) => now - r.start < RIPPLE_LIFE_MS);
   return cues;
+}
+
+/** 点が、獲物の今触れる所の中か。点の並びが空なら、いつも当たらない。いちばん近い点までが半径以下なら当たり（BR5.1）。 */
+function isTouching(area: TouchArea, p: Vec): boolean {
+  'worklet';
+  const points = area.points;
+  for (let i = 0; i < points.length; i += 1) {
+    if (Math.hypot(points[i].x - p.x, points[i].y - p.y) <= area.radius) return true;
+  }
+  return false;
 }
 
 /**
@@ -220,23 +324,28 @@ export function stepWorld(world: World, field: Field, now: number, rand: Rand = 
  * 当たっていない獲物のうち、近くの指に気づく部品（react）を持つものには知らせる。
  * 触ったので、TOUCH_SPEED_BOOST_MS の間、逃げる速さを TOUCH_SPEED_BOOST 倍にする（FR6.3）。
  */
-export function touchWorld(world: World, touched: Vec, field: Field, now: number, rand: Rand = Math.random): TouchResult {
+export function touchWorld(world: World, touched: Vec, givenField: Field, now: number, rand: Rand = Math.random): TouchResult {
   'worklet';
+  // 見本の世界は、触っても何も変えない（当たりなし・合図なし・種類なし・波紋なし・指の位置なし・触ったあとの倍率なし。BR6.2）
+  if (world.previewMode === true) return { hit: false, cues: [], hitKinds: [] };
+  const field = fieldOf(world, givenField);
   // 絵が拡大されているときは、触った点を拡大の前の位置に戻して、当たりを調べる（BR3.5）。波紋も、その位置に置く
   const p = toWorldPoint(touched, field, world.boredMultiplier.size);
   world.pointer = { x: p.x, y: p.y, at: now };
-  world.speedBoostUntil = now + TOUCH_SPEED_BOOST_MS;
+  world.touchBoostUntil = now + TOUCH_SPEED_BOOST_MS;
   const cues: SoundCue[] = [];
   const hitKinds: string[] = [];
   let hitKind: string | null = null;
+  const behaviors = behaviorsOf(world);
   for (const a of world.agents) {
     if (a.phase === 'waiting') continue;
-    const b = PREY_BEHAVIORS[a.kind];
+    const b = behaviors[a.kind];
     const bodySize = a.baseSize * a.sizeScale;
     let cue: string | null = null;
-    if (b.distanceTo(a.state, p) <= b.hitRadius(a.state, bodySize)) {
+    if (isTouching(b.touchArea(a.state, bodySize), p)) {
       hitKind = hitKind ?? a.kind;
       hitKinds.push(a.kind); // 同じタッチで複数匹に当たったら、それぞれの種類を残す（FR5.3）
+      a.lastTouchedAt = now; // 止まっている間に当たっても、新しくする。気づいて逃げただけの獲物には残さない（BR5.3）
       cue = b.startle(a.state, p, field, now, rand, bodySize);
     } else if (b.react) {
       cue = b.react(a.state, p, field, now, rand, bodySize);
@@ -253,6 +362,7 @@ export function touchWorld(world: World, touched: Vec, field: Field, now: number
  */
 export function pointWorld(world: World, touched: Vec, now: number, field?: Field): void {
   'worklet';
+  if (world.previewMode === true) return; // 見本の世界は、指の位置を覚えない（BR6.2）
   const p = field ? toWorldPoint(touched, field, world.boredMultiplier.size) : touched;
   world.pointer = { x: p.x, y: p.y, at: now };
 }

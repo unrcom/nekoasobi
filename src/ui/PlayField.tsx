@@ -22,7 +22,6 @@ import { FpsMeter } from '../prey/FpsMeter';
 import { drawWorld } from '../prey/engine/drawWorld';
 import { createWorld, pointWorld, stepWorld, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
-import { toyPalette } from '../prey/kinds/palette';
 import type { Field, SoundCue, TouchResult, World } from '../prey/types';
 import { specsOfCounts } from './playSpecs';
 import { TABLET_MIN_SIDE } from './theme';
@@ -88,11 +87,11 @@ export function PlayField({
 }: Props) {
   const { width, height } = useWindowDimensions();
   const isTablet = Math.min(width, height) >= TABLET_MIN_SIDE;
-  const palette = toyPalette(background);
   const sounds = useToySounds(soundOn);
 
   const field = useSharedValue<Field>({ width, height });
-  const colors = useSharedValue(palette);
+  // 色の組は、世界の側（drawWorld）が背景の設定から選ぶ。地の色も drawWorld が塗る（BR7.6）
+  const backgroundValue = useSharedValue<Background>(background);
   const world = useSharedValue<World | null>(null);
   const picture = useSharedValue<SkPicture>(EMPTY_PICTURE);
 
@@ -101,8 +100,8 @@ export function PlayField({
   }, [field, width, height]);
 
   useEffect(() => {
-    colors.value = toyPalette(background);
-  }, [colors, background]);
+    backgroundValue.value = background;
+  }, [backgroundValue, background]);
 
   // 獲物の世界は、遊び画面を開いたとき（と、種類ごとの数が変わったとき）に作る。画面の大きさは作った時点のもの
   // 数の中身で比べる（同じ数の新しい値が来ても作り直さない）
@@ -156,8 +155,7 @@ export function PlayField({
     // ネコが「映っている」だけの継続時間に応じて、速さ・動く幅の倍率を更新する（FR6.1・FR6.2）
     w.boredMultiplier = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
     const cues = stepWorld(w, field.value, now);
-    // 重ねて描く表示（Overlay）はなくなった。skipKinds の引数は、点 6（Step 17）で drawWorld から消す
-    picture.value = drawWorld(w, colors.value, now, [], field.value);
+    picture.value = drawWorld(w, backgroundValue.value, now, field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);
   });
 
@@ -194,7 +192,7 @@ export function PlayField({
 
   return (
     <TouchSurface
-      style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]}
+      style={StyleSheet.absoluteFill}
       onTouchDown={handleTouchDown}
       onTouchMove={handleTouchMove}
       onStrokeEnd={onStrokeEnd}

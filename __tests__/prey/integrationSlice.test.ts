@@ -6,7 +6,6 @@ import type { ToyAgentState } from '../../src/prey/behaviors/strand';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { PREY_COLORS, PREY_RENDERERS } from '../../src/prey/kinds';
-import { toyPalette } from '../../src/prey/kinds/palette';
 import type { World } from '../../src/prey/types';
 import { specsOfCounts } from '../../src/ui/playSpecs';
 import { evenly } from '../helpers/preyCounts';
@@ -45,7 +44,7 @@ describe('歩く骨組み：出し方から、通しで動く (FR3.4, FR5.3)', (
     for (let i = 0; i < 20; i += 1) {
       now = run(world, now, 1_000, rand);
       touchWorld(world, { x: 100 + i * 40, y: 300 }, tablet, now, rand);
-      expect(drawWorld(world, toyPalette('dark'), now, [], tablet)).toEqual({ __picture: true });
+      expect(drawWorld(world, 'dark', now, tablet)).toEqual({ __picture: true });
     }
     expect(world.agents.some((a) => a.phase === 'out')).toBe(true);
     expect(renderers.some((r) => r.mock.calls.length > 0)).toBe(true);
@@ -82,10 +81,10 @@ describe('歩く骨組み：出し方から、通しで動く (FR3.4, FR5.3)', (
     const rand = () => 0;
     const world = createWorld({ specs: specsOfCounts(evenly(5)), field: tablet, isTablet: true, now: 0, rand });
     const spies = Object.keys(PREY_RENDERERS).map((kind) => jest.spyOn(PREY_RENDERERS, kind));
-    drawWorld(world, toyPalette('dark'), 0, [], tablet);
+    drawWorld(world, 'dark', 0, tablet);
     expect(spies.every((s) => s.mock.calls.length === 0)).toBe(true); // みな待っている
     const now = run(world, 0, 2_000, rand);
-    drawWorld(world, toyPalette('dark'), now, [], tablet);
+    drawWorld(world, 'dark', now, tablet);
     expect(spies.some((s) => s.mock.calls.length > 0)).toBe(true);
   });
 

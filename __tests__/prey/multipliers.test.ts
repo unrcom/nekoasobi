@@ -11,6 +11,8 @@ const tablet = { width: 1024, height: 768 };
 const STEP_MS = 16;
 const half = () => 0.5;
 
+afterEach(() => jest.restoreAllMocks());
+
 function spec(kindId: string, sizeScale: number, speedScale: number): PreySpawnSpec {
   return { kindId, count: 1, intervalSec: 0, spreadSec: 0, sizeScale, speedScale };
 }
@@ -168,6 +170,70 @@ describe('大きさと速さの倍率 (FR5.5, FR5.6)', () => {
     // 入り直さない：頭は、今いる所から 1 コマぶんだけ動いている
     expect(Math.hypot(toy.points[0].x - head.x, toy.points[0].y - head.y)).toBeLessThan(40);
   });
+
+  it.each([...PREY_KIND_IDS])(
+    'BR3.1・BR4.1・BR4.5: the world hands the body size, the visible rect and the time scale to every operation of %s on every call',
+    (kindId) => {
+      const b = PREY_BEHAVIORS[kindId];
+      const appear = jest.spyOn(b, 'appear');
+      const step = jest.spyOn(b, 'step');
+      const startle = jest.spyOn(b, 'startle');
+      // 当たりは、今触れる所（touchArea）だけで決める（Step 15。distanceTo・hitRadius は世界が使わない）
+      const hitRadius = jest.spyOn(b, 'touchArea');
+      const react = b.react ? jest.spyOn(b as Required<typeof b>, 'react') : null;
+      const w = oneWorld(kindId, 1.5, 2);
+      const bodySize = w.agents[0].baseSize * 1.5;
+      w.boredMultiplier = { speed: 2, size: 1.5 };
+
+      // 出る（appear）と進める（step）：体の大きさ・見えている広さ・進める時間の倍率（速さ 2 × 飽き 2 ＝ 4）を、毎コマ受け取る
+      let now = STEP_MS;
+      stepWorld(w, tablet, now, half);
+      expect(appear).toHaveBeenCalledTimes(1);
+      expect(appear.mock.calls[0][4]).toBe(bodySize);
+      expect(appear.mock.calls[0][5]).toMatchObject({ width: expect.closeTo(1024 / 1.5, 6), height: expect.closeTo(768 / 1.5, 6) });
+      for (let i = 0; i < 3; i += 1) {
+        now += STEP_MS;
+        stepWorld(w, tablet, now, half);
+      }
+      expect(step).toHaveBeenCalledTimes(3);
+      for (const call of step.mock.calls) {
+        expect(call[5]).toBe(bodySize);
+        expect(call[6]).toMatchObject({ width: expect.closeTo(1024 / 1.5, 6) });
+        expect(call[7]).toBe(4);
+        expect(call[3]).toBeCloseTo((STEP_MS / 1000) * 4, 9); // 進める時間 ＝ 実際の時間 × 4（BR4.1）
+      }
+
+      // 触る：当たる範囲（hitRadius）と、捕まえた（startle）・気づく（react）も、体の大きさを受け取る
+      w.boredMultiplier = { speed: 1, size: 1 };
+      const agent = w.agents[0];
+      const at = (): { x: number; y: number } => {
+        const s = agent.state as unknown as { toy?: { points: { x: number; y: number }[] }; mouse?: { x: number; y: number }; x?: number; y?: number };
+        if (s.toy) return { ...s.toy.points[0] };
+        if (s.mouse) return { x: s.mouse.x, y: s.mouse.y };
+        return { x: s.x!, y: s.y! };
+      };
+      const p = at();
+      touchWorld(w, { x: p.x + 1_000, y: p.y }, tablet, now + STEP_MS, half); // どこにも当たらない所
+      expect(hitRadius).toHaveBeenCalled();
+      expect(hitRadius.mock.calls.every((c) => c[1] === bodySize)).toBe(true);
+      expect(startle).not.toHaveBeenCalled();
+      touchWorld(w, p, tablet, now + 2 * STEP_MS, half); // 体の上
+      expect(startle).toHaveBeenCalledTimes(1);
+      expect(startle.mock.calls[0][5]).toBe(bodySize);
+      expect(hitRadius.mock.calls.every((c) => c[1] === bodySize)).toBe(true);
+      if (react) {
+        // 小鳥：当たる範囲の外で、気づく距離の中（捕まえた止まりが終わる前の別の小鳥を使う）
+        const w2 = oneWorld(kindId, 1.5, 2);
+        stepWorld(w2, tablet, STEP_MS, half);
+        const s = w2.agents[0].state as unknown as { x: number; y: number; mode: string };
+        Object.assign(s, { mode: 'rest', x: 300, y: 300 });
+        react.mockClear();
+        touchWorld(w2, { x: 300 + 120, y: 300 }, tablet, 2 * STEP_MS, half);
+        expect(react).toHaveBeenCalledTimes(1);
+        expect(react.mock.calls[0][5]).toBe(w2.agents[0].baseSize * 1.5);
+      }
+    },
+  );
 
   it('BR3.1: the size of one kind does not change another kind', () => {
     const specs = [spec('string', 2, 1), spec('tail', 1, 1)];

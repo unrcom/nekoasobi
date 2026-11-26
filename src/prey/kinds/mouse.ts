@@ -1,15 +1,16 @@
 /** ネズミの定義（FR1.2・FR1.3）。値は v0.0.0 と同じ（動きと速さは toyMotion.ts の MOTION）。 */
-import { mouseBehavior, type MouseAgentState } from '../behaviors/mouse';
+import { mouseBehavior, mouseStillPose, type MouseAgentState } from '../behaviors/mouse';
 import { MOTION } from '../behaviors/toyMotion';
 import { drawMouse } from '../render/mouse';
-import type { PreyKind } from '../types';
+import { definePreyKind } from './define';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
-export const mouseKind: PreyKind<MouseAgentState> = {
+export const mouseKind = definePreyKind<MouseAgentState>({
   id: 'mouse',
-  label: 'ネズミ',
-  behavior: mouseBehavior,
-  render: drawMouse,
+  name: 'ネズミ',
+  baseMotion: mouseBehavior,
+  baseRender: drawMouse,
+  stillPose: mouseStillPose,
   sounds: {
     // 足音「テ」「ケ」。交互に鳴らして「テケテケ」にする（逃げるときの速い足どりでも続けて鳴るように間隔は短く）
     step: {
@@ -24,5 +25,5 @@ export const mouseKind: PreyKind<MouseAgentState> = {
   defaultCount: 1,
   defaultIntervalSec: 12,
   defaultSpreadSec: 5,
-};
+});
 /* eslint-enable @typescript-eslint/no-require-imports */

@@ -13,7 +13,7 @@
  * UI スレッドで動かすので関数はすべて 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  * 部品のメソッドと同じ名前の関数は使わない（worklet の取り込みで取り違えないように）。
  */
-import type { Behavior, Pointer, Rand, Vec } from '../types';
+import type { Behavior, Pointer, PreyStillPose, Rand, Vec } from '../types';
 import { birdHopBehavior, type BirdMotion, type BirdState } from './birdHop';
 
 /** 止まっている間にすること */
@@ -355,6 +355,10 @@ export function birdJointBehavior(m: BirdMotion): Behavior<BirdJointState> {
       'worklet';
       return base.isVisible(state);
     },
+    touchArea(state, bodySize) {
+      'worklet';
+      return base.touchArea(state, bodySize);
+    },
     distanceTo(state, p) {
       'worklet';
       return base.distanceTo(state, p);
@@ -363,5 +367,18 @@ export function birdJointBehavior(m: BirdMotion): Behavior<BirdJointState> {
       'worklet';
       return base.hitRadius(state, bodySize);
     },
+  };
+}
+
+/**
+ * 小鳥の止まった形：世界の真ん中に立ち、右を向く。羽を閉じる（関節は休んだ形のまま）。
+ * 動きの部品（birdJointBehavior で作ったもの）を受け取り、その create で作る（UI スレッドでも呼ぶので、工場は呼ばない）。
+ */
+export function birdJointStillPose(behavior: Behavior<BirdJointState>): PreyStillPose<BirdJointState> {
+  return ({ bodySize, field }) => {
+    'worklet';
+    const state = behavior.create({ field, isTablet: false, scale: bodySize, now: 0, rand: () => 0.5 });
+    Object.assign(state, { mode: 'rest', x: field.width / 2, y: field.height / 2, heading: 0, dir: 1, entering: false, restUntil: Number.POSITIVE_INFINITY });
+    return state;
   };
 }

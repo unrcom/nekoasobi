@@ -2,7 +2,7 @@
  * 紐・しっぽの動きの部品（FR1.1・FR1.3）。動きは toyMotion.ts の関数をそのまま使う（値と動きを変えない）。
  * 状態：隠れている（travel.visible = false）・横切っている・捕まって止まっている（caughtUntil）・逃げている（startledUntil）
  */
-import type { Behavior, CreateContext, Field, Rand, StepResult } from '../types';
+import type { Behavior, CreateContext, Field, PreyStillPose, Rand, StepResult, TouchArea } from '../types';
 import {
   appearToy,
   createToys,
@@ -11,6 +11,7 @@ import {
   hitRadius as toyHitRadius,
   isToyOnScreen,
   isToyVisible,
+  poseTeaserStill,
   setToyBodySize,
   startle as startleToy,
   stepToy,
@@ -38,6 +39,49 @@ export function syncToySize(state: ToyAgentState, bodySize: number | undefined):
   'worklet';
   if (bodySize !== undefined) setToyBodySize(state.toy, bodySize);
 }
+
+/** 今触れる所（BR5.1）：体の点の並びと、半径（大きさの倍率を掛けたあと。BR3.2）。隠れていれば、点は空。 */
+export function toyTouchArea(state: ToyAgentState, bodySize: number | undefined): TouchArea {
+  'worklet';
+  syncToySize(state, bodySize);
+  if (!isToyVisible(state.toy)) return { points: [], radius: 0 };
+  return { points: state.toy.points, radius: toyHitRadius(state.toy) };
+}
+
+/**
+ * 止まった形（見本の止まった絵。BR6.6）。紐は世界の真ん中を左から右へゆるい S の字に、しっぽはゆるい弧で横切る（頭・先が右）。
+ * 体がまるごと世界の中に見えるよう、長さは世界の幅の 8 割までにする。notes は持たない（D3）。
+ */
+export function strandStillPose(kind: 'string' | 'tail'): PreyStillPose<ToyAgentState> {
+  return ({ bodySize, field }) => {
+    'worklet';
+    const toy = createToys(field, { kinds: [kind], colors: [''], isTablet: true, now: 0 }, () => 0.5)[0];
+    setToyBodySize(toy, bodySize);
+    const n = toy.points.length;
+    const length = Math.min(toy.segLen * (n - 1), field.width * 0.8);
+    const cx = field.width / 2;
+    const cy = field.height / 2;
+    for (let i = 0; i < n; i += 1) {
+      const u = i / (n - 1); // 0 が頭（右）、1 が後ろ（左）
+      toy.points[i] = {
+        x: cx + length / 2 - u * length,
+        y: kind === 'string' ? cy - Math.sin(u * Math.PI * 2) * field.height * 0.1 : cy + (0.5 - 2 * u * (1 - u)) * field.height * 0.15,
+      };
+    }
+    toy.travel!.visible = true;
+    toy.travel!.hasBeenInside = true;
+    return { toy, wasOnScreen: true };
+  };
+}
+
+/** 猫じゃらしの止まった形：下の端の外から世界の真ん中まで伸び、穂先が真ん中にある。 */
+export const teaserStillPose: PreyStillPose<ToyAgentState> = ({ bodySize, field }) => {
+  'worklet';
+  const toy = createToys(field, { kinds: ['teaser'], colors: [''], isTablet: true, now: 0 }, () => 0.5)[0];
+  setToyBodySize(toy, bodySize);
+  poseTeaserStill(toy, field, { x: field.width / 2, y: field.height / 2 });
+  return { toy, wasOnScreen: true };
+};
 
 /** 画面の外から入り始める（出る）。 */
 export function appearToyState(state: ToyAgentState, field: Field, now: number, rand: Rand, bodySize?: number): void {
@@ -88,6 +132,10 @@ export function strandBehavior(kind: 'string' | 'tail'): Behavior<ToyAgentState>
     isVisible(state) {
       'worklet';
       return isToyVisible(state.toy);
+    },
+    touchArea(state, bodySize) {
+      'worklet';
+      return toyTouchArea(state, bodySize);
     },
     distanceTo(state, p) {
       'worklet';
