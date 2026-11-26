@@ -24,6 +24,7 @@ import { createWorld, pointWorld, setBoredMultiplier, stepWorld, touchWorld } fr
 import { PREY_KINDS } from '../prey/kinds';
 import type { Field, SoundCue, TouchResult, World } from '../prey/types';
 import { specsOfCounts } from './playSpecs';
+import { withTempAgent } from './tempU1Check'; // TEMP-U1-CHECK（Step 30 で消す）
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
 import { useToySounds } from './useToySounds';
@@ -94,6 +95,8 @@ export function PlayField({
   const backgroundValue = useSharedValue<Background>(background);
   const world = useSharedValue<World | null>(null);
   const picture = useSharedValue<SkPicture>(EMPTY_PICTURE);
+  const tempBadBackground = useSharedValue(true); // TEMP-U1-CHECK：知らない背景を、最初の 1 コマだけ渡す（①）
+  const tempTouches = useRef(0); // TEMP-U1-CHECK：3 回目のタッチの前に、世界を読んで書き戻す（③）
 
   useEffect(() => {
     field.value = { width, height };
@@ -112,7 +115,8 @@ export function PlayField({
   const sizeAtStart = useRef({ width, height, isTablet });
   useEffect(() => {
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;
-    world.value = createWorld({ specs: specsOfCounts(countsRef.current), field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
+    const created = createWorld({ specs: specsOfCounts(countsRef.current), field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
+    world.value = withTempAgent(created); // TEMP-U1-CHECK（Step 30 で、`world.value = created;` に戻す）
   }, [world, countsKey]);
 
   // ネコが「映っている」だけの継続時間（FR6.1・FR6.2）。catVisibleOnly が渡されない
@@ -156,11 +160,20 @@ export function PlayField({
     const bored = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
     setBoredMultiplier(w, bored.speed, bored.size); // 世界の持ち物を直接書かず、操作で書く（下限 1 の守り。SD6）
     const cues = stepWorld(w, field.value, now);
-    picture.value = drawWorld(w, backgroundValue.value, now, field.value);
+    // TEMP-U1-CHECK（Step 30 で、`backgroundValue.value` だけに戻す）：最初の 1 コマだけ、知らない背景 'sepia' を渡す（①）
+    const background = tempBadBackground.value ? 'sepia' : backgroundValue.value;
+    tempBadBackground.value = false;
+    picture.value = drawWorld(w, background, now, field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);
   });
 
   function handleTouchDown(p: Point) {
+    // TEMP-U1-CHECK（Step 30 で、この 4 行を消す）：3 回目のタッチの前に、JS のスレッドで世界を 1 回読んで書き戻す（③。U2 の GR13-d と同じ形）
+    tempTouches.current += 1;
+    if (tempTouches.current === 3) {
+      const copy = world.value;
+      world.value = copy;
+    }
     // 当たり判定・「捕まえた」・逃げる・波紋は UI スレッドの世界で行い、音を鳴らすかどうかだけを返してもらう
     scheduleOnUI(
       (x: number, y: number) => {
