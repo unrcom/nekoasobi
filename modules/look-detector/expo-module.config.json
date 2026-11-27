@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["LookDetectorModule"]
+  },
+  "android": {
+    "modules": ["dev.nekoui.lookdetector.LookDetectorModule"]
   }
 }

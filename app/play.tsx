@@ -13,11 +13,12 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, BackHandler, StyleSheet, Text, View } from 'react-native';
 
 import type { StrokeEnd } from '../src/domain/alphaGesture';
-import { isLookDetectionStale, lookDetectionStateOf } from '../src/domain/lookDetection';
+import { lookFeedForPlay } from '../src/domain/lookFeedForPlay';
+import type { LookFeed } from '../src/domain/lookSession';
 import {
   catTouch,
   closeMenu,
@@ -34,7 +35,8 @@ import {
 import { addHits, createClientId, type HitCounts } from '../src/domain/records';
 import { useApp } from '../src/state/AppProvider';
 import { setLatestResult } from '../src/state/resultStore';
-import { LookDetectionHost, type LookDetectionState } from '../src/ui/LookDetection';
+import { LookDetectionHost, type LookDetectionControls } from '../src/ui/LookDetection';
+import { labelOfLook, LOOK_STATUS_LABEL } from '../src/ui/lookLabels';
 import { OwnerMenu } from '../src/ui/OwnerMenu';
 import { PlayField } from '../src/ui/PlayField';
 import { useHideNavigationBar } from '../src/ui/useHideNavigationBar';
@@ -203,10 +205,11 @@ export default function PlayScreen() {
       {/* カメラでの見分け（FR1〜FR3）。断られた・使えない端末では available/permission が
           そのままで、観測が一度も来ないため、今までどおりタッチだけで遊べる（FR3.2） */}
       <LookDetectionHost enabled={CAMERA_ENABLED}>
-        {(look) => (
+        {(look, controls) => (
           <>
             <PlayLookBridge
               look={look}
+              controls={controls}
               update={update}
               onPermissionDenied={() => {
                 cameraPermissionDeniedRef.current = true;
@@ -251,17 +254,15 @@ export default function PlayScreen() {
  * v0.2 ループバック1：ビルド時の環境変数 EXPO_PUBLIC_CAMERA_PROBE に代わる）。
  * FpsMeter（右上）と重ならないよう、ここは左上に置く。
  */
-function CameraDebugOverlay({ look }: { look: LookDetectionState }) {
+function CameraDebugOverlay({ look }: { look: LookFeed }) {
   const d = look.debug;
-  const age = look.lastResultAt === null ? '-' : `${Math.round((Date.now() - look.lastResultAt) / 100) / 10}s`;
-  const frame = look.lastFrame;
-  const subject = (f: { present: boolean; looking: boolean } | undefined) => (!f ? '-' : !f.present ? 'いない' : f.looking ? '見ている' : '映っている');
+  const obs = look.observation;
   const lines = [
-    `部品 ${look.available ? 'あり' : 'なし'} / 許可 ${look.permission} / 前カメラ ${d.deviceFound ? 'あり' : 'なし'}`,
-    `コマ ${d.framesSeen} / 見分け ${d.detectCount} / 誤り ${d.errorCount} / 最後の結果 ${age}前`,
-    `対応 ${look.supported === null ? '-' : look.supported ? 'はい' : 'いいえ'} / ネコ ${subject(frame?.cat)} / 人 ${subject(frame?.human)}`,
+    `状態 ${LOOK_STATUS_LABEL[look.status]}${look.unsupportedReason ? `（${look.unsupportedReason}）` : ''} / 前カメラ ${d.deviceFound ? 'あり' : 'なし'}`,
+    `コマ ${d.framesSeen} / 見分け ${d.detectCount} / 誤り ${d.errorCount} / 捨てた ${d.lateResultCount} / ${d.lastDetectMs === null ? '-' : `${d.lastDetectMs} ms`}`,
+    `ネコの見ている ${look.capability === null ? '-' : look.capability.catLooking ? '見分ける' : '見分けない'} / ネコ ${labelOfLook(obs === null ? null : obs.cat)} / 人 ${labelOfLook(obs === null ? null : obs.human)}`,
   ];
-  if (d.lastError) lines.push(`誤り: ${d.lastError.slice(0, 120)}`);
+  if (d.lastError) lines.push(`誤り: ${d.lastError}`);
   return (
     <View pointerEvents="none" style={styles.debug} testID="play-camera-debug">
       {lines.map((line) => (
@@ -274,66 +275,66 @@ function CameraDebugOverlay({ look }: { look: LookDetectionState }) {
 }
 
 /**
- * LookDetectionHost から渡される見分け結果を、playSession の observeLook に反映する
- * （FR1.1〜FR1.4, FR2.1〜FR2.5）。見た目は何も描かない。
+ * LookDetectionHost から渡される LookFeed を、playSession の observeLook に反映する（BR6.4。U8 ができるまでのつなぎ）。
+ * 見た目は何も描かない。変換は `lookFeedForPlay`（純粋な関数）が受け持つ。
  *
- * - 遊びが始まった直後にカメラの許可を聞く（FR3.1）。断られたら何もしない（FR3.2：
- *   見分けなしと同じに動く。observeLook が呼ばれなければ、見分けなしのまま今までどおり
- *   触らない時間で終わる）
- * - 見分けの結果（lastResultAt・lastFrame）が更新されるたびに観測する。
- *   isLookDetectionStale で 5 秒間結果が来なければ見分けなしにする（FR1.4・FR1.5）
+ * - 遊びが始まった直後にカメラの許可を聞いてと頼む（FR3.1）。聞くのは LookDetection の側（頼んだときだけ。BR2.6）。
+ *   断られたら何もしない（FR3.2：見分けなしと同じに動く。observeLook に結果が来なければ、見分けなしのまま今までどおり触らない時間で終わる）
+ * - 新しい結果が来るたびに観測する。結果が空（見分けなし。5 秒は LookDetection が数える）の間は、tick ごとに「見分けなし」を渡す（FR1.4・FR1.5）
  */
 function PlayLookBridge({
   look,
+  controls,
   update,
   onPermissionDenied,
   onCatVisibleOnlyChange,
 }: {
-  look: LookDetectionState;
+  look: LookFeed;
+  controls: LookDetectionControls;
   update: (next: (s: PlaySession) => PlaySession) => void;
   onPermissionDenied: () => void;
   /**
    * ネコが「映っている」だけか（FR6.1）を伝える。「見ているか」が分からない端末
-   * （iOS 17 未満など、look.supported === false）や、見分けなしの間は undefined にする（FR6.2）。
+   * （iOS 17 未満・Android など、capability.catLooking が false）や、見分けなしの間は undefined にする（FR6.2）。
    */
   onCatVisibleOnlyChange: (catVisibleOnly: boolean | undefined) => void;
 }) {
   const requestedRef = useRef(false);
+  const forPlay = useMemo(() => lookFeedForPlay(look), [look]);
+  const forPlayRef = useRef(forPlay);
+  forPlayRef.current = forPlay;
 
   useEffect(() => {
-    if (!look.available || requestedRef.current) return;
+    if (requestedRef.current) return;
     requestedRef.current = true;
     // ホームで「ネコを遊ばせる」を押した直後に聞く設計（FR3.1）。この画面が開いた直後がそれにあたる
-    look.requestPermission().catch((error) => console.warn('[play] camera permission request failed', error));
-  }, [look]);
+    controls.requestPermission();
+  }, [controls]);
 
   useEffect(() => {
     // 断られたら FR3.2（見分けなしと同じに動く）。結果画面に「誰もいなかった」と区別する
-    // 文を出すため（FR3.3）、拒否されたことを記録しておく
-    if (look.permission === 'denied') onPermissionDenied();
-  }, [look.permission, onPermissionDenied]);
+    // 文を出すため（FR3.3）、拒否されたことを記録しておく。部品がない（unsupported）は、断られたのとは別
+    if (forPlay.permissionDenied) onPermissionDenied();
+  }, [forPlay.permissionDenied, onPermissionDenied]);
 
   const lastAppliedAt = useRef<number | null>(null);
   useEffect(() => {
-    if (look.lastResultAt === null || look.lastResultAt === lastAppliedAt.current || look.lastFrame === null) return;
-    lastAppliedAt.current = look.lastResultAt;
-    const state = lookDetectionStateOf(look.lastFrame);
-    update((s) => observeLook(s, look.lastResultAt!, { cat: state.cat, human: state.human }));
-    // 「見ているか」が分からない端末（FR1.2 で下げた端末）では、この動きを出さない（FR6.2）
-    onCatVisibleOnlyChange(look.supported === false ? undefined : state.cat === 'visible');
-  }, [look, update, onCatVisibleOnlyChange]);
+    if (forPlay.observation === null || forPlay.observedAt === null || forPlay.observedAt === lastAppliedAt.current) return;
+    lastAppliedAt.current = forPlay.observedAt;
+    const { observation, observedAt } = forPlay;
+    update((s) => observeLook(s, observedAt!, observation));
+    onCatVisibleOnlyChange(forPlay.catVisibleOnly);
+  }, [forPlay, update, onCatVisibleOnlyChange]);
 
-  // 見分けなしの判定（FR1.4・FR1.5）：250ms ごとの tick とは別に、lastResultAt の有無で判定する
+  // 見分けなし（FR1.4・FR1.5）：250ms ごとの tick で、今の結果が空なら「見分けなし」を渡す
   useEffect(() => {
     const timer = setInterval(() => {
-      const t = Date.now();
-      if (isLookDetectionStale(look.lastResultAt, t)) {
-        update((s) => observeLook(s, t, null));
-        onCatVisibleOnlyChange(undefined);
-      }
+      if (forPlayRef.current.observation !== null) return;
+      update((s) => observeLook(s, Date.now(), null));
+      onCatVisibleOnlyChange(undefined);
     }, TICK_MS);
     return () => clearInterval(timer);
-  }, [look.lastResultAt, update, onCatVisibleOnlyChange]);
+  }, [update, onCatVisibleOnlyChange]);
 
   return null;
 }

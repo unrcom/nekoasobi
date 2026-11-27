@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>ネコあそび アイコン（Android のテーマのアイコン。単色）</title>
+  <!--
+    玉・尻尾・手の形だけ。目玉と肉球は描かない（単色にすると、目玉と肉球の白黒が消えるため）。背景は透明。
+    前の絵と同じ置き方（半径 313 px の円に収める）。色は #111111 だけ。放射状の線は描かない。
+  -->
+  <g id="fit" transform="translate(512 512) scale(0.85) translate(-492.4 -513.2)">
+    <path d="M640 586 C 700 700, 584 800, 652 990" fill="none" stroke="#111111" stroke-width="24" stroke-linecap="round"/>
+    <circle id="ball" cx="590" cy="400" r="200" fill="#111111"/>
+    <g transform="translate(340 690) rotate(42)">
+      <rect x="-82" y="0" width="164" height="700" rx="82" fill="#111111"/>
+      <ellipse id="paw" cx="0" cy="0" rx="116" ry="106" fill="#111111"/>
+    </g>
+  </g>
+</svg>

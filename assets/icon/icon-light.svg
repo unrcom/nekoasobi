@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>ネコあそび アイコン（ふつうの表示。iOS のふつう・ティント、App Store・Google Play の元の絵）</title>
+  <!-- 形と色は、docs の画面の詳しい案（icon-draft-light.svg）のまま。色は #111111・#FFFFFF・#F5F5F5 の 3 つだけ。放射状の線は描かない（NFR9.1） -->
+  <rect width="1024" height="1024" fill="#FFFFFF"/>
+  <!-- 尻尾（じゃらしの軸と同じ細くて長い線）。玉の下から垂れる -->
+  <path d="M640 586 C 700 700, 584 800, 652 990" fill="none" stroke="#111111" stroke-width="24" stroke-linecap="round"/>
+  <!-- 毛のない玉 -->
+  <circle id="ball" cx="590" cy="400" r="200" fill="#111111"/>
+  <!-- 目玉 2 つ。黒目は左下のネコの手を見る -->
+  <circle cx="520" cy="392" r="44" fill="#F5F5F5"/>
+  <circle cx="634" cy="378" r="44" fill="#F5F5F5"/>
+  <circle cx="506" cy="408" r="22" fill="#111111"/>
+  <circle cx="620" cy="394" r="22" fill="#111111"/>
+  <!-- 左下から伸びるネコの手。肉球は玉のほうを向く -->
+  <g transform="translate(340 690) rotate(42)">
+    <rect x="-82" y="0" width="164" height="700" rx="82" fill="#111111"/>
+    <ellipse id="paw" cx="0" cy="0" rx="116" ry="106" fill="#111111"/>
+    <path d="M-50 42 Q-56 -4 0 -4 Q56 -4 50 42 Q44 68 0 62 Q-44 68 -50 42 Z" fill="#F5F5F5"/>
+    <ellipse cx="-74" cy="-34" rx="19" ry="24" transform="rotate(-28 -74 -34)" fill="#F5F5F5"/>
+    <ellipse cx="-28" cy="-66" rx="19" ry="25" transform="rotate(-9 -28 -66)" fill="#F5F5F5"/>
+    <ellipse cx="28" cy="-66" rx="19" ry="25" transform="rotate(9 28 -66)" fill="#F5F5F5"/>
+    <ellipse cx="74" cy="-34" rx="19" ry="24" transform="rotate(28 74 -34)" fill="#F5F5F5"/>
+  </g>
+</svg>

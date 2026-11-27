@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>ネコあそび アイコン（Android のアダプティブアイコンの前の絵。背景は透明。後ろの色は app.json の backgroundColor）</title>
+  <!--
+    四方を切られても形が残るよう、玉と目玉と手の先（肉球）を、108 dp 四方の中の直径 66 dp の円（1024 px では直径 626 px、半径 313 px）に入れる。
+    下の g の transform は、玉と手の先を囲む円（中心 492.4 513.2、半径 349.7）を、中心 512 512・縮める割合 0.85 で、半径 297 に収める。
+    腕と尻尾の先は、切られてもよい。色は #111111・#F5F5F5 だけ。放射状の線は描かない。
+  -->
+  <g id="fit" transform="translate(512 512) scale(0.85) translate(-492.4 -513.2)">
+    <path d="M640 586 C 700 700, 584 800, 652 990" fill="none" stroke="#111111" stroke-width="24" stroke-linecap="round"/>
+    <circle id="ball" cx="590" cy="400" r="200" fill="#111111"/>
+    <circle cx="520" cy="392" r="44" fill="#F5F5F5"/>
+    <circle cx="634" cy="378" r="44" fill="#F5F5F5"/>
+    <circle cx="506" cy="408" r="22" fill="#111111"/>
+    <circle cx="620" cy="394" r="22" fill="#111111"/>
+    <g transform="translate(340 690) rotate(42)">
+      <rect x="-82" y="0" width="164" height="700" rx="82" fill="#111111"/>
+      <ellipse id="paw" cx="0" cy="0" rx="116" ry="106" fill="#111111"/>
+      <path d="M-50 42 Q-56 -4 0 -4 Q56 -4 50 42 Q44 68 0 62 Q-44 68 -50 42 Z" fill="#F5F5F5"/>
+      <ellipse cx="-74" cy="-34" rx="19" ry="24" transform="rotate(-28 -74 -34)" fill="#F5F5F5"/>
+      <ellipse cx="-28" cy="-66" rx="19" ry="25" transform="rotate(-9 -28 -66)" fill="#F5F5F5"/>
+      <ellipse cx="28" cy="-66" rx="19" ry="25" transform="rotate(9 28 -66)" fill="#F5F5F5"/>
+      <ellipse cx="74" cy="-34" rx="19" ry="24" transform="rotate(28 74 -34)" fill="#F5F5F5"/>
+    </g>
+  </g>
+</svg>

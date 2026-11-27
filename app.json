@@ -1,26 +1,42 @@
 {
   "expo": {
-    "name": "CATCHA!",
+    "name": "CATCHA",
     "slug": "nekoui",
     "scheme": "nekoui",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FFFFFF",
+    "icon": "./assets/icon/icon-light.png",
     "ios": {
       "supportsTablet": true,
       "requireFullScreen": false,
       "bundleIdentifier": "dev.nekoui.app",
-      "buildNumber": "17",
+      "buildNumber": "20",
       "appleTeamId": "XAFS99C4CC",
+      "usesAppleSignIn": true,
+      "icon": {
+        "light": "./assets/icon/icon-light.png",
+        "dark": "./assets/icon/icon-dark.png",
+        "tinted": "./assets/icon/icon-tinted.png"
+      },
       "infoPlist": {
+        "CFBundleDisplayName": "ネコあそび",
         "NSCameraUsageDescription": "ネコや人間が画面を見ているかを見分けるために、前のカメラを使います。映像は端末の中だけで見分けて、送ったり残したりしません。記録に残るのは見ていた時間と回数だけです。",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "dev.nekoui.app",
-      "versionCode": 17
+      "versionCode": 20,
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon/android-foreground.png",
+        "monochromeImage": "./assets/icon/android-monochrome.png",
+        "backgroundColor": "#FFFFFF"
+      }
     },
     "plugins": [
       "expo-router",
@@ -32,7 +48,31 @@
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": false
         }
-      ]
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 31
+          }
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false,
+          "faceIDPermission": false
+        }
+      ],
+      "./plugins/withAndroidBackupRules",
+      "./plugins/withAndroidReleaseSigning",
+      [
+        "./plugins/withAndroidAppLabel",
+        {
+          "label": "ネコあそび"
+        }
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": false

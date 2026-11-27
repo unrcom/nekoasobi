@@ -57,18 +57,17 @@ import ExpoModulesCore
 import Foundation
 import Vision
 
-/// 1 対象（ネコ・人間）ぶんの見分け結果。JS 側の `SubjectFrame`
-/// （present・looking）に対応する。
+/// 1 対象（ネコ・人間）ぶんの見分け結果。JS 側の `SubjectFrame`（present・looking）に対応する。
+/// `looking` は "yes"（見ている）・"no"（見ていない）・"unknown"（分からない）の文字（U4 の最終の形。BR1.2）。
+/// iOS は、いつも "yes" か "no"（BR4.1・BR4.2）。
 struct LookSubjectResult: Record {
   @Field var present: Bool = false
-  @Field var looking: Bool = false
+  @Field var looking: String = "no"
 }
 
-/// `LookDetector.detect()` の戻り値。`supported` が false の場合、
-/// JS 側（camera-probe.tsx）はこの端末では見分けできない旨の表示に切り替える
-/// （Step 16。iOS 16 系では常に false、cat は常に absent）。
+/// `LookDetector.detect()` の戻り値。点数・位置は返さない（SD2）。
+/// iOS 17 未満は、見分けを使わない（`capability()` が os_too_old を返し、JS は `detect` を呼ばない）。
 struct LookDetectionResult: Record {
-  @Field var supported: Bool = true
   @Field var cat: LookSubjectResult = LookSubjectResult()
   @Field var human: LookSubjectResult = LookSubjectResult()
 }
@@ -79,6 +78,15 @@ public class LookDetectorModule: Module {
 
     AsyncFunction("detect") { (pointerString: String, orientation: String, isMirrored: Bool) throws -> LookDetectionResult in
       try Self.detect(pointerString: pointerString, orientation: orientation, isMirrored: isMirrored)
+    }
+
+    // この端末で見分けを使えるか（W1 の 3）。iOS 17 以上は使える。iOS 17 未満は、部品がない（os_too_old。BR2.2・NFR7）。
+    // 前のカメラは、JS の側で調べる
+    AsyncFunction("capability") { () -> [String: Any] in
+      if #available(iOS 17, *) {
+        return ["ok": true, "platform": "ios"]
+      }
+      return ["ok": false, "reason": "os_too_old"]
     }
   }
 
@@ -124,7 +132,7 @@ public class LookDetectorModule: Module {
       do {
         try requestHandler.perform([animalRequest, faceRequest])
       } catch {
-        throw VisionFailedException(error.localizedDescription)
+        throw VisionFailedException("vision")
       }
 
       if let animalResults = animalRequest.results, let first = animalResults.first {
@@ -137,37 +145,17 @@ public class LookDetectorModule: Module {
       }
 
       var result = LookDetectionResult()
-      result.supported = true
       result.cat = LookSubjectResult()
       result.cat.present = catPresent
-      result.cat.looking = catLooking
+      result.cat.looking = catLooking ? "yes" : "no"
       result.human = LookSubjectResult()
       result.human.present = humanPresent
-      result.human.looking = humanLooking
+      result.human.looking = humanLooking ? "yes" : "no"
       return result
     } else {
-      // iOS 16.4〜16.x：ネコの見分けは対象外。人間の顔検出だけ行い、
-      // ネコは常に absent（present=false）として返す。`supported: false` で
-      // 「この端末では見分けできません（iOS 17 以上が必要）」の表示に
-      // JS 側が切り替える（Step 16）。
-      do {
-        try requestHandler.perform([faceRequest])
-      } catch {
-        throw VisionFailedException(error.localizedDescription)
-      }
-
-      if let faceResults = faceRequest.results, let firstFace = faceResults.first {
-        humanPresent = true
-        humanLooking = isFaceFacingCamera(firstFace)
-      }
-
-      var result = LookDetectionResult()
-      result.supported = false
-      result.cat = LookSubjectResult()
-      result.human = LookSubjectResult()
-      result.human.present = humanPresent
-      result.human.looking = humanLooking
-      return result
+      // iOS 17 未満は見分けを使わない（JS は `capability()` の os_too_old で部品がないにして、ここへ来ない）。
+      // 来てしまったときは、誤りの名前だけ返す（SD3）。
+      throw VisionFailedException("os_too_old")
     }
   }
 
@@ -233,14 +221,15 @@ public class LookDetectorModule: Module {
   }
 }
 
+/// 誤りは、決まった名前だけ返す（SD3）。部品の誤りの文は返さない。
 private final class InvalidPointerException: GenericException<String> {
   override var reason: String {
-    "CVPixelBuffer のポインタ文字列を数値に変換できません: \(param)"
+    "frame_failed"
   }
 }
 
 private final class VisionFailedException: GenericException<String> {
   override var reason: String {
-    "Vision の検出に失敗しました: \(param)"
+    "detector_failed"
   }
 }

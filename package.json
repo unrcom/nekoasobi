@@ -1,6 +1,6 @@
 {
   "name": "catcha",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -10,23 +10,29 @@
     "android": "expo run:android",
     "test": "jest __tests__",
     "typecheck": "tsc --noEmit",
-    "make-sounds": "node scripts/make-sounds.mjs"
+    "make-sounds": "node scripts/make-sounds.mjs",
+    "make-icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "12.0.1",
+    "@react-native-google-signin/google-signin": "^17.0.0",
     "@shopify/react-native-skia": "2.14.0",
     "@supabase/supabase-js": "^2.118.0",
     "babel-preset-expo": "~58.0.0",
     "expo": "~58.0.22",
+    "expo-apple-authentication": "~58.0.3",
     "expo-audio": "~58.0.11",
+    "expo-build-properties": "~58.0.12",
     "expo-constants": "~58.0.14",
     "expo-keep-awake": "~58.0.3",
     "expo-linking": "~58.0.15",
     "expo-navigation-bar": "~58.0.4",
     "expo-router": "~58.0.29",
     "expo-screen-orientation": "~58.0.3",
+    "expo-secure-store": "~58.0.3",
     "expo-status-bar": "~58.0.4",
+    "expo-web-browser": "~58.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
@@ -41,6 +47,7 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@testing-library/react-native": "^14.1.0",
     "@types/jest": "30.0.0",
     "@types/react": "~19.3.0",

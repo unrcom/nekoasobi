@@ -1,46 +1,58 @@
 /**
- * カメラでネコ・人間を見分ける部品（FR1.1〜FR1.5, FR3.1〜FR3.4, NFR1）。
- * `app/camera-probe.tsx`（v0.2 Code Generation Revision 1・2）で確かめた結線を、
- * 遊び画面（`app/play.tsx`）でも使えるように共通化したもの（Revision 3・Step 29）。
+ * カメラでネコ・人間を見分ける部品（FR13.1・FR13.2・FR1.1〜FR1.5・FR3.1〜FR3.4・NFR1。U4）。
+ * 遊びの画面（`app/play.tsx`）と確かめ画面（`app/camera-probe.tsx`）が、**この 1 つの作り**を使う（BR6.1）。
+ * 違うのは、映像を画面に出すか（`previewVisible`。確かめ画面だけ。BR5.2）と、確かめ用の表示だけ。
  *
- * - `react-native-vision-camera`（前のカメラ）→ `useFrameOutput` の worklet から、
- *   `modules/look-detector`（Expo Local Module、iOS の Vision）を呼ぶ
- * - 部品が読み込めない・カメラの許可が得られない・iOS 17 未満などの端末では、
- *   見分けの結果を一度も返さない（呼び出し側は `src/domain/lookDetection.ts` の
- *   `isLookDetectionStale` で「見分けなし」（FR1.4・FR1.5）として扱う）
- * - 映像そのもの・顔や体の特徴の値は、この部品の外に一切出さない（NFR1）。
- *   呼び出し側に渡すのは `LookDetectionFrame`（見えているか・見ているかの有無）だけで、
- *   どこにも送信・保存しない
- * - カメラの映像そのものは、この部品の中だけで Camera（プレビュー）に渡し、画面には
- *   出さない（遊び画面はネコ・人間の状態だけを使う。Assumption A4）
+ * 状態の決まり（SM1）は `src/domain/lookSession.ts`（純粋な関数）が持ち、この部品は、カメラ・許可・見分けの部品を呼んで、
+ * その結果を決まりに渡すだけ。子には `LookFeed`（状態・見分けの力・今の結果・確かめ用の数）を渡す。
  *
- * hooks のルール（呼ぶかどうかを実行時に分岐してはいけない）を守るため、`camera-probe.tsx`
- * と同じ 2 段構成にする：
- *   - `LookDetectionHost`（外側）：vision-camera・worklets の部品を動的に読み込み、
- *     読み込めたときだけ `LookDetectionActive` をマウントする
- *   - `LookDetectionActive`（内側）：部品が読み込めたときだけマウントされ、vision-camera・
- *     worklets の hooks を常に無条件で呼ぶ
+ * - `react-native-vision-camera`（前のカメラ）→ `useFrameOutput` の worklet から、`modules/look-detector`
+ *   （iOS は Vision、Android は ML Kit）を呼ぶ
+ * - 部品が読み込めない・端末の力がない・前のカメラがない・5 秒で調べ終わらない、のときは、カメラを開かず、許可も聞かない
+ *   （`unsupported`。BR2.1・BR2.2）。許可を断られたら `denied`（BR2.3）。この 2 つは、その回の間は変わらない（BR2.5）
+ * - 許可を聞くのは、子が `controls.requestPermission()` で頼んだときだけ（BR2.6）。聞く呼び出しは、この部品の 1 か所だけ（SD7）
+ * - 映像そのもの・顔や体の特徴の値は、この部品の外に一切出さない・保存しない・送らない（NFR1）。
+ *   子に渡すのは `LookFeed` だけ。映像は、確かめ画面（`previewVisible`）のときだけ画面に出す
+ * - コマの箱は、取り出したらその場で `frame.dispose()` し、番号の文字列だけを JS へ渡す。
+ *   箱は、見分けの部品（ネイティブ）が 1 回だけ返す（BR3.4）
  *
- * カメラの許可（FR3.1〜FR3.4）：
- * - `requestPermission()` を呼ぶと、端末の許可ダイアログが出る（まだ聞いていない場合）。
- *   断られても例外を投げない（FR3.2：断られたら見分けなしと同じに動く）
- * - 一度断られたあとの案内（設定から許可し直せること。FR3.4）は、呼び出し側の画面が表示する
+ * hooks のルール（呼ぶかどうかを実行時に分岐してはいけない）を守るため、vision-camera・worklets の hooks は、
+ * 見分けている間（`running`）だけマウントする内側の部品（`LookCameraRunner`）で、常に無条件で呼ぶ。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
-import type { LookDetectionFrame } from '../domain/lookDetection';
-import { detect as detectLook, isLookDetectorAvailable, type LookDetectionNativeResult } from '../../modules/look-detector';
+import { LOOK_TUNING, type LookPlatform } from '../domain/lookDetection';
+import {
+  OFF_FEED,
+  beginDetect,
+  canTakeFrame,
+  endSession,
+  onCheckResult,
+  onCheckTimeout,
+  onDetectError,
+  onDetectResult,
+  onPermissionResult,
+  onTick,
+  requestPermission as requestPermissionOf,
+  startSession,
+  toFeed,
+  withCameraDebug,
+  type CheckInput,
+  type LookFeed,
+  type LookSession,
+} from '../domain/lookSession';
+import { capability as detectorCapability, detect as detectLook, isLookDetectorAvailable } from '../../modules/look-detector';
+import { LookLog } from './LookLog';
 
-/** 検出をかける間隔（ミリ秒）。camera-probe.tsx と同じ試作値（NFR2 は実機で調整）。 */
-const DETECTION_INTERVAL_MS = 500;
+/** コマを取る間（ミリ秒）。iOS・Android 同じ（BR3.1）。 */
+const DETECTION_INTERVAL_MS = LOOK_TUNING.detectionIntervalMs;
 
-/** 見分けがこの長さ（ミリ秒）返らなければ、詰まったとみなして次のコマを頼む。 */
-const IN_FLIGHT_TIMEOUT_MS = 5_000;
+/** 見分けがこの長さ（ミリ秒）返らなければ、詰まったとみなして次のコマを頼む（BR3.3）。 */
+const IN_FLIGHT_TIMEOUT_MS = LOOK_TUNING.inFlightTimeoutMs;
 
-export type CameraPermissionState = 'unknown' | 'granted' | 'denied';
-
-/** 箱の番号（+1 retain）。返すのは Swift 側（LookDetector.detect）なので、release は使わない。 */
+/** 箱の番号（+1 retain）。返すのはネイティブ側（detect）なので、release は使わない。 */
 type NativeBuffer = { pointer: { toString(): string } };
 
 type NativeFrame = {
@@ -51,11 +63,17 @@ type NativeFrame = {
   dispose: () => void;
 };
 
+type CameraDeviceFactoryLike = unknown;
+
 type VisionCameraModule = {
   Camera: React.ComponentType<Record<string, unknown>>;
   useCameraDevice: (position: string) => unknown;
-  useFrameOutput: (props: { onFrame: (frame: NativeFrame) => void }) => unknown;
-  VisionCamera?: { requestCameraPermission?: () => Promise<boolean> };
+  useFrameOutput: (props: { onFrame: (frame: NativeFrame) => void; pixelFormat?: string }) => unknown;
+  getCameraDevice?: (factory: CameraDeviceFactoryLike, position: string) => unknown;
+  VisionCamera?: {
+    requestCameraPermission?: () => Promise<boolean>;
+    createDeviceFactory?: () => Promise<CameraDeviceFactoryLike>;
+  };
 };
 
 type ScheduleOnRN = <Args extends unknown[]>(fn: (...args: Args) => void, ...args: Args) => void;
@@ -66,8 +84,8 @@ function loadScheduleOnRN(): ScheduleOnRN | null {
     const mod = require('react-native-worklets');
     if (!mod || typeof mod.scheduleOnRN !== 'function') return null;
     return mod.scheduleOnRN as ScheduleOnRN;
-  } catch (error) {
-    console.warn('[LookDetection] react-native-worklets の scheduleOnRN を読み込めませんでした', error);
+  } catch {
+    LookLog.warn('react-native-worklets を読み込めませんでした');
     return null;
   }
 }
@@ -78,113 +96,83 @@ function loadVisionCameraModule(): VisionCameraModule | null {
     const mod = require('react-native-vision-camera');
     if (!mod || !mod.Camera || typeof mod.useFrameOutput !== 'function') return null;
     return mod as VisionCameraModule;
-  } catch (error) {
-    console.warn('[LookDetection] react-native-vision-camera を読み込めませんでした', error);
+  } catch {
+    LookLog.warn('react-native-vision-camera を読み込めませんでした');
     return null;
   }
 }
 
-export type LookDetectionState = {
-  /** 部品（vision-camera・worklets・ネイティブの LookDetector）が組み込めているか。 */
-  available: boolean;
-  /** カメラの許可の状態。 */
-  permission: CameraPermissionState;
-  /** 許可を聞く（FR3.1）。断られても例外を投げない（FR3.2）。 */
-  requestPermission: () => Promise<void>;
-  /** 最後に見分けの結果を受け取った時刻（ミリ秒）。一度も受け取っていなければ null。 */
-  lastResultAt: number | null;
-  /** 最後の見分け結果。一度も受け取っていなければ null。 */
-  lastFrame: LookDetectionFrame | null;
-  /** この端末で見分けができるか（iOS 17 未満などは false。FR1.2）。不明なら null。 */
-  supported: boolean | null;
-  /** 実機で結線を確かめるための数（確かめ用のビルドで遊び画面の隅に出す）。 */
-  debug: LookDetectionDebug;
-};
+/** 前のカメラがあるか（許可は要らない。W1 の 4）。調べられなければ false。 */
+async function hasFrontCamera(visionCamera: VisionCameraModule): Promise<boolean> {
+  try {
+    const owner = visionCamera.VisionCamera;
+    if (!owner || typeof owner.createDeviceFactory !== 'function' || typeof visionCamera.getCameraDevice !== 'function') return false;
+    // 持ち主から切り離さずに呼ぶ（Nitro の関数は、切り離すとアプリごと落ちる。実機の iPad で確認済み）
+    const factory = await owner.createDeviceFactory();
+    return visionCamera.getCameraDevice(factory, 'front') != null;
+  } catch {
+    return false;
+  }
+}
 
-/** 実機で「どこで止まっているか」を見るための数。映像や顔の値は含まない（NFR1）。 */
-export type LookDetectionDebug = {
-  /** 前のカメラが見つかったか */
-  deviceFound: boolean;
-  /** カメラからコマが届いた数（間引く前） */
-  framesSeen: number;
-  /** 見分けを頼んで、結果が返った数 */
-  detectCount: number;
-  /** 見分けで誤りになった数と、最後の誤りの文 */
-  errorCount: number;
-  lastError: string | null;
-};
-
-const INITIAL_DEBUG: LookDetectionDebug = { deviceFound: false, framesSeen: 0, detectCount: 0, errorCount: 0, lastError: null };
-
-type StatePatch = Partial<Pick<LookDetectionState, 'lastResultAt' | 'lastFrame' | 'supported'>> & { debug?: Partial<LookDetectionDebug> };
-
-const UNAVAILABLE_STATE: LookDetectionState = {
-  available: false,
-  permission: 'denied',
-  requestPermission: async () => undefined,
-  lastResultAt: null,
-  lastFrame: null,
-  supported: null,
-  debug: INITIAL_DEBUG,
+/** 子から使う頼み口（W2）。 */
+export type LookDetectionControls = {
+  /** 許可を聞いて、の頼み。ready になっていれば聞き、checking の間なら覚えて ready になったらすぐ聞く（BR2.6） */
+  requestPermission: () => void;
 };
 
 /**
- * 部品が読み込めたときだけマウントされる内側の部品。vision-camera・worklets の
- * hooks をここで無条件に呼ぶ。許可が得られていなければカメラそのものは起動しない。
+ * 見分けている間（running）だけマウントされる内側の部品。vision-camera・worklets の hooks をここで無条件に呼ぶ。
+ * カメラは、見えない大きさで動かす（遊びの画面に映像を出さない。BR5.2）。確かめ画面だけ、`previewStyle` の大きさで映像を出す。
  */
-function LookDetectionActive({
+function LookCameraRunner({
   visionCamera,
   scheduleOnRN,
-  permission,
-  onState,
+  previewVisible,
+  previewStyle,
+  begin,
+  finishResult,
+  finishError,
+  onCameraDebug,
 }: {
   visionCamera: VisionCameraModule;
   scheduleOnRN: ScheduleOnRN;
-  permission: CameraPermissionState;
-  onState: (state: StatePatch) => void;
+  previewVisible: boolean;
+  previewStyle: StyleProp<ViewStyle> | undefined;
+  begin: () => number | null;
+  finishResult: (seq: number, answer: unknown) => void;
+  finishError: (seq: number, error: unknown) => void;
+  onCameraDebug: (patch: { deviceFound: boolean; framesSeen: number }) => void;
 }) {
   const device = visionCamera.useCameraDevice('front');
-  const ready = permission === 'granted' && device != null;
 
   const lastFrameAt = useSharedValue(0);
   const framesSeen = useSharedValue(0);
   /**
-   * 見分けを頼んでいる最中か（頼んだ時刻。0 なら頼んでいない）。worklet（カメラ側）と
-   * JS スレッドの両方から読み書きするので shared value にする。見分け中は新しいコマの
-   * 箱を取り出さない（取り出した箱は、必ず LookDetector.detect に渡して Swift 側で返す）。
+   * 見分けを頼んでいる最中か（頼んだ時刻。0 なら頼んでいない）。worklet（カメラ側）と JS スレッドの両方から
+   * 読み書きするので shared value にする。見分け中は新しいコマの箱を取り出さない（BR3.2）。
    */
   const inFlightSince = useSharedValue(0);
-  const detectCountRef = useRef(0);
-  const errorCountRef = useRef(0);
-  // onState は毎レンダー新しい参照になりうるので、ref 経由で常に最新のものを呼ぶ
-  // （detectFromFrameRef 自体は worklet から scheduleOnRN 経由で呼ばれる固定の関数）
-  const onStateRef = useRef(onState);
-  onStateRef.current = onState;
+  /** いちばん新しく頼んだ番号。古い頼み（詰まりとみなしたもの）が終わっても、新しい頼みの待ちは解かない */
+  const latestSeqRef = useRef<number | null>(null);
+
+  const handlersRef = useRef({ begin, finishResult, finishError });
+  handlersRef.current = { begin, finishResult, finishError };
 
   /**
-   * 箱の返し方（build 6 の実機で、15 コマほどでカメラが止まったための直し）：
-   * - worklet の中で、frame.getNativeBuffer() で箱の番号（+1 retain）を取り出したら、
-   *   その場で frame.dispose() する。NativeBuffer・Frame そのものは JS スレッドに渡さない
-   *   （渡すと写しになり、release()・dispose() が元の箱に届かなかった）
-   * - 番号の文字列だけを JS スレッドへ渡し、必ず LookDetector.detect に渡す。Swift 側が
-   *   takeRetainedValue で引き取り、検出が終わると返す（呼び出し側は release() しない）
+   * 見分けを頼む（JS スレッド）。箱は取り出した時点で、必ず `detect` に渡す（見分けの部品が 1 回だけ返す。BR3.4）。
+   * 回が終わっていて番号が付かなくても、箱を返すために `detect` は呼ぶ。
    */
   const detectFromFrameRef = useRef(async (pointerString: string, orientation: string, isMirrored: boolean) => {
+    const seq = handlersRef.current.begin();
+    if (seq !== null) latestSeqRef.current = seq;
     try {
-      const result: LookDetectionNativeResult = await detectLook(pointerString, orientation, isMirrored);
-      detectCountRef.current += 1;
-      onStateRef.current({
-        supported: result.supported,
-        lastResultAt: Date.now(),
-        lastFrame: { cat: result.cat, human: result.human },
-        debug: { detectCount: detectCountRef.current },
-      });
+      const answer = await detectLook(pointerString, orientation, isMirrored);
+      if (seq !== null) handlersRef.current.finishResult(seq, answer);
     } catch (error) {
-      console.warn('[LookDetection] LookDetector.detect に失敗しました', error);
-      errorCountRef.current += 1;
-      onStateRef.current({ debug: { errorCount: errorCountRef.current, lastError: String(error) } });
+      if (seq !== null) handlersRef.current.finishError(seq, error);
     } finally {
-      inFlightSince.value = 0;
+      if (seq === null || seq === latestSeqRef.current) inFlightSince.value = 0;
     }
   });
 
@@ -195,15 +183,17 @@ function LookDetectionActive({
     [],
   );
 
+  // Android は、箱を CPU から読める RGB の形にする（R-08 の (a)。既定の 'native' は GPU だけで読めないことがある）。
+  // iOS は今のまま（BR6.2）
   const frameOutput = visionCamera.useFrameOutput({
+    ...(Platform.OS === 'android' ? { pixelFormat: 'rgb' } : {}),
     onFrame(frame: NativeFrame) {
       'worklet';
       framesSeen.value += 1;
       const nowMs = Date.now();
-      // 間引き（DETECTION_INTERVAL_MS）・見分け中・箱のないコマは、箱を取り出さずにすぐ返す。
-      // 見分けが IN_FLIGHT_TIMEOUT_MS 以上返らないときは、詰まったとみなして次を頼む
-      const busy = inFlightSince.value !== 0 && nowMs - inFlightSince.value < IN_FLIGHT_TIMEOUT_MS;
-      if (busy || nowMs - lastFrameAt.value < DETECTION_INTERVAL_MS || !frame.hasNativeBuffer) {
+      // 取らないコマ（500 ms たっていない・見分け中・箱がない）は、箱を取り出さずにすぐ返す。
+      // 見分けが 5 秒以上返らないときは、詰まったとみなして次を頼む（BR3.1〜BR3.3）
+      if (!canTakeFrame(nowMs, lastFrameAt.value, inFlightSince.value, frame.hasNativeBuffer, true, DETECTION_INTERVAL_MS, IN_FLIGHT_TIMEOUT_MS)) {
         frame.dispose();
         return;
       }
@@ -213,109 +203,173 @@ function LookDetectionActive({
       const pointerString = nativeBuffer.pointer.toString();
       const orientation = frame.orientation;
       const isMirrored = frame.isMirrored;
-      // 箱の番号（+1 retain）は Swift 側が引き取るので、ここでは release() しない
+      // 箱の番号（+1 retain）は見分けの部品が引き取るので、ここでは release() しない
       frame.dispose();
       scheduleOnRN(detectOnJS, pointerString, orientation, isMirrored);
     },
   });
 
-  // 結線の確かめ用：前のカメラの有無と、届いたコマ数を 1 秒ごとに知らせる
+  // 確かめ用：前のカメラの有無と、届いたコマ数を 1 秒ごとに知らせる（映像の値は含めない）
   const deviceFound = device != null;
   useEffect(() => {
-    onStateRef.current({ debug: { deviceFound, framesSeen: framesSeen.value } });
-    const timer = setInterval(() => onStateRef.current({ debug: { framesSeen: framesSeen.value } }), 1000);
+    onCameraDebug({ deviceFound, framesSeen: framesSeen.value });
+    const timer = setInterval(() => onCameraDebug({ deviceFound, framesSeen: framesSeen.value }), 1000);
     return () => clearInterval(timer);
-  }, [deviceFound, framesSeen]);
+  }, [deviceFound, framesSeen, onCameraDebug]);
 
-  if (!ready) return null;
-  const CameraPreview = visionCamera.Camera;
-  // プレビューは画面には出さない（遊び画面に映像を出さない。Assumption A4）。
-  // isActive のカメラとして動かすためだけに、見えない位置にレンダーする。
-  return (
-    <CameraPreview
-      style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}
-      isActive
-      device={device}
-      outputs={[frameOutput]}
-    />
-  );
+  if (device == null) return null;
+  const CameraView = visionCamera.Camera;
+  // 遊びの画面は、映像を見えない大きさで動かす（BR5.2）。確かめ画面だけ、映像を出す
+  const style = previewVisible ? previewStyle : { position: 'absolute', width: 1, height: 1, opacity: 0 };
+  return <CameraView style={style} isActive device={device} outputs={[frameOutput]} />;
 }
 
 /**
- * カメラでの見分けを有効にする部品。`enabled` が false の間は、部品の読み込み・
- * 権限確認・フレーム処理のいずれも行わない（カメラを使わない遊び・カメラが使えない
- * 環境でも、今までどおり触って遊べるようにするため。Constraints）。
+ * カメラでの見分けを使う部品。`enabled` が false の間は、部品の読み込み・許可の確認・コマの処理のいずれも行わない
+ * （カメラを使わない遊び・カメラが使えない環境でも、今までどおり触って遊べるようにするため）。
  *
- * 子に状態（`LookDetectionState`）を渡す（render props）。見た目は何も描かない。
+ * 子に `LookFeed` と、許可を頼む口（`controls`）を渡す（render props）。見た目は、映像を出すとき（`previewVisible`）の
+ * カメラのほかは何も描かない。映像は、子の前に並べる（`previewStyle` で大きさを決める）。
  */
 export function LookDetectionHost({
   enabled,
+  previewVisible = false,
+  previewStyle,
   children,
 }: {
   enabled: boolean;
-  children: (state: LookDetectionState) => React.ReactNode;
+  /** true にできるのは確かめ画面だけ（BR5.2） */
+  previewVisible?: boolean;
+  previewStyle?: StyleProp<ViewStyle>;
+  children: (feed: LookFeed, controls: LookDetectionControls) => React.ReactNode;
 }) {
   const visionCamera = useMemo(() => (enabled ? loadVisionCameraModule() : null), [enabled]);
   const scheduleOnRN = useMemo(() => (enabled ? loadScheduleOnRN() : null), [enabled]);
-  const available = enabled && visionCamera !== null && scheduleOnRN !== null && isLookDetectorAvailable();
 
-  const [permission, setPermission] = useState<CameraPermissionState>('unknown');
-  const [lastResultAt, setLastResultAt] = useState<number | null>(null);
-  const [lastFrame, setLastFrame] = useState<LookDetectionFrame | null>(null);
-  const [supported, setSupported] = useState<boolean | null>(null);
-  const [debug, setDebug] = useState<LookDetectionDebug>(INITIAL_DEBUG);
+  const [session, setSession] = useState<LookSession | null>(null);
+  const sessionRef = useRef<LookSession | null>(null);
 
-  // enabled が切り替わったら（通常は遊び1回につき固定）、状態をリセットする
+  /** 決まりの関数で LookSession を更新する。変わらなければ、画面を作り直さない。 */
+  const apply = useCallback((update: (s: LookSession) => LookSession) => {
+    const current = sessionRef.current;
+    if (current === null) return;
+    const next = update(current);
+    if (next === current) return;
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
+
+  // 見分けの回：enabled の間に 1 つ。調べる（W1）・5 秒の見張り・見分けなしの見張り（W4）・終える（W5）
   useEffect(() => {
-    setPermission('unknown');
-    setLastResultAt(null);
-    setLastFrame(null);
-    setSupported(null);
-    setDebug(INITIAL_DEBUG);
-  }, [enabled]);
-
-  const requestPermission = useCallback(async () => {
-    if (!available || !visionCamera) {
-      setPermission('denied');
+    if (!enabled) {
+      sessionRef.current = null;
+      setSession(null);
       return;
     }
-    try {
-      const factory = visionCamera.VisionCamera;
-      if (!factory || typeof factory.requestCameraPermission !== 'function') {
-        setPermission('denied');
-        return;
-      }
-      // factory から切り離さずに呼ぶ（実機の iPad (A16) で EXC_BAD_ACCESS を確認済み。
-      // code-summary.md「実機確認時に人が直した点」参照）
-      const granted: boolean = await factory.requestCameraPermission();
-      setPermission(granted ? 'granted' : 'denied');
-    } catch (error) {
-      console.warn('[LookDetection] カメラの許可の確認に失敗しました', error);
-      setPermission('denied');
-    }
-  }, [available, visionCamera]);
+    const platform: LookPlatform = Platform.OS === 'android' ? 'android' : 'ios';
+    const first = startSession(Date.now(), platform, previewVisible);
+    sessionRef.current = first;
+    setSession(first);
 
-  const onState = useCallback(
-    (patch: StatePatch) => {
-      if (patch.lastResultAt !== undefined) setLastResultAt(patch.lastResultAt);
-      if (patch.lastFrame !== undefined) setLastFrame(patch.lastFrame);
-      if (patch.supported !== undefined) setSupported(patch.supported);
-      const debugPatch = patch.debug;
-      if (debugPatch !== undefined) setDebug((d) => ({ ...d, ...debugPatch }));
-    },
-    [],
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+
+    if (first.status === 'checking') {
+      timers.push(setTimeout(() => apply((s) => onCheckTimeout(s, Date.now())), LOOK_TUNING.checkTimeoutMs));
+      void (async () => {
+        const cameraLibrary = visionCamera !== null && scheduleOnRN !== null;
+        const nativeModule = isLookDetectorAvailable();
+        let native: CheckInput['native'] = null;
+        let frontCamera = false;
+        if (cameraLibrary && nativeModule) {
+          native = await detectorCapability();
+          if (native.ok && visionCamera !== null) frontCamera = await hasFrontCamera(visionCamera);
+        }
+        if (cancelled) return;
+        apply((s) => onCheckResult(s, { cameraLibrary, nativeModule, native, frontCamera }));
+      })();
+    }
+
+    const tick = setInterval(() => apply((s) => onTick(s, Date.now())), LOOK_TUNING.noDetectionCheckMs);
+    return () => {
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      clearInterval(tick);
+      apply(endSession);
+      sessionRef.current = null;
+    };
+  }, [enabled, previewVisible, visionCamera, scheduleOnRN, apply]);
+
+  // 許可の確かめ（W2・SD7）：status が asking になったときに 1 回だけ。聞く呼び出しは、ここ 1 か所
+  const status = session?.status ?? 'off';
+  const startedAt = session?.startedAt ?? null;
+  useEffect(() => {
+    if (status !== 'asking' || visionCamera === null) return;
+    let cancelled = false;
+    void (async () => {
+      let result: 'granted' | 'denied' | 'error';
+      try {
+        const factory = visionCamera.VisionCamera;
+        if (!factory || typeof factory.requestCameraPermission !== 'function') {
+          result = 'error';
+        } else {
+          // factory から切り離さずに呼ぶ（実機の iPad (A16) で EXC_BAD_ACCESS を確認済み）
+          result = (await factory.requestCameraPermission()) ? 'granted' : 'denied';
+        }
+      } catch {
+        LookLog.warn('カメラの許可の確認に失敗しました');
+        result = 'error';
+      }
+      if (cancelled) return;
+      apply((s) => onPermissionResult(s, result));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, startedAt, visionCamera, apply]);
+
+  const controls = useMemo<LookDetectionControls>(() => ({ requestPermission: () => apply(requestPermissionOf) }), [apply]);
+
+  const begin = useCallback((): number | null => {
+    const current = sessionRef.current;
+    if (current === null) return null;
+    const begun = beginDetect(current, Date.now());
+    if (begun.session !== current) {
+      sessionRef.current = begun.session;
+      setSession(begun.session);
+    }
+    return begun.seq;
+  }, []);
+  const finishResult = useCallback(
+    (seq: number, answer: unknown) => apply((s) => onDetectResult(s, Date.now(), seq, answer)),
+    [apply],
+  );
+  const finishError = useCallback(
+    (seq: number, error: unknown) => apply((s) => onDetectError(s, Date.now(), seq, error)),
+    [apply],
+  );
+  const onCameraDebug = useCallback(
+    (patch: { deviceFound: boolean; framesSeen: number }) => apply((s) => withCameraDebug(s, patch)),
+    [apply],
   );
 
-  const state: LookDetectionState = available
-    ? { available, permission, requestPermission, lastResultAt, lastFrame, supported, debug }
-    : UNAVAILABLE_STATE;
+  const feed = useMemo(() => (session === null ? OFF_FEED : toFeed(session)), [session]);
 
   return (
     <>
-      {available && visionCamera !== null && scheduleOnRN !== null && permission === 'granted' ? (
-        <LookDetectionActive visionCamera={visionCamera} scheduleOnRN={scheduleOnRN} permission={permission} onState={onState} />
+      {session !== null && session.status === 'running' && visionCamera !== null && scheduleOnRN !== null ? (
+        <LookCameraRunner
+          visionCamera={visionCamera}
+          scheduleOnRN={scheduleOnRN}
+          previewVisible={session.previewVisible}
+          previewStyle={previewStyle}
+          begin={begin}
+          finishResult={finishResult}
+          finishError={finishError}
+          onCameraDebug={onCameraDebug}
+        />
       ) : null}
-      {children(state)}
+      {children(feed, controls)}
     </>
   );
 }

@@ -1,0 +1,46 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.nekoui.lookdetector'
+version = '1.0.0'
+
+// U4（カメラの見分け）の Android の中身。
+// 入れてよい部品は、`construction/u4-look-detection/code-generation/parts-records.md`（部品の記録票）に
+// 載ったものだけ（SD9）。取ってくる形の部品・落ちた知らせ・集計の部品は入れない（NFR1.5・NFR11.1）。
+android {
+  namespace "dev.nekoui.lookdetector"
+
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+    externalNativeBuild {
+      cmake {
+        // 自分の C++ は、JNI と NDK の C の部品だけを使う。STL は使わない。
+        // 16 KB のページの大きさの端末で動くようにする（G4）：vision-camera と同じ指定
+        arguments "-DANDROID_STL=none", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+      }
+    }
+  }
+
+  // アプリ本体の Android 側と同じ NDK（今は 27.1.12297006）
+  if (rootProject.ext.has("ndkVersion")) {
+    ndkVersion rootProject.ext.get("ndkVersion")
+  } else {
+    ndkVersion "27.1.12297006"
+  }
+
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+    }
+  }
+}
+
+dependencies {
+  // 人間の顔と向き（TD4）。アプリに入れる形（Google Play 開発者サービスから取ってくる形は使わない）
+  implementation "com.google.mlkit:face-detection:16.1.7"
+  // ネコが映っているか（TD6。第 2 の案を本人が選んだ。MediaPipe は入れない：parts-records.md の 4 節）
+  implementation "com.google.mlkit:image-labeling:17.0.9"
+}
