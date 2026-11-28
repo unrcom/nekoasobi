@@ -87,6 +87,7 @@ export async function detect(pointerString: string, orientation: string, isMirro
   const native = loadNativeModule();
   if (native === null) throw new LookDetectorError('detector_failed');
   let raw: unknown;
+  const startedAt = Date.now();
   try {
     raw = await native.detect(pointerString, orientation, isMirrored);
   } catch (error) {
@@ -94,7 +95,9 @@ export async function detect(pointerString: string, orientation: string, isMirro
   }
   const answer = readAnswer(raw);
   if (answer === null) throw new LookDetectorError('bad_answer');
-  return answer;
+  // かかった時間：ネイティブが測って返したもの（Android。顔とネコの合計）を使う。返さないとき（iOS）は、
+  // 頼んでから返るまでを JS の側で測る（確かめ用。NFR2.5）
+  return answer.ms !== null ? answer : { ...answer, ms: Math.max(0, Date.now() - startedAt) };
 }
 
 /**

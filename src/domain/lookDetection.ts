@@ -93,6 +93,19 @@ export const LOOK_TUNING: LookTuning = {
   androidCatInputLongSide: 640,
 };
 
+/**
+ * カメラの流す量を軽くする設定（ビルド 25。Android の遊びで、使わないコマまで 30 コマ・720p で流れて、
+ * カメラの部品と描く側が重なって固まるのを、減らすため）。見分けは 0.5 秒に 1 回（2 コマ／秒）なので、
+ * 1 秒に 10 コマ・480×640（ネコの見分けの入力の長辺 640 と同じ）で足りる。
+ * 元（ビルド 24 まで）の流し方に戻すときは `enabled` を false にする（すると、コマ数も大きさも既定のまま）。
+ * iOS には掛けない（iOS は今のまま）。
+ */
+export const LOOK_CAMERA_LIGHT = Object.freeze({
+  enabled: true,
+  fps: 10,
+  targetResolution: Object.freeze({ width: 480, height: 640 }),
+});
+
 /** 見分けの結果が来なくなってから「見分けなし」とするまでの長さ（BR1.4）。 */
 export const LOOK_DETECTION_TIMEOUT_MS = LOOK_TUNING.noDetectionAfterMs;
 
@@ -381,4 +394,16 @@ export function trackRuns(prev: RunTracker, observation: LookObservation | null,
     cat: advanceSubject(prev.cat, observation === null ? 'none' : observation.cat, now),
     human: advanceSubject(prev.human, observation === null ? 'none' : observation.human, now),
   };
+}
+
+/** 見分けにかかった時間の、まとめ（確かめ用。NFR2.5）。 */
+export type DurationSummary = Readonly<{ count: number; medianMs: number | null; maxMs: number | null }>;
+
+/** 時間（ミリ秒）の一覧から、数・中央値・最長を出す。空なら中央値も最長も null。 */
+export function summarizeDurations(values: readonly number[]): DurationSummary {
+  if (values.length === 0) return { count: 0, medianMs: null, maxMs: null };
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return { count: sorted.length, medianMs: Math.round(median), maxMs: sorted[sorted.length - 1] };
 }

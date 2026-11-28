@@ -147,7 +147,13 @@ function enterFromEdge(state: BirdState, field: Field, now: number, rand: Rand, 
 /** 次の 1 回の跳ねを始める。歩いていて端に着きそうなら、向きを変えて画面の中へ戻る（FR2.4）。 */
 function beginHop(state: BirdState, field: Field, now: number, rand: Rand, m: BirdMotion, timeScale: number): void {
   'worklet';
-  if (!state.entering) state.heading += (rand() - 0.5) * 2 * m.wander;
+  if (state.entering) {
+    // 入ってくる間は、跳ねるたびに、画面の真ん中へ向きを合わせる。入るときの傾き（enterFromEdge の tilt）で外へ
+    // 向いてしまっても、必ず中へ入れる（入りきらずに画面の外を歩き続け、二度と戻らなくなる誤りの直し。2026-11-28）
+    state.heading = Math.atan2(field.height / 2 - state.y, field.width / 2 - state.x);
+  } else {
+    state.heading += (rand() - 0.5) * 2 * m.wander;
+  }
   let dx = Math.cos(state.heading) * m.hopLength;
   let dy = Math.sin(state.heading) * m.hopLength;
   if (!state.entering) {

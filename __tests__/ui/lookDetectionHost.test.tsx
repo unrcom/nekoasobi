@@ -130,6 +130,34 @@ describe('LookDetectionHost：部品がない・許可（BR2.1〜BR2.6・SD7）'
   });
 });
 
+describe('LookDetectionHost：画面が開いた直後の頼み', () => {
+  it('回ができる前（子の効果が先に動く）に頼まれた許可も、捨てずに、ready になったらすぐ聞く', async () => {
+    const probe: { current: Probe | null } = { current: null };
+    function AskOnMount() {
+      return (
+        <LookDetectionHost enabled>
+          {(feed, controls) => {
+            probe.current = { feed, controls };
+            return <RequestOnMount controls={controls} />;
+          }}
+        </LookDetectionHost>
+      );
+    }
+    function RequestOnMount({ controls }: { controls: LookDetectionControls }) {
+      React.useEffect(() => {
+        controls.requestPermission();
+      }, [controls]);
+      return null;
+    }
+    await act(async () => {
+      await render(<AskOnMount />);
+    });
+    await settle();
+    expect(mockRequestPermission).toHaveBeenCalledTimes(1);
+    expect(probe.current?.feed.status).toBe('running');
+  });
+});
+
 describe('LookDetectionHost：映像（BR5.2）', () => {
   async function runWith(previewVisible: boolean) {
     const { probe } = await renderHost({ previewVisible });

@@ -57,7 +57,8 @@ class LookDetectorModule : Module() {
             cat.load()
             promise.resolve(mapOf("ok" to true, "platform" to "android"))
         } catch (e: Throwable) {
-            LookLog.d("detector_load_failed reason=${e.javaClass.simpleName}")
+            // 誤りの種類の名前（クラスの名前）だけ、release でも 1 行出す（部品の誤りの文は出さない。SD3・SD4）
+            LookLog.error("detector_load_failed class=${e.javaClass.simpleName}")
             promise.resolve(mapOf("ok" to false, "reason" to "detector_load_failed"))
         }
     }

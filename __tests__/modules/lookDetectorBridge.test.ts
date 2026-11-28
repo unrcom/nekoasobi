@@ -44,6 +44,16 @@ describe('橋：モジュールがあるとき', () => {
     expect(native.detect).toHaveBeenCalledWith('123', 'down', true);
   });
 
+  it('ネイティブが時間を返さないとき（iOS）は、JS の側で測った時間を入れる。返すとき（Android）は、そちらを使う', async () => {
+    const noMs = { cat: { present: false, looking: 'no' }, human: { present: false, looking: 'no' } };
+    withNative({ detect: jest.fn().mockResolvedValue(noMs) });
+    const measured = await detect('1', 'up', false);
+    expect(measured.ms).not.toBeNull();
+    expect(measured.ms).toBeGreaterThanOrEqual(0);
+    withNative({ detect: jest.fn().mockResolvedValue({ ...noMs, ms: 321 }) });
+    expect((await detect('1', 'up', false)).ms).toBe(321);
+  });
+
   it('余分な項目（点数・位置など）つきの答えは、橋の外に出ない', async () => {
     const raw = {
       cat: { present: true, looking: 'unknown', score: 0.93, box: [1, 2, 3, 4] },

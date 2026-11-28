@@ -23,7 +23,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
-import { LOOK_TUNING, type LookPlatform } from '../domain/lookDetection';
+import { LOOK_CAMERA_LIGHT, LOOK_TUNING, type LookPlatform } from '../domain/lookDetection';
 import {
   OFF_FEED,
   beginDetect,
@@ -185,8 +185,11 @@ function LookCameraRunner({
 
   // Android は、箱を CPU から読める RGB の形にする（R-08 の (a)。既定の 'native' は GPU だけで読めないことがある）。
   // iOS は今のまま（BR6.2）
+  // Android は、コマの流れも軽くする（LOOK_CAMERA_LIGHT。見分けは 0.5 秒に 1 回なので、10 コマ／秒・480×640 で足りる）
+  const lightCamera = Platform.OS === 'android' && LOOK_CAMERA_LIGHT.enabled;
   const frameOutput = visionCamera.useFrameOutput({
     ...(Platform.OS === 'android' ? { pixelFormat: 'rgb' } : {}),
+    ...(lightCamera ? { targetResolution: LOOK_CAMERA_LIGHT.targetResolution } : {}),
     onFrame(frame: NativeFrame) {
       'worklet';
       framesSeen.value += 1;
@@ -221,8 +224,15 @@ function LookCameraRunner({
   const CameraView = visionCamera.Camera;
   // 遊びの画面は、映像を見えない大きさで動かす（BR5.2）。確かめ画面だけ、映像を出す
   const style = previewVisible ? previewStyle : { position: 'absolute', width: 1, height: 1, opacity: 0 };
-  return <CameraView style={style} isActive device={device} outputs={[frameOutput]} />;
+  return lightCamera ? (
+    <CameraView style={style} isActive device={device} outputs={[frameOutput]} constraints={LIGHT_CONSTRAINTS} />
+  ) : (
+    <CameraView style={style} isActive device={device} outputs={[frameOutput]} />
+  );
 }
+
+/** カメラのコマ数の条件。毎回同じ物を渡す（作り直しを避ける）。 */
+const LIGHT_CONSTRAINTS = [{ fps: LOOK_CAMERA_LIGHT.fps }];
 
 /**
  * カメラでの見分けを使う部品。`enabled` が false の間は、部品の読み込み・許可の確認・コマの処理のいずれも行わない
@@ -248,6 +258,11 @@ export function LookDetectionHost({
 
   const [session, setSession] = useState<LookSession | null>(null);
   const sessionRef = useRef<LookSession | null>(null);
+  /**
+   * 回ができる前に来た「許可を聞いて」の頼み。子の効果は、この部品の効果より先に動くので、画面が開いた直後の頼みは、
+   * 回がまだない時点で来る。覚えておいて、回を作ったらすぐ渡す（捨てると、許可を聞かないまま ready で止まる。BR2.6）
+   */
+  const pendingPermissionRef = useRef(false);
 
   /** 決まりの関数で LookSession を更新する。変わらなければ、画面を作り直さない。 */
   const apply = useCallback((update: (s: LookSession) => LookSession) => {
@@ -267,7 +282,9 @@ export function LookDetectionHost({
       return;
     }
     const platform: LookPlatform = Platform.OS === 'android' ? 'android' : 'ios';
-    const first = startSession(Date.now(), platform, previewVisible);
+    const started = startSession(Date.now(), platform, previewVisible);
+    const first = pendingPermissionRef.current ? requestPermissionOf(started) : started;
+    pendingPermissionRef.current = false;
     sessionRef.current = first;
     setSession(first);
 
@@ -328,7 +345,18 @@ export function LookDetectionHost({
     };
   }, [status, startedAt, visionCamera, apply]);
 
-  const controls = useMemo<LookDetectionControls>(() => ({ requestPermission: () => apply(requestPermissionOf) }), [apply]);
+  const controls = useMemo<LookDetectionControls>(
+    () => ({
+      requestPermission: () => {
+        if (sessionRef.current === null) {
+          pendingPermissionRef.current = true;
+          return;
+        }
+        apply(requestPermissionOf);
+      },
+    }),
+    [apply],
+  );
 
   const begin = useCallback((): number | null => {
     const current = sessionRef.current;

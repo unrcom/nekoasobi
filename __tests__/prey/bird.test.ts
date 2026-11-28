@@ -166,6 +166,27 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
     expect(['hop', 'rest']).toContain(state.mode);
   });
 
+  it.each([
+    ['tablet', tablet],
+    ['phone', phone],
+    ['landscape phone', { width: 800, height: 400 }],
+  ])('never gets lost outside the screen while coming in: 2000 entrances all end up inside (%s)', (_name, field) => {
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    let lost = 0;
+    for (let n = 0; n < 2000; n += 1) {
+      const state = bird.create({ field, isTablet: false, scale: BIRD_SIZE.phone, now: 0, rand });
+      bird.appear(state, field, 0, rand);
+      for (let t = 0; t < 40_000; t += STEP_MS) bird.step(state, field, t + STEP_MS, STEP_MS / 1000, rand);
+      const outside = state.x < 0 || state.x > field.width || state.y < 0 || state.y > field.height;
+      if (outside || state.entering) lost += 1;
+    }
+    expect(lost).toBe(0);
+  });
+
   it('comes in from an edge when the world tells it to appear (BR1.6)', () => {
     const state = bird.create({ field: tablet, isTablet: true, scale: 1.6, now: 0, rand: middle });
     expect(bird.isVisible(state)).toBe(false);

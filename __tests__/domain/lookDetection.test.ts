@@ -1,11 +1,14 @@
 import {
   EMPTY_RUN_TRACKER,
+  LOOK_CAMERA_LIGHT,
   LOOK_DETECTION_TIMEOUT_MS,
+  LOOK_TUNING,
   LOOK_ERROR_CODES,
   capabilityFor,
   isLookDetectionStale,
   lookDetectionStateOf,
   nextObservedAt,
+  summarizeDurations,
   observationOrNull,
   subjectLookState,
   toLookErrorCode,
@@ -273,5 +276,36 @@ describe('trackRuns（表示の続き。確かめ用）', () => {
   it('まだ 1 回も数えていない状態では、状態は null', () => {
     expect(EMPTY_RUN_TRACKER.cat.state).toBeNull();
     expect(EMPTY_RUN_TRACKER.cat.switches).toBe(0);
+  });
+});
+
+describe('summarizeDurations（確かめ用。NFR2.5）', () => {
+  it('空なら、数 0・中央値と最長は null', () => {
+    expect(summarizeDurations([])).toEqual({ count: 0, medianMs: null, maxMs: null });
+  });
+
+  it('奇数個は真ん中、偶数個は真ん中 2 つの平均（四捨五入）を中央値にし、最長も返す', () => {
+    expect(summarizeDurations([300, 100, 200])).toEqual({ count: 3, medianMs: 200, maxMs: 300 });
+    expect(summarizeDurations([100, 201, 400, 50])).toEqual({ count: 4, medianMs: 151, maxMs: 400 });
+  });
+
+  it('元の一覧を並べかえない', () => {
+    const values = [3, 1, 2];
+    summarizeDurations(values);
+    expect(values).toEqual([3, 1, 2]);
+  });
+});
+
+describe('LOOK_CAMERA_LIGHT（カメラの流れを軽くする設定。ビルド 25）', () => {
+  it('見分けの間隔（0.5 秒に 1 回）より細かく流れ、かつ 30 コマ／秒よりずっと少ない', () => {
+    const detectionsPerSec = 1000 / LOOK_TUNING.detectionIntervalMs;
+    expect(LOOK_CAMERA_LIGHT.fps).toBeGreaterThanOrEqual(detectionsPerSec * 2);
+    expect(LOOK_CAMERA_LIGHT.fps).toBeLessThanOrEqual(15);
+  });
+
+  it('大きさの長辺は、ネコの見分けの入力の長辺（640）と同じ。顔の見分けに足りる 480 以上', () => {
+    const { width, height } = LOOK_CAMERA_LIGHT.targetResolution;
+    expect(Math.max(width, height)).toBe(LOOK_TUNING.androidCatInputLongSide);
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(480);
   });
 });

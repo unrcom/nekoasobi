@@ -20,7 +20,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { EMPTY_RUN_TRACKER, trackRuns, type RunState, type RunTracker, type SubjectRuns } from '../src/domain/lookDetection';
+import { EMPTY_RUN_TRACKER, summarizeDurations, trackRuns, type RunState, type RunTracker, type SubjectRuns } from '../src/domain/lookDetection';
 import type { LookFeed } from '../src/domain/lookSession';
 import { LookDetectionHost, type LookDetectionControls } from '../src/ui/LookDetection';
 import { LOOK_STATE_LABEL, LOOK_STATUS_LABEL, NO_DETECTION_LABEL, labelOfLook } from '../src/ui/lookLabels';
@@ -72,6 +72,16 @@ function ProbeBody({ feed, controls }: { feed: LookFeed; controls: LookDetection
     return () => clearInterval(timer);
   }, [running, feed.observation]);
 
+  // かかった時間の、直近 200 回の中央値と最長（確かめ用。NFR2.5）。見分けた数が増えるたびに 1 つ足す
+  const [durations, setDurations] = useState<number[]>([]);
+  const lastMs = feed.debug.lastDetectMs;
+  const detectCount = feed.debug.detectCount;
+  useEffect(() => {
+    if (lastMs === null || detectCount === 0) return;
+    setDurations((prev) => [...prev.slice(-199), lastMs]);
+  }, [detectCount, lastMs]);
+  const durationSummary = summarizeDurations(durations);
+
   const obs = running ? feed.observation : null;
   const d = feed.debug;
 
@@ -98,6 +108,10 @@ function ProbeBody({ feed, controls }: { feed: LookFeed; controls: LookDetection
       <Text style={styles.fallbackText} testID="camera-probe-counts">
         前のカメラ {d.deviceFound ? 'あり' : 'なし'} ／ コマ {d.framesSeen} ／ 見分けた数 {d.detectCount} ／ 誤り {d.errorCount} ／ 捨てた {d.lateResultCount} ／ かかった時間{' '}
         {d.lastDetectMs === null ? '-' : `${d.lastDetectMs} ms`}
+      </Text>
+      <Text style={styles.fallbackText} testID="camera-probe-durations">
+        かかった時間（直近 {durationSummary.count} 回）：中央値 {durationSummary.medianMs === null ? '-' : `${durationSummary.medianMs} ms`} ／ 最長{' '}
+        {durationSummary.maxMs === null ? '-' : `${durationSummary.maxMs} ms`}
       </Text>
       <View style={styles.resultRow}>
         <View style={styles.resultCard}>
