@@ -13,6 +13,10 @@ import type { BallState } from '../../src/prey/behaviors/ball';
 import type { DrawContext } from '../../src/prey/types';
 
 describe('T-N7: 表 NOTE_LABELS が正しい', () => {
+  it('T-N7: 種類の数 × 8 が、警告の入れ物の 64 個に収まる。9 種類目を足すと、その種類の範囲の外の値は黙って捨てられる（レビュー R-06）', () => {
+    expect(PREY_KIND_IDS.length * NOTE_VALUE_NAMES.length).toBeLessThanOrEqual(64);
+  });
+
   it('T-N7: 56 個すべての文が、<種類の id>.<値の名前> で始まる。種類の id は PreyCatalog の定義から引いた値と同じ', () => {
     expect(NOTE_LABELS).toHaveLength(7 * 8);
     expect(NOTE_LABELS.length).toBeLessThanOrEqual(64);

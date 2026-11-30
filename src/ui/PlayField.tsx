@@ -114,6 +114,7 @@ export function PlayField({
   useEffect(() => {
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;
     // 滑らかさの測り（B4。NFR2.5・U2-LD6）：確かめ用の表示がオンで、測りの条件が入っているときだけ、その条件を渡す。ふだんは null で、設定のとおり
+    // showDebug は、この世界を作るときの値だけを使う（依存の並びには入れない。確かめ用の表示は、ホーム画面で切り替えてから遊びを始める。U8 が作りかえるときに見直す）
     const condition = showDebug ? MEASURE_CONDITION : null;
     const specs = condition !== null ? measureSpecs(condition) : specsOfCounts(countsRef.current);
     if (condition !== null) console.log(measureLine(specs)); // 世界が受け取った値を 1 回だけ出す

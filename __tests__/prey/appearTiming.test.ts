@@ -243,6 +243,29 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
     expect(b.isVisible(state)).toBe(false);
     expect(b.isOnScreen(state, tablet)).toBe(false);
   });
+
+  // 実際に配る形（紐＝dash・しっぽ＝peek・ネズミ＝peek＋dash の部品をかぶせた動き）を、世界を通して見る（レビュー R-04）
+  it.each(['string', 'tail', 'mouse'])('BR1.2: a %s with its modifiers is out of the screen when the world sees it done, and it comes back', (kindId) => {
+    const rand = seeded(23);
+    const w = createWorld({ specs: [spec(kindId, 0, 0)], field: tablet, isTablet: true, now: 0, rand });
+    const a = w.agents[0];
+    let prev = a.phase;
+    let appeared = 0;
+    let left = 0;
+    let now = 0;
+    for (let i = 0; i < 60 * 150; i += 1) {
+      now += STEP_MS;
+      stepWorld(w, tablet, now, rand);
+      if (prev === 'waiting' && a.phase === 'out') appeared += 1;
+      if (prev === 'out' && a.phase === 'waiting') {
+        left += 1;
+        expect(PREY_BEHAVIORS[kindId].isOnScreen(a.state, tablet)).toBe(false); // 世界が「出きった」と見たとき、体ごと外にいる
+      }
+      prev = a.phase;
+    }
+    expect(appeared).toBeGreaterThanOrEqual(1);
+    expect(left).toBeGreaterThanOrEqual(1);
+  });
 });
 
 /** 種類の初めの間とばらつき（秒）。 */

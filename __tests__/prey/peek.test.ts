@@ -269,7 +269,8 @@ describe('BR4.8: 1 回の隠れて顔を出す間の長さには上限がある'
         now += STEP_MS;
         if (r.m.step(r.s, FIELD, now, dt, rand, size, FULL).done) end = now;
       }
-      worst = Math.max(worst, (end - 1000) / 1000);
+      // 38 秒の間に出きらないときは、無限に長いとして数える（上の線のテストが落ちる。終わらない誤りを見逃さない。レビュー R-01）
+      worst = Math.max(worst, end < 0 ? Number.POSITIVE_INFINITY : (end - 1000) / 1000);
     }
     return worst;
   }
@@ -281,8 +282,11 @@ describe('BR4.8: 1 回の隠れて顔を出す間の長さには上限がある'
     expect(worst).toBeLessThanOrEqual(15.2);
   });
 
-  test('速さ 0.5 倍・大きさ 2 倍でも 20 秒以下', () => {
-    expect(longest(2, DT * 0.5)).toBeLessThanOrEqual(20);
+  test('速さ 0.5 倍・大きさ 2 倍でも 20 秒以下（終わること。倍率 1 より長いこと）', () => {
+    const worst = longest(2, DT * 0.5);
+    expect(Number.isFinite(worst)).toBe(true);
+    expect(worst).toBeGreaterThan(15);
+    expect(worst).toBeLessThanOrEqual(20);
   });
 
   test('隠れている間も、世界から見ると out のまま（出きったは最後の 1 回だけ。隠れ始めたときと出てきたときに来ない）', () => {
