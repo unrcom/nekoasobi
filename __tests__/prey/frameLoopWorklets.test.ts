@@ -28,6 +28,14 @@ import {
   visibleRectOf,
 } from '../../src/prey/engine/world';
 import { PREY_KINDS } from '../../src/prey/kinds';
+import { ballBehavior, ballStillPose } from '../../src/prey/behaviors/ball';
+import { dashModifier } from '../../src/prey/behaviors/dash';
+import { kedamaBehavior, kedamaStillPose } from '../../src/prey/behaviors/kedama';
+import * as peekGeometry from '../../src/prey/behaviors/peekGeometry';
+import * as safe from '../../src/prey/behaviors/safe';
+import { releaseTraveler } from '../../src/prey/behaviors/toyMotion';
+import { previewKindLabel } from '../../src/prey/engine/world';
+import { HAIR_COS, HAIR_SIN } from '../../src/prey/render/kedama';
 
 type Fn = (...args: never[]) => unknown;
 
@@ -100,5 +108,72 @@ describe('N-h: T-S5: 新しい操作と守りの小道具は worklet', () => {
       expect(isWorklet(kind.render as unknown as Fn)).toBe(true);
       expect(isWorklet(kind.stillPose as unknown as Fn)).toBe(true);
     }
+  });
+});
+
+// U2（T-N13・BR3.8・U2-SD10）：ボール・けだま・2 つの部品・守りの小道具・端の計算・元の動きに足した働きも、UI スレッドで毎コマ呼ぶので worklet
+describe('T-N13: U2 の毎コマの関数は worklet（持ち物を数え上げて見張る）', () => {
+  const fns = (mod: Record<string, unknown>): Record<string, Fn> =>
+    Object.fromEntries(Object.entries(mod).filter(([, v]) => typeof v === 'function')) as Record<string, Fn>;
+
+  it.each(Object.keys(fns(safe)))('T-N13: 守りの小道具 %s は worklet', (name) => {
+    expect(isWorklet(fns(safe)[name])).toBe(true);
+  });
+
+  it.each(Object.keys(fns(peekGeometry)))('T-N13: 端の計算 %s は worklet', (name) => {
+    expect(isWorklet(fns(peekGeometry)[name])).toBe(true);
+  });
+
+  it('T-N13: ボールとけだまの動きの操作・止まった形・部品の timeOffset・世界とトイの足しの関数は worklet', () => {
+    const extra: Record<string, Fn> = {
+      ballStillPose: ballStillPose as unknown as Fn,
+      kedamaStillPose: kedamaStillPose as unknown as Fn,
+      dashTimeOffset: dashModifier.timeOffset as unknown as Fn,
+      releaseTraveler: releaseTraveler as unknown as Fn,
+      previewKindLabel: previewKindLabel as unknown as Fn,
+    };
+    for (const [name, fn] of Object.entries(extra)) expect([name, isWorklet(fn)]).toEqual([name, true]);
+    for (const behavior of [ballBehavior, kedamaBehavior] as unknown as Record<string, unknown>[]) {
+      for (const [name, fn] of Object.entries(behavior)) {
+        if (typeof fn === 'function') expect([name, isWorklet(fn as Fn)]).toEqual([name, true]);
+      }
+    }
+  });
+
+  it('T-N13: 元の動きに足した働き（roaming・stopPoint・bodyAnchor・peekDepth・placePeek・release）も worklet', () => {
+    const extras = ['roaming', 'stopPoint', 'bodyAnchor', 'peekDepth', 'placePeek', 'release'];
+    let seen = 0;
+    for (const kind of PREY_KINDS) {
+      const base = kind.baseMotion as unknown as Record<string, unknown>;
+      for (const name of extras) {
+        if (typeof base[name] !== 'function') continue;
+        seen += 1;
+        expect([kind.id, name, isWorklet(base[name] as Fn)]).toEqual([kind.id, name, true]);
+      }
+    }
+    expect(seen).toBe(2 + 4 + 6 + 2 + 6); // 紐 2・しっぽ 4・ネズミ 6・ボール 2・けだま 6
+  });
+
+  it('T-N13: かぶせた動きの各操作（部品の中身）も worklet。部品をかぶせた種類すべてで見る', () => {
+    for (const kind of PREY_KINDS) {
+      if (kind.modifiers.length === 0) continue;
+      for (const name of ['create', 'appear', 'step', 'startle', 'isOnScreen', 'isVisible', 'touchArea', 'distanceTo', 'hitRadius']) {
+        expect([kind.id, name, isWorklet((kind.motion as unknown as Record<string, Fn>)[name])]).toEqual([kind.id, name, true]);
+      }
+    }
+  });
+
+  it('T-N13: けだまの毛の向きの表は、読み込んだときに 1 回だけ作った 12 組の数', () => {
+    expect(HAIR_COS).toHaveLength(12);
+    expect(HAIR_SIN).toHaveLength(12);
+    for (let i = 0; i < 12; i += 1) expect(Math.hypot(HAIR_COS[i], HAIR_SIN[i])).toBeCloseTo(1, 9);
+  });
+
+  it('T-N13: 印のない関数を 1 つ入れると、見張りが見つける（偽の持ち物）', () => {
+    const fake: Record<string, Fn> = { ...fns(safe), plain: (() => 1) as unknown as Fn };
+    const missing = Object.entries(fake)
+      .filter(([, fn]) => !isWorklet(fn))
+      .map(([name]) => name);
+    expect(missing).toEqual(['plain']);
   });
 });

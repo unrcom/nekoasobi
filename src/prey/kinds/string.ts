@@ -3,12 +3,15 @@ import { strandBehavior, strandStillPose, type ToyAgentState } from '../behavior
 import { MOTION } from '../behaviors/toyMotion';
 import { drawStrand } from '../render/strand';
 import { definePreyKind } from './define';
+import { dashUse } from './modifierUses';
 
 export const stringKind = definePreyKind<ToyAgentState>({
   id: 'string',
   name: '紐',
   baseMotion: strandBehavior('string'),
   baseRender: drawStrand,
+  // BR6.3：止まってから急に走り出す（見込み 0.6・初めの待ち 0.2〜0.5 秒・次の待ち 3〜6 秒）。note の土台は 並び 0 × 8
+  modifiers: [dashUse(0, 0.6, [0.2, 0.5], [3, 6])],
   stillPose: strandStillPose('string'),
   sounds: {
     // 画面に入ってきて見えたとき

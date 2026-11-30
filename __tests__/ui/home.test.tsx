@@ -78,7 +78,7 @@ describe('S2 ホーム', () => {
         idleSeconds: 120,
         soundOn: false,
         background: 'light',
-        preyCounts: { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1 },
+        preyCounts: { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1, ball: 0, kedama: 0 },
         lookGraceSeconds: 60,
         boredSeconds: 10,
         playCapMinutes: 5,
@@ -102,7 +102,7 @@ describe('S2 ホーム', () => {
     await fireEvent.press(screen.getByTestId('settings-prey-mouse-plus'));
 
     await waitFor(async () =>
-      expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 1, tail: 1, teaser: 1, mouse: 2, bird: 0 }),
+      expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 1, tail: 1, teaser: 1, mouse: 2, bird: 0, ball: 0, kedama: 0 }),
     );
     expect(screen.getByTestId('settings-prey-total')).toHaveTextContent('獲物の数（合計 5匹、50匹まで）');
   });
@@ -118,7 +118,7 @@ describe('S2 ホーム', () => {
 
     await fireEvent.press(screen.getByTestId('settings-prey-preset-each10'));
     await waitFor(async () =>
-      expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10 }),
+      expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10, ball: 0, kedama: 0 }),
     );
     expect(screen.getByTestId('settings-prey-total')).toHaveTextContent(/合計 50匹/);
     for (const kind of ['string', 'tail', 'teaser', 'mouse', 'bird']) {

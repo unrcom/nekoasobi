@@ -8,6 +8,9 @@ import { copyWorldLikeUi } from '../helpers/copyWorldLikeUi';
 import { installNotesProbe, probeControl } from '../helpers/notesProbe';
 import { specsOf } from '../helpers/preyCounts';
 
+/** 警告の 1 行の文（表 NOTE_LABELS の文 ＋ 受け取った値） */
+const noted = (code: number, got: string): string => `${NOTE_LABELS[code]} 受け取った値=${got}`;
+
 const tablet = { width: 1024, height: 768 };
 const half = () => 0.5;
 
@@ -149,7 +152,7 @@ describe('警告の受け渡し N1〜N6 (NFR2.9, NFR11.2)', () => {
     noteOnce(w.warned!.notes, 4, 8);
     operation(w);
     expect(w.warned!.notes.count).toBe(0);
-    expect(warn.mock.calls.map((c) => c[0])).toEqual(['note#4 受け取った値=8']);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([noted(4, '8')]);
   });
 
   it('N-e: setPreviewScales also binds first and drains at the end, and a probe kind that calls noteOnce in step prints one line at the end of that step', () => {
@@ -159,7 +162,7 @@ describe('警告の受け渡し N1〜N6 (NFR2.9, NFR11.2)', () => {
     noteOnce(w.warned!.notes, 6, 1);
     setPreviewScales(w, 'notes-probe', 1, 1);
     expect(w.warned!.notes.count).toBe(0);
-    expect(warn.mock.calls.map((c) => c[0])).toEqual(['note#6 受け取った値=1']);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([noted(6, '1')]);
     warn.mockClear();
 
     // 試しの種類が、動きの操作の中で noteOnce を呼ぶと、操作の終わりに、console.warn が 1 回出て、count が 0 に戻る
@@ -169,13 +172,13 @@ describe('警告の受け渡し N1〜N6 (NFR2.9, NFR11.2)', () => {
     probeControl.got = Number.NaN;
     warn.mockClear();
     stepWorld(play, tablet, 16, half); // 出る（appear）。ここで 1 回記録
-    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith('note#11'))).toHaveLength(1);
+    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith(NOTE_LABELS[11]))).toHaveLength(1);
     expect(play.warned!.notes.count).toBe(0);
     stepWorld(play, tablet, 32, half); // 同じ code は、もう出さない
-    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith('note#11'))).toHaveLength(1);
+    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith(NOTE_LABELS[11]))).toHaveLength(1);
     probeControl.code = 12;
     stepWorld(play, tablet, 48, half); // 別の code は、1 回出る
-    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith('note#12'))).toHaveLength(1);
+    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith(NOTE_LABELS[12]))).toHaveLength(1);
   });
 
   it('N-f: NOTE_LABELS has at most 64 names, the text is `${NOTE_LABELS[code]} 受け取った値=${show(got)}`, and odd values do not throw', () => {
@@ -194,7 +197,7 @@ describe('警告の受け渡し N1〜N6 (NFR2.9, NFR11.2)', () => {
     expect(warn.mock.calls.map((c) => c[0])).toEqual([
       'first 受け取った値=NaN',
       'second 受け取った値=Infinity',
-      'note#3 受け取った値=function',
+      'note#3 受け取った値=function', // 渡した表（3 つ）にない code は note#<code>
       'note#4 受け取った値=symbol',
     ]);
   });

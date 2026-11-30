@@ -39,7 +39,7 @@ function seeded(seed = 11): () => number {
 describe('関節のある小鳥', () => {
   it('is the bird of the kind list, with the id bird, in place of the old bird (no switch)', () => {
     expect(birdJointKind.id).toBe('bird');
-    expect(PREY_KIND_IDS).toEqual(['string', 'tail', 'teaser', 'mouse', 'bird']);
+    expect(PREY_KIND_IDS).toEqual(['string', 'tail', 'teaser', 'mouse', 'bird', 'ball', 'kedama']);
     expect(PREY_KIND_IDS.filter((id) => id === 'bird')).toHaveLength(1);
     expect(preyKindOf('bird')).toBe(birdJointKind);
   });

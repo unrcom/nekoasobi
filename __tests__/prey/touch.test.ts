@@ -1,3 +1,4 @@
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import type { MouseAgentState } from '../../src/prey/behaviors/mouse';
 import { createWorld, pointWorld, stepWorld, toWorldPoint, touchWorld, visibleRectOf } from '../../src/prey/engine/world';
 import { PREY_BEHAVIORS } from '../../src/prey/kinds';
@@ -19,7 +20,7 @@ function mouseAt(x: number, y: number, size: number): World {
     rand: half,
   });
   stepWorld(w, tablet, STEP_MS, half); // 出る
-  const m = (w.agents[0].state as MouseAgentState).mouse;
+  const m = (innermostState(w.agents[0].state) as MouseAgentState).mouse;
   Object.assign(m, { x, y, vx: 0, vy: 0, mode: 'stop', modeUntil: 1e9, leaveAt: 1e9, hasBeenInside: true });
   w.boredMultiplier = { speed: 1, size };
   return w;
@@ -120,7 +121,7 @@ describe('触る・見えている広さ (BR3.5, BR4.5)', () => {
       now: 0,
       rand: half,
     });
-    const m = (w.agents[0].state as MouseAgentState).mouse;
+    const m = (innermostState(w.agents[0].state) as MouseAgentState).mouse;
     Object.assign(m, { active: true, x: 500, y: 300 });
     expect(touchWorld(w, { x: 500, y: 300 }, tablet, 100, half)).toEqual({ hit: false, cues: [], hitKinds: [] });
   });

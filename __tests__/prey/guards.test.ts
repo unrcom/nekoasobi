@@ -1,3 +1,4 @@
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import { drawStill } from '../../src/prey/engine/drawStill';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import { createWorld, pointWorld, setBoredMultiplier, setPreviewScales, stepWorld, touchWorld, visibleRectOf } from '../../src/prey/engine/world';
@@ -73,7 +74,7 @@ describe('使えない広さ (T-S3, SD5)', () => {
 
   it('T-S3: a play world given a width of 0 keeps the prey where they are, and moves again when a usable size comes', () => {
     const w = outWorld({ mouse: 1 });
-    const mouse = (w.agents[0].state as { mouse: { x: number; y: number } }).mouse;
+    const mouse = (innermostState(w.agents[0].state) as { mouse: { x: number; y: number } }).mouse;
     stepWorld(w, tablet, 32, half);
     const at = { x: mouse.x, y: mouse.y };
     const field = w.field;

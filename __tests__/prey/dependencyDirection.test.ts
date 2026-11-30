@@ -5,7 +5,7 @@
  *
  * 層（上のものは、下のものを読んでよい。下のものは、上のものを読まない）：
  *   0 PreyTypes（types.ts）／1 PreyMotions（behaviors/）／2 PreyRenderers（render/）／
- *   3 PreyCatalog（kinds/・mix.ts。mix.ts は種類の一覧から数を決める、U3 に渡す関数）／4 PreyEngine（engine/・boredom.ts）
+ *   3 PreyCatalog（kinds/・mix.ts。mix.ts は種類の一覧から数を決める、U3 に渡す関数）／4 PreyEngine（engine/・boredom.ts・measureCondition.ts）
  * FpsMeter.tsx は U8 の部品なので、見る範囲から除く（D7。ほかのファイルは、新しく足しても自動で入る）。
  */
 import { readdirSync, readFileSync } from 'fs';
@@ -20,7 +20,8 @@ export function layerOf(file: string): number | null {
   if (file.startsWith('behaviors/')) return 1;
   if (file.startsWith('render/')) return 2;
   if (file.startsWith('kinds/') || file === 'mix.ts') return 3;
-  if (file.startsWith('engine/') || file === 'boredom.ts') return 4;
+  // measureCondition.ts は、種類の一覧（kinds/）から出し方を作って、遊びの画面（ui）に渡す、測りの条件（U2）。世界の側（4）に置く
+  if (file.startsWith('engine/') || file === 'boredom.ts' || file === 'measureCondition.ts') return 4;
   return null;
 }
 

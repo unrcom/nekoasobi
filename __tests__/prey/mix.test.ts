@@ -29,10 +29,10 @@ describe('獲物の混ぜ方 (FR5.2, FR5.4)', () => {
   });
 
   it('gives the same order as before when every kind has the same number (30 = 6 each)', () => {
-    const lineUp = lineUpPrey(toPreyCounts(splitEvenly(30)));
+    const lineUp = lineUpPrey(toPreyCounts(splitEvenly(30, FIVE_KINDS)), FIVE_KINDS);
     // 前の式：order = 回った数 × 種類の数 + 一覧の位置
-    const before = PREY_KIND_IDS.flatMap((kind, kindIndex) =>
-      Array.from({ length: 6 }, (_, round) => ({ kind, order: round * PREY_KIND_IDS.length + kindIndex })),
+    const before = FIVE_KINDS.flatMap((kind, kindIndex) =>
+      Array.from({ length: 6 }, (_, round) => ({ kind, order: round * FIVE_KINDS.length + kindIndex })),
     );
     expect(lineUp).toEqual(before);
   });

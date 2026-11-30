@@ -1,7 +1,8 @@
 import { drawStill } from '../../src/prey/engine/drawStill';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import * as guards from '../../src/prey/engine/guards';
-import { createWorld, setBoredMultiplier, stepWorld, touchWorld } from '../../src/prey/engine/world';
+import { createWorld, previewKindLabel, setBoredMultiplier, setPreviewScales, stepWorld, touchWorld } from '../../src/prey/engine/world';
+import { PREY_KIND_IDS } from '../../src/prey/kinds';
 import type { World } from '../../src/prey/types';
 import { specsOf } from '../helpers/preyCounts';
 
@@ -120,5 +121,68 @@ describe('警告は世界ごと・原因ごとに 1 回 (T-S5, SD3)', () => {
     warn.mockClear();
     for (let i = 0; i < 3; i += 1) drawStill({ kindId: 'string', boxWidth: 0, boxHeight: 160, background: 'dark', sizeScale: 1 });
     expect(warn).toHaveBeenCalledTimes(3);
+  });
+});
+
+/** 見本の世界（短い辺 320 の四角）。 */
+function previewWorld(kindId = 'string'): World {
+  return createWorld({
+    specs: specsOf({ [kindId]: 1 }),
+    field: { width: 0, height: 0 },
+    isTablet: true,
+    now: 0,
+    rand: half,
+    preview: { boxWidth: 358, boxHeight: 160, motionVariant: 'full' },
+  });
+}
+
+const STRANGE_KIND_IDS: unknown[] = ['x'.repeat(300), '<script>\n記号 %s ${1+1}', 12, undefined, null, {}];
+
+describe('setPreviewScales の警告の頭は、種類の一覧にある id か unknown だけ (U1 の R-07。NFR11.2)', () => {
+  it('R-07: previewKindLabel returns the id for a kind of the list and unknown for anything else', () => {
+    for (const id of PREY_KIND_IDS) expect(previewKindLabel(id)).toBe(id);
+    for (const strange of STRANGE_KIND_IDS) expect(previewKindLabel(strange)).toBe('unknown');
+    expect(PREY_KIND_IDS).toContain('ball'); // 新しい種類は、一覧を直接見るので、そのまま通る
+    expect(previewKindLabel('kedama')).toBe('kedama');
+  });
+
+  it('R-07: in a play world, a strange kind id never reaches the line; the head is unknown', () => {
+    for (const strange of STRANGE_KIND_IDS) {
+      const w = newWorld();
+      setPreviewScales(w, strange as string, 1, 1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0][0]);
+      expect(line).toContain('unknown');
+      expect(line).not.toContain('xxxxxxxxxx');
+      expect(line).not.toContain('<script>');
+      warn.mockClear();
+    }
+  });
+
+  it('R-07: in a preview world, a strange kind id and a value that is not a number leave unknown at the head', () => {
+    for (const strange of STRANGE_KIND_IDS) {
+      const w = previewWorld();
+      warn.mockClear();
+      setPreviewScales(w, strange as string, Number.NaN, 'fast' as unknown as number);
+      expect(warn).toHaveBeenCalled();
+      for (const call of warn.mock.calls) {
+        const line = String(call[0]);
+        expect(line).toContain('unknown');
+        expect(line).not.toContain('xxxxxxxxxx');
+        expect(line).not.toContain('<script>');
+      }
+    }
+  });
+
+  it('R-07: a kind of the list keeps its id at the head, and the value is still fixed (a kind that is not in the world: nothing is changed)', () => {
+    const w = previewWorld('ball');
+    warn.mockClear();
+    setPreviewScales(w, 'ball', Number.NaN, 5);
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toContain('ball');
+    // 世界にいる獲物の倍率は、収めた値（NaN → 1・5 → 2）
+    expect(w.agents[0].sizeScale).toBe(1);
+    expect(w.agents[0].speedScale).toBe(2);
   });
 });

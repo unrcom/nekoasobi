@@ -23,6 +23,7 @@ import { drawWorld } from '../prey/engine/drawWorld';
 import { createWorld, pointWorld, setBoredMultiplier, stepWorld, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
 import type { Field, SoundCue, TouchResult, World } from '../prey/types';
+import { MEASURE_CONDITION, measureLine, measureSpecs } from '../prey/measureCondition';
 import { specsOfCounts } from './playSpecs';
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
@@ -112,7 +113,11 @@ export function PlayField({
   const sizeAtStart = useRef({ width, height, isTablet });
   useEffect(() => {
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;
-    world.value = createWorld({ specs: specsOfCounts(countsRef.current), field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
+    // 滑らかさの測り（B4。NFR2.5・U2-LD6）：確かめ用の表示がオンで、測りの条件が入っているときだけ、その条件を渡す。ふだんは null で、設定のとおり
+    const condition = showDebug ? MEASURE_CONDITION : null;
+    const specs = condition !== null ? measureSpecs(condition) : specsOfCounts(countsRef.current);
+    if (condition !== null) console.log(measureLine(specs)); // 世界が受け取った値を 1 回だけ出す
+    world.value = createWorld({ specs, field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
   }, [world, countsKey]);
 
   // ネコが「映っている」だけの継続時間（FR6.1・FR6.2）。catVisibleOnly が渡されない

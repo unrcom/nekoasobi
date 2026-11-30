@@ -1,3 +1,4 @@
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import type { MouseAgentState } from '../../src/prey/behaviors/mouse';
 import type { ToyAgentState } from '../../src/prey/behaviors/strand';
 import { PREY_BEHAVIORS, PREY_COLORS, PREY_KIND_IDS } from '../../src/prey/kinds';
@@ -19,8 +20,8 @@ function seeded(seed = 7) {
 }
 
 const ofKind = (world: World, kind: string) => world.agents.filter((a) => a.kind === kind);
-const toyOf = (a: Agent) => (a.state as ToyAgentState).toy;
-const mouseOf = (a: Agent) => (a.state as MouseAgentState).mouse;
+const toyOf = (a: Agent) => (innermostState(a.state) as ToyAgentState).toy;
+const mouseOf = (a: Agent) => (innermostState(a.state) as MouseAgentState).mouse;
 
 /** now から ms だけ進める。毎フレーム check を呼ぶ。 */
 function run(world: World, field: typeof tablet, from: number, ms: number, rand: () => number, check?: (now: number) => void): number {
@@ -35,7 +36,7 @@ function run(world: World, field: typeof tablet, from: number, ms: number, rand:
 
 describe('獲物の世界 (FR1.1〜FR1.3, FR4.2〜FR4.5)', () => {
   it('creates the current four kinds with the current MOTION values, on a tablet and on a phone (FR1.2, FR1.3)', () => {
-    const w = createWorld({ specs: specsOf(evenly(5)), field: tablet, isTablet: true, now: 0, rand: seeded() });
+    const w = createWorld({ specs: specsOf(evenly(PREY_KIND_IDS.length)), field: tablet, isTablet: true, now: 0, rand: seeded() });
     expect(new Set(w.agents.map((a) => a.kind))).toEqual(new Set(PREY_KIND_IDS));
     const string = toyOf(ofKind(w, 'string')[0]);
     const tail = toyOf(ofKind(w, 'tail')[0]);

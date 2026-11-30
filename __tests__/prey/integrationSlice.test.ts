@@ -2,6 +2,7 @@
  * 歩く骨組み（結合の見本）。遊びの画面が渡す出し方（playSpecs）→ 世界を作る → 進める（呼び戻しなし）→ 触る → 描く、が
  * 今の 5 種類で、通しで動くこと。画面（PlayField.tsx）は、これと同じ呼び方をしている。
  */
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import type { ToyAgentState } from '../../src/prey/behaviors/strand';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
@@ -68,7 +69,7 @@ describe('歩く骨組み：出し方から、通しで動く (FR3.4, FR5.3)', (
     const now = run(world, 0, 1_000, rand);
     const teaser = world.agents.find((a) => a.kind === 'teaser')!;
     expect(teaser.phase).toBe('out'); // じゃらしは、触られるまで自分からは出ていかない
-    const tip = { ...(teaser.state as ToyAgentState).toy.points[0] };
+    const tip = { ...(innermostState(teaser.state) as ToyAgentState).toy.points[0] };
     const result = touchWorld(world, tip, tablet, now, rand);
     expect(result.hit).toBe(true);
     expect(result.hitKinds).toContain('teaser');

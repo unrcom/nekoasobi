@@ -2,7 +2,9 @@
  * 紐・しっぽの動きの部品（FR1.1・FR1.3）。動きは toyMotion.ts の関数をそのまま使う（値と動きを変えない）。
  * 状態：隠れている（travel.visible = false）・横切っている・捕まって止まっている（caughtUntil）・逃げている（startledUntil）
  */
-import type { Behavior, CreateContext, Field, PreyStillPose, Rand, StepResult, TouchArea } from '../types';
+import type { BehaviorWithExtras, CreateContext, Field, PreyStillPose, Rand, StepResult, TouchArea, Vec, VisibleRect } from '../types';
+import type { Edge } from './peekGeometry';
+import { edgePointX, edgePointY, inwardX, inwardY } from './peekGeometry';
 import {
   appearToy,
   createToys,
@@ -12,6 +14,7 @@ import {
   isToyOnScreen,
   isToyVisible,
   poseTeaserStill,
+  releaseTraveler,
   setToyBodySize,
   startle as startleToy,
   stepToy,
@@ -105,8 +108,36 @@ export function stepToyState(state: ToyAgentState, field: Field, now: number, dt
   return { cue: darted || appeared ? 'move' : null, done: wasVisible && !isToyVisible(state.toy) };
 }
 
-export function strandBehavior(kind: 'string' | 'tail'): Behavior<ToyAgentState> {
-  return {
+/** 端の名前 → toyMotion.ts の端の番号（0 上・1 右・2 下・3 左） */
+function edgeIndex(edge: Edge): number {
+  'worklet';
+  return edge === 'top' ? 0 : edge === 'right' ? 1 : edge === 'bottom' ? 2 : 3;
+}
+
+/** しっぽの顔を出す深さ（先から 45 × 体の大きさ。BR4.4） */
+export const TAIL_PEEK_DEPTH = 45;
+
+/**
+ * 「顔を出す部品」が使う働き（6 章。しっぽ）：頭（0 番の点）を端から深さだけ内に、ほかの点を端の外へまっすぐに置く。
+ * 見えているか（travel.visible）は、顔を出す部品が決めるので、ここでは変えない。
+ */
+function placeTailPeek(state: ToyAgentState, edge: Edge, along: number, depth: number, bodySize: number | undefined, vis: VisibleRect): void {
+  'worklet';
+  syncToySize(state, bodySize);
+  const nx = inwardX(edge);
+  const ny = inwardY(edge);
+  const px = edgePointX(edge, along, vis);
+  const py = edgePointY(edge, along, vis);
+  const toy = state.toy;
+  const gap = toy.segLen;
+  for (let i = 0; i < toy.points.length; i += 1) {
+    toy.points[i].x = px + nx * depth - nx * gap * i;
+    toy.points[i].y = py + ny * depth - ny * gap * i;
+  }
+}
+
+export function strandBehavior(kind: 'string' | 'tail'): BehaviorWithExtras<ToyAgentState> {
+  const base: BehaviorWithExtras<ToyAgentState> = {
     create(ctx) {
       'worklet';
       return createToyState(kind, ctx);
@@ -147,4 +178,36 @@ export function strandBehavior(kind: 'string' | 'tail'): Behavior<ToyAgentState>
       return toyHitRadius(state.toy);
     },
   };
+  if (kind === 'string') {
+    // 走り出す部品が使う働き（BR5.5）：頭が画面の中にあり、一度入ったあとで、捕まえた・逃げるの最中でない。止まるのによい時も同じ
+    const roaming = (state: ToyAgentState, _bodySize: number | undefined, field: Field, now?: number): boolean => {
+      'worklet';
+      const t = state.toy.travel;
+      if (!t || !t.visible || !t.hasBeenInside) return false;
+      const head = state.toy.points[0];
+      if (head.x < 0 || head.x > field.width || head.y < 0 || head.y > field.height) return false;
+      if (now !== undefined && (now < state.toy.caughtUntil || now < state.toy.startledUntil)) return false;
+      return true;
+    };
+    base.roaming = roaming;
+    base.stopPoint = roaming;
+  } else {
+    // 顔を出す部品が使う働き（6 章。しっぽ）
+    base.bodyAnchor = (state: ToyAgentState): Vec => {
+      'worklet';
+      return state.toy.points[0];
+    };
+    base.peekDepth = (state: ToyAgentState, bodySize?: number): number => {
+      'worklet';
+      syncToySize(state, bodySize);
+      return TAIL_PEEK_DEPTH * state.toy.sizeScale * state.toy.baseScale;
+    };
+    base.placePeek = placeTailPeek;
+    base.release = (state: ToyAgentState, edge: Edge, _along: number, bodySize: number | undefined, _vis: VisibleRect, field: Field, now: number, rand: Rand): void => {
+      'worklet';
+      syncToySize(state, bodySize);
+      releaseTraveler(state.toy, edgeIndex(edge), field, now, rand);
+    };
+  }
+  return base;
 }

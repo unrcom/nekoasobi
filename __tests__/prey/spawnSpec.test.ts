@@ -94,7 +94,7 @@ describe('出し方の確かめ (BR2.1〜BR2.5, BR6.5)', () => {
   it('BR2.5: gives ids from 0 in a row, in the order of the kind list, whatever the order of the specs', () => {
     const specs = [...PREY_KIND_IDS].reverse().map((kindId) => spec({ kindId, count: 2 }));
     const w = make(specs);
-    expect(w.agents.map((a) => a.id)).toEqual([...Array(10).keys()]);
+    expect(w.agents.map((a) => a.id)).toEqual([...Array(PREY_KIND_IDS.length * 2).keys()]);
     expect(w.agents.map((a) => a.kind)).toEqual(PREY_KIND_IDS.flatMap((k) => [k, k]));
   });
 

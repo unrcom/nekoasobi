@@ -1,10 +1,11 @@
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import type { BirdJointState } from '../../src/prey/behaviors/birdJoint';
 import type { MouseAgentState } from '../../src/prey/behaviors/mouse';
 import type { ToyAgentState } from '../../src/prey/behaviors/strand';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { BIRD_SIZE } from '../../src/prey/kinds/birdJoint';
-import { PREY_BEHAVIORS, PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
+import { PREY_BASE_BEHAVIORS, PREY_BEHAVIORS, PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
 import type { Agent, PreySpawnSpec, World } from '../../src/prey/types';
 
 const tablet = { width: 1024, height: 768 };
@@ -32,7 +33,7 @@ function run(world: World, from: number, frames: number, rand: () => number = ha
   return now;
 }
 
-const mouseOf = (w: World) => (w.agents[0].state as MouseAgentState).mouse;
+const mouseOf = (w: World) => (innermostState(w.agents[0].state) as MouseAgentState).mouse;
 
 /** ネズミが 40 コマ（約 0.64 秒）で走った道のり。 */
 function strideOf(world: World): number {
@@ -52,14 +53,15 @@ describe('大きさと速さの倍率 (FR5.5, FR5.6)', () => {
     expect(two.baseSize * two.sizeScale).toBe(2 * one.baseSize);
     expect(radiusOf(two)).toBeCloseTo(2 * radiusOf(one), 9);
     if (kindId === 'string' || kindId === 'tail' || kindId === 'teaser') {
-      const a = (one.state as ToyAgentState).toy;
-      const b = (two.state as ToyAgentState).toy;
+      const a = (innermostState(one.state) as ToyAgentState).toy;
+      const b = (innermostState(two.state) as ToyAgentState).toy;
       expect(b.width).toBeCloseTo(2 * a.width, 9); // 太さ
       expect(b.segLen).toBeCloseTo(2 * a.segLen, 9); // 節の長さ（体の長さ）
     } else if (kindId === 'mouse') {
       expect(mouseOf({ agents: [two] } as World).size).toBeCloseTo(2 * mouseOf({ agents: [one] } as World).size, 9);
     } else {
-      expect((two.state as BirdJointState).size).toBeCloseTo(2 * (one.state as BirdJointState).size, 9);
+      // 小鳥・はねるボール・けだま：状態が持つ体の大きさ（部品をかぶせた種類は、いちばん中の状態）
+      expect((innermostState(two.state) as BirdJointState).size).toBeCloseTo(2 * (innermostState(one.state) as BirdJointState).size, 9);
     }
   });
 
@@ -137,6 +139,20 @@ describe('大きさと速さの倍率 (FR5.5, FR5.6)', () => {
   });
 
   it('BR4.4: after a touch the speed is 1.5x for 3 seconds, even if nothing was hit, and 1x after that', () => {
+    // ネズミの足の長さ（stride）で速さを見る。部品（隠れる・止まる）は、止まっている間は進まないので、かぶせる前の動きで確かめる（U2 の部品は、別のテストで確かめる）
+    const kind = preyKindOf('mouse') as { motion: unknown; baseMotion: unknown };
+    const wrappedTable = PREY_BEHAVIORS.mouse;
+    const wrappedMotion = kind.motion;
+    PREY_BEHAVIORS.mouse = PREY_BASE_BEHAVIORS.mouse;
+    kind.motion = kind.baseMotion; // 世界は、作るときは定義の motion、進めるときは PREY_BEHAVIORS を使うので、両方を替える
+    try {
+      checkTouchBoost();
+    } finally {
+      PREY_BEHAVIORS.mouse = wrappedTable;
+      kind.motion = wrappedMotion;
+    }
+  });
+  const checkTouchBoost = (): void => {
     const w = oneWorld('mouse');
     const now0 = run(w, 0, 62); // 時刻 992。ネズミが走っている
     const m = mouseOf(w);
@@ -153,13 +169,13 @@ describe('大きさと速さの倍率 (FR5.5, FR5.6)', () => {
     const later = run(w, now0 + 2 * STEP_MS, 200); // 約 3.2 秒あと
     expect(later).toBeGreaterThan(now0 + 3_000 + STEP_MS);
     expect(perFrame(later)).toBeCloseTo(normal, 6);
-  });
+  };
 
   it('BR3.1・BR6.3 の前提: a prey takes a new size from the next frame, where it is, because the size is handed over on every call', () => {
     const w = oneWorld('string', 1, 1);
     run(w, 0, 20);
     const a = w.agents[0];
-    const toy = (a.state as ToyAgentState).toy;
+    const toy = (innermostState(a.state) as ToyAgentState).toy;
     const head = { ...toy.points[0] };
     const width = toy.width;
     const radius = radiusOf(a);
@@ -207,9 +223,16 @@ describe('大きさと速さの倍率 (FR5.5, FR5.6)', () => {
       w.boredMultiplier = { speed: 1, size: 1 };
       const agent = w.agents[0];
       const at = (): { x: number; y: number } => {
-        const s = agent.state as unknown as { toy?: { points: { x: number; y: number }[] }; mouse?: { x: number; y: number }; x?: number; y?: number };
+        const s = innermostState(agent.state) as unknown as {
+          toy?: { points: { x: number; y: number }[] };
+          mouse?: { x: number; y: number };
+          center?: { x: number; y: number };
+          x?: number;
+          y?: number;
+        };
         if (s.toy) return { ...s.toy.points[0] };
         if (s.mouse) return { x: s.mouse.x, y: s.mouse.y };
+        if (s.center) return { x: s.center.x, y: s.center.y };
         return { x: s.x!, y: s.y! };
       };
       const p = at();
@@ -238,7 +261,7 @@ describe('大きさと速さの倍率 (FR5.5, FR5.6)', () => {
   it('BR3.1: the size of one kind does not change another kind', () => {
     const specs = [spec('string', 2, 1), spec('tail', 1, 1)];
     const w = createWorld({ specs, field: tablet, isTablet: true, now: 0, rand: half });
-    const widthOf = (a: Agent) => (a.state as ToyAgentState).toy.width;
+    const widthOf = (a: Agent) => (innermostState(a.state) as ToyAgentState).toy.width;
     expect(widthOf(w.agents[0])).toBe(2 * preyKindOf('string')!.size.tablet * 12);
     expect(widthOf(w.agents[1])).toBe(32);
   });

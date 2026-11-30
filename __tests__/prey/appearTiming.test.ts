@@ -1,6 +1,7 @@
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import type { ToyAgentState } from '../../src/prey/behaviors/strand';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
-import { PREY_BEHAVIORS, PREY_KINDS, preyKindOf } from '../../src/prey/kinds';
+import { PREY_BASE_BEHAVIORS, PREY_BEHAVIORS, PREY_KINDS, preyKindOf } from '../../src/prey/kinds';
 import type { Agent, PreySpawnSpec, World } from '../../src/prey/types';
 
 const tablet = { width: 1024, height: 768 };
@@ -26,7 +27,7 @@ function oneWorld(kindId: string, intervalSec: number, spreadSec: number, rand: 
 
 /** 紐が、体ごと画面の外に出きった形にする（次に進めると「出きった」を知らせる） */
 function forceStringLeave(agent: Agent): void {
-  const toy = (agent.state as ToyAgentState).toy;
+  const toy = (innermostState(agent.state) as ToyAgentState).toy;
   toy.travel!.hasBeenInside = true;
   toy.startledUntil = 0;
   toy.points.forEach((p) => {
@@ -73,10 +74,10 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
     expect(a.phase).toBe('out');
   });
 
-  it('BR1.1・BR1.6: five kinds waiting with an empty screen do not appear before their time, and appear in the next frame when the clock jumps', () => {
+  it('BR1.1・BR1.6: every kind waiting with an empty screen do not appear before their time, and appear in the next frame when the clock jumps', () => {
     const specs = PREY_KINDS.map((k) => spec(k.id, 60, 0));
     const w = createWorld({ specs, field: tablet, isTablet: true, now: 0, rand: () => 0.5 });
-    expect(w.agents).toHaveLength(5);
+    expect(w.agents).toHaveLength(PREY_KINDS.length);
     expect(w.agents.every((a) => a.nextAppearAt === 30_000)).toBe(true);
     stepWorld(w, tablet, 29_999, () => 0.5);
     expect(w.agents.every((a) => a.phase === 'waiting')).toBe(true);
@@ -216,8 +217,9 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
     }
   });
 
+  // かぶせる前の動き（baseMotion）で確かめる：部品（隠れて顔を出す・止まって走り出す）は、出きったを遅らせる・隠れるので、別に U2 のテストで確かめる
   it.each(['string', 'tail', 'teaser', 'mouse'])('BR1.2: a %s tells the world it is done only after it has fully left, and not before', (kindId) => {
-    const b = PREY_BEHAVIORS[kindId];
+    const b = PREY_BASE_BEHAVIORS[kindId];
     const rand = seeded(17);
     const state = b.create({ field: tablet, isTablet: true, scale: preyKindOf(kindId)!.size.tablet, now: 0, rand });
     expect(b.isVisible(state)).toBe(false); // 画面の外で待っている形
@@ -230,7 +232,7 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
       // じゃらしは、触られるまで自分からは出ていかない（出きるのは引っ込みきったとき）
       if (kindId === 'teaser' && !touched && now > 2_000) {
         touched = true;
-        const p = (state as ToyAgentState).toy.points[0];
+        const p = (innermostState(state) as ToyAgentState).toy.points[0];
         b.startle(state, { x: p.x - 5, y: p.y }, tablet, now, rand);
       }
       const result = b.step(state, tablet, now, STEP_MS / 1000, rand);

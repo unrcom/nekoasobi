@@ -4,7 +4,9 @@
  * 一覧の順番は、獲物を混ぜる順番（端数は先頭から足す）・描く順番・当たりを調べる順番になる。
  */
 import type { Behavior, PreyColor, PreyKind, Render } from '../types';
+import { ballKind } from './ball';
 import { birdJointKind } from './birdJoint';
+import { kedamaKind } from './kedama';
 import { mouseKind } from './mouse';
 import { stringKind } from './string';
 import { tailKind } from './tail';
@@ -13,7 +15,7 @@ import { teaserKind } from './teaser';
 /* eslint-disable @typescript-eslint/no-explicit-any -- 状態の形は種類ごとに違うので、一覧ではまとめて扱う */
 // 小鳥は関節と視線のある小鳥（範囲の変更、2026-11-07）。前の小鳥の定義（kinds/bird.ts の birdKind）と Rive の表示は、
 // Rive を外すとき（U1 Step 24）に消した。動きの数・大きさ・音・色は kinds/birdJoint.ts にある
-export const PREY_KINDS: readonly PreyKind<any>[] = [stringKind, tailKind, teaserKind, mouseKind, birdJointKind];
+export const PREY_KINDS: readonly PreyKind<any>[] = [stringKind, tailKind, teaserKind, mouseKind, birdJointKind, ballKind, kedamaKind];
 
 export const PREY_KIND_IDS: readonly string[] = PREY_KINDS.map((k) => k.id);
 

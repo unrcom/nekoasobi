@@ -49,8 +49,23 @@ export function wrapRender<S>(
   };
 }
 
+/**
+ * 部品の数のまちがい（見込みが 0〜1 の外・長さが負・倍率が 1 より小さい）を、まとめて集める（U2-SD6・NFR11.3）。
+ * まちがいがあれば、種類の id と値の名前入りの行を 1 つの例外にまとめて投げる（定義を作るとき＝アプリを起こしたとき。遊びの途中には起きない）。
+ */
+export function validateModifierUses(kindId: string, uses: readonly ModifierUse[], registry: Readonly<Record<string, MotionModifier>>): void {
+  const lines: string[] = [];
+  for (const use of uses) {
+    const modifier = registry[use.id];
+    if (!modifier?.validate) continue;
+    for (const message of modifier.validate(use.params)) lines.push(`[prey] ${kindId}: ${message}`);
+  }
+  if (lines.length > 0) throw new Error(lines.join('\n'));
+}
+
 export function definePreyKind<S>(input: PreyKindInput<S>, registry: Readonly<Record<string, MotionModifier>> = MODIFIERS): PreyKind<S> {
   const modifiers = input.modifiers ?? [];
+  validateModifierUses(input.id, modifiers, registry);
   const motion = applyModifiers(input.baseMotion as BehaviorWithExtras, modifiers, registry, input.id) as unknown as PreyKind<S>['motion'];
   const render = wrapRender(input.baseRender, modifiers, registry);
   return { ...input, modifiers, motion, behavior: motion, render };

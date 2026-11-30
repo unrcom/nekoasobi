@@ -17,10 +17,24 @@ const FIRST_VALUES: Record<string, [number, number, number]> = {
   teaser: [1, 4.5, 2],
   mouse: [1, 12, 5],
   bird: [1, 3.5, 1.5],
+  // BR6.4：新しい 2 種類（ボール 1 匹・6 秒 ± 2.5 秒。けだま 1 匹・3 秒 ± 1.5 秒）
+  ball: [1, 6, 2.5],
+  kedama: [1, 3, 1.5],
+};
+
+/** BR6.3：種類に付ける動きの部品（内から外の順） */
+const MODIFIER_IDS: Record<string, string[]> = {
+  string: ['dash'],
+  tail: ['peek'],
+  teaser: [],
+  mouse: ['peek', 'dash'],
+  bird: [],
+  ball: ['dash'],
+  kedama: ['peek', 'dash'],
 };
 
 describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
-  it('BR8.1: the five kinds start with one prey, and the interval and spread of the table', () => {
+  it('BR8.1・BR6.4: the seven kinds start with one prey, and the interval and spread of the table', () => {
     for (const kind of PREY_KINDS) {
       expect([kind.defaultCount, kind.defaultIntervalSec, kind.defaultSpreadSec]).toEqual(FIRST_VALUES[kind.id]);
       expect(kind.defaultSpreadSec).toBeLessThanOrEqual(kind.defaultIntervalSec);
@@ -29,6 +43,7 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
 
   it('BR8.1: both ends of the first interval ± spread are within 0.5 s of the range of today', () => {
     for (const kind of PREY_KINDS) {
+      if (!(kind.id in CURRENT_RANGE_SEC)) continue; // 新しい 2 種類（ボール・けだま）は、今の幅がない（BR6.4 の値で確かめる）
       const low = kind.defaultIntervalSec - kind.defaultSpreadSec;
       const high = kind.defaultIntervalSec + kind.defaultSpreadSec;
       const [currentLow, currentHigh] = CURRENT_RANGE_SEC[kind.id];
@@ -37,9 +52,9 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
     }
   });
 
-  it('BR8.2: the order is string, tail, teaser, mouse, bird, and the id of the teaser stays teaser', () => {
-    expect(PREY_KINDS.map((k) => k.id)).toEqual(['string', 'tail', 'teaser', 'mouse', 'bird']);
-    expect(PREY_KINDS.map((k) => k.name)).toEqual(['紐', 'しっぽ', 'じゃらし', 'ネズミ', '小鳥']);
+  it('BR8.2・BR6.1: the order is string, tail, teaser, mouse, bird, ball, kedama, and the id of the teaser stays teaser', () => {
+    expect(PREY_KINDS.map((k) => k.id)).toEqual(['string', 'tail', 'teaser', 'mouse', 'bird', 'ball', 'kedama']);
+    expect(PREY_KINDS.map((k) => k.name)).toEqual(['紐', 'しっぽ', 'じゃらし', 'ネズミ', '小鳥', 'はねるボール', 'けだま']);
   });
 
   it('BR8.2: the name of the teaser is じゃらし, not 猫じゃらし, and the id is still teaser', () => {
@@ -63,7 +78,7 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
       expect(typeof kind.baseMotion.step).toBe('function');
       expect(typeof kind.baseRender).toBe('function');
       expect(typeof kind.stillPose).toBe('function');
-      expect(kind.modifiers).toEqual([]);
+      expect(kind.modifiers.map((m) => m.id)).toEqual(MODIFIER_IDS[kind.id]);
       // 世界が使う表は、定義と同じ物
       expect(PREY_BEHAVIORS[kind.id]).toBe(kind.motion);
       expect(PREY_RENDERERS[kind.id]).toBe(kind.render);
@@ -72,11 +87,60 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
     }
   });
 
-  it('BR7.4: with no modifiers, motion works as baseMotion and render as baseRender (the same ones)', () => {
+  it('BR7.4・BR3.1: with no modifiers, motion works as baseMotion and render as baseRender (the same ones); with modifiers they are wrapped', () => {
     for (const kind of PREY_KINDS) {
-      expect(kind.motion).toBe(kind.baseMotion);
-      expect(kind.render).toBe(kind.baseRender);
       expect(kind.behavior).toBe(kind.motion);
+      if (MODIFIER_IDS[kind.id].length === 0) {
+        expect(kind.motion).toBe(kind.baseMotion);
+        expect(kind.render).toBe(kind.baseRender);
+      } else {
+        expect(kind.motion).not.toBe(kind.baseMotion);
+        expect(kind.render).not.toBe(kind.baseRender);
+      }
     }
+  });
+
+  it('BR6.3: peek is on the mouse, the kedama and the tail; dash is on the mouse, the kedama, the ball and the string; some kinds have both', () => {
+    const withPeek = PREY_KINDS.filter((k) => k.modifiers.some((m) => m.id === 'peek')).map((k) => k.id);
+    const withDash = PREY_KINDS.filter((k) => k.modifiers.some((m) => m.id === 'dash')).map((k) => k.id);
+    expect(withPeek.sort()).toEqual(['kedama', 'mouse', 'tail']);
+    expect(withDash.sort()).toEqual(['ball', 'kedama', 'mouse', 'string']);
+    expect(withPeek.filter((id) => withDash.includes(id)).sort()).toEqual(['kedama', 'mouse']);
+  });
+
+  it('BR3.2: for the mouse and the kedama peek is inner and dash is outer; the parts carry the same numbers (BR6.3)', () => {
+    for (const id of ['mouse', 'kedama']) {
+      const kind = PREY_KINDS.find((k) => k.id === id)!;
+      expect(kind.modifiers.map((m) => m.id)).toEqual(['peek', 'dash']);
+    }
+    const peekOf = (id: string) => PREY_KINDS.find((k) => k.id === id)!.modifiers.find((m) => m.id === 'peek')!.params;
+    for (const id of ['tail', 'mouse', 'kedama']) {
+      expect(peekOf(id)).toMatchObject({ hideProb: 0.6, hideSec: [1, 2.5], staySec: [0.8, 2], peeks: [1, 3], comeOutProb: 0.35 });
+    }
+    expect(peekOf('mouse')).toMatchObject({ lrOnly: true });
+    const dashOf = (id: string) => PREY_KINDS.find((k) => k.id === id)!.modifiers.find((m) => m.id === 'dash')!.params;
+    expect(dashOf('string')).toMatchObject({ prob: 0.6, firstWaitSec: [0.2, 0.5], nextWaitSec: [3, 6], stopSec: [1, 3], dashFactor: 2.5, easeSec: 1 });
+    expect(dashOf('mouse')).toMatchObject({ prob: 1, firstWaitSec: [2, 5], nextWaitSec: [4, 8] });
+    expect(dashOf('ball')).toMatchObject({ prob: 1, firstWaitSec: [2, 5], nextWaitSec: [4, 8] });
+    expect(dashOf('kedama')).toMatchObject({ prob: 1, firstWaitSec: [1.5, 4], nextWaitSec: [3, 6] });
+  });
+
+  it('BR6.5・BR6.6: the ball is color 0 and the kedama is color 2; sizes and sounds are the table', () => {
+    const ball = PREY_KINDS.find((k) => k.id === 'ball')!;
+    const kedama = PREY_KINDS.find((k) => k.id === 'kedama')!;
+    expect(ball.color).toBe(0);
+    expect(kedama.color).toBe(2);
+    expect(ball.size).toEqual({ tablet: 1, phone: 0.8 });
+    expect(kedama.size).toEqual({ tablet: 1, phone: 0.75 });
+    expect(ball.sounds.bounce.minGapMs).toBeGreaterThanOrEqual(120);
+    expect(kedama.sounds.move.minGapMs).toBeGreaterThanOrEqual(1000);
+  });
+
+  it('BR6.2: the name is written in the definition only; the id does not change when the name does', () => {
+    const kedama = PREY_KINDS.find((k) => k.id === 'kedama')!;
+    const renamed = { ...kedama, name: 'ふわふわ' };
+    expect(renamed.id).toBe('kedama');
+    expect(renamed.motion).toBe(kedama.motion);
+    expect(renamed.render).toBe(kedama.render);
   });
 });

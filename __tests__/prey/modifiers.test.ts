@@ -2,6 +2,7 @@ import { applyModifiers, createProbe, innermostState, isModifiedState, probe, ty
 import { mouseBehavior, type MouseAgentState } from '../../src/prey/behaviors/mouse';
 import { definePreyKind } from '../../src/prey/kinds/define';
 import { mouseKind } from '../../src/prey/kinds/mouse';
+import { teaserKind } from '../../src/prey/kinds/teaser';
 import type { BehaviorWithExtras, DrawContext, ModifiedState, MotionModifier, Render } from '../../src/prey/types';
 
 const tablet = { width: 1024, height: 768 };
@@ -54,8 +55,8 @@ describe('動きの部品をかぶせる受け口 (BR7.4, BR7.5)', () => {
     expect(rendered).toHaveLength(1);
     expect(rendered[0]).toBe(state.inner);
     expect(isModifiedState(rendered[0])).toBe(false);
-    // かぶせていない種類の状態は、ModifiedState にならない
-    expect(isModifiedState(mouseKind.motion.create({ field: tablet, isTablet: true, scale: 2, now: 0, rand: half }))).toBe(false);
+    // かぶせていない種類（じゃらし。U2 のあと、ネズミは部品がつく）の状態は、ModifiedState にならない
+    expect(isModifiedState(teaserKind.motion.create({ field: tablet, isTablet: true, scale: 2, now: 0, rand: half }))).toBe(false);
   });
 
   it('BR7.5: two probes still hand back the innermost state, and each keeps its own count', () => {

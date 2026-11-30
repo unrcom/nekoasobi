@@ -3,12 +3,15 @@ import { strandBehavior, strandStillPose, type ToyAgentState } from '../behavior
 import { MOTION } from '../behaviors/toyMotion';
 import { drawStrand } from '../render/strand';
 import { definePreyKind } from './define';
+import { peekUse } from './modifierUses';
 
 export const tailKind = definePreyKind<ToyAgentState>({
   id: 'tail',
   name: 'しっぽ',
   baseMotion: strandBehavior('tail'),
   baseRender: drawStrand,
+  // BR6.3：隠れてときどき顔を出す。note の土台は 並び 1 × 8
+  modifiers: [peekUse(8)],
   stillPose: strandStillPose('tail'),
   sounds: {
     // 画面に入ってきて見えたとき

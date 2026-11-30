@@ -5,6 +5,7 @@
  * 世界を作るのは JS のスレッドの仕事（ふつうの関数のまま）。毎コマの操作だけを、UI スレッドの形で動かす。
  * 実機の確かめ用に一時に入れて消したコードには頼らない。試しの獲物は、helpers/notesProbe.ts の物を使う。
  */
+import { NOTE_LABELS } from '../../src/prey/kinds/noteLabels';
 import { createMouse, MOTION } from '../../src/prey/behaviors/toyMotion';
 import { noteOnce } from '../../src/prey/behaviors/notes';
 import { drawStill } from '../../src/prey/engine/drawStill';
@@ -17,6 +18,9 @@ import { asUiRuntime, createUiRuntime } from '../helpers/asUiRuntime';
 import { copyWorldLikeUi } from '../helpers/copyWorldLikeUi';
 import { installNotesProbe, probeControl } from '../helpers/notesProbe';
 import { evenly, specsOf } from '../helpers/preyCounts';
+
+/** 警告の 1 行の文（表 NOTE_LABELS の文 ＋ 受け取った値） */
+const noted = (code: number, got: string): string => `${NOTE_LABELS[code]} 受け取った値=${got}`;
 
 const tablet = { width: 1024, height: 768 };
 const half = () => 0.5;
@@ -64,7 +68,7 @@ describe('BR7.3: UI スレッドの形で動かす見張り', () => {
     noteOnce(w.warned!.notes, 4, 8);
     noteOnce(w.warned!.notes, 5, Number.NaN);
     asUiRuntime(drainNotes)(w);
-    expect(warn.mock.calls.map((c) => c[0])).toEqual(['note#4 受け取った値=8', 'note#5 受け取った値=NaN']);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([noted(4, '8'), noted(5, 'NaN')]);
     expect(w.warned!.notes.count).toBe(0);
   });
 
@@ -129,7 +133,7 @@ describe('BR7.3: UI スレッドの形で動かす見張り', () => {
       const w = copyWorldLikeUi(createWorld({ specs: specsOf({ 'notes-probe': 1 }), field: tablet, isTablet: true, now: 0, rand: half }));
       warn.mockClear();
       ui.stepWorld(w, tablet, STEP_MS, half); // 入れ直して、出る（appear）。ここで記録する
-      expect(warn.mock.calls.map((c) => c[0])).toEqual(['note#17 受け取った値=NaN']);
+      expect(warn.mock.calls.map((c) => c[0])).toEqual([noted(17, 'NaN')]);
       expect(w.warned!.notes.count).toBe(0);
       ui.stepWorld(w, tablet, 2 * STEP_MS, half); // 同じ code は、もう出ない
       ui.touchWorld(w, { x: 100, y: 100 }, tablet, 3 * STEP_MS, half);
@@ -154,7 +158,7 @@ describe('BR7.3: UI スレッドの形で動かす見張り', () => {
     const ui2 = uiOperations();
     warn.mockClear();
     ui2.stepWorld(second, tablet, 2 * STEP_MS, half);
-    expect(warn.mock.calls.map((c) => c[0])).toEqual(['note#21 受け取った値=NaN']);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([noted(21, 'NaN')]);
   });
 
   it('BR7.3: every world operation of a world that is a plain literal (no warned) works in the form of the UI thread', () => {

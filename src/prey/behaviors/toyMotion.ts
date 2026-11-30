@@ -312,6 +312,33 @@ function stepTraveler(toy: Toy, field: Field, now: number, dt: number, rand: Ran
   return false;
 }
 
+/**
+ * U2（顔を出す部品の release。BR4.5）：隠れて顔を出していたしっぽが、端から中へ出ていく。頭は今の位置のまま、
+ * 出ていく端を選び直す（入ってきた端の向かい側が多め）。fromEdge は顔を出した端（0 上・1 右・2 下・3 左）。
+ */
+export function releaseTraveler(toy: Toy, fromEdge: number, field: Field, now: number, rand: Rand): void {
+  'worklet';
+  const t = toy.travel;
+  if (!t) return;
+  const from = (fromEdge & 3) as Edge;
+  const opposite = ((from + 2) % 4) as Edge;
+  const to = rand() < 0.7 ? opposite : (((from + (rand() < 0.5 ? 1 : 3)) % 4) as Edge);
+  const out = edgePoint(field, to, rand);
+  const center = { x: field.width / 2, y: field.height / 2 };
+  const ox = out.x - center.x;
+  const oy = out.y - center.y;
+  const od = Math.hypot(ox, oy) || 1;
+  t.exit = { x: out.x + (ox / od) * 2000, y: out.y + (oy / od) * 2000 };
+  t.hasBeenInside = !isOutside(toy.points[0], field, 0);
+  t.visible = true;
+  t.speed = travelSpeedOf(toy);
+  t.speedTarget = t.speed;
+  t.speedChangeAt = now;
+  toy.vel = { x: 0, y: 0 };
+  toy.caughtUntil = 0;
+  toy.startledUntil = 0;
+}
+
 // ---------------------------------------------------------------- 猫じゃらし
 
 /** 持ち手の位置（画面の下の端の少し外）。 */

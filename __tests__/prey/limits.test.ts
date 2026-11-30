@@ -1,3 +1,4 @@
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import type { MouseAgentState } from '../../src/prey/behaviors/mouse';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
@@ -15,11 +16,11 @@ afterEach(() => jest.restoreAllMocks());
 describe('獲物と波紋の上限 (T-S7, SD8)', () => {
   it('T-S7: more than (the number of kinds × 20) prey are put in as that many, and step and draw do not throw', () => {
     const specs: PreySpawnSpec[] = PREY_KINDS.map((k) => ({ kindId: k.id, count: 500, intervalSec: 0, spreadSec: 0, sizeScale: 1, speedScale: 1 }));
-    // 種類の数 × 20 匹。U1 は 5 種類で 100 匹（U2 のあと、7 種類になれば、自然に 140 匹になる）
+    // 種類の数 × 20 匹。U1 は 5 種類で 100 匹、U2 のあと 7 種類で 140 匹
     const limit = PREY_KINDS.length * 20;
     const w = createWorld({ specs, field: tablet, isTablet: true, now: 0, rand: half });
     expect(w.agents).toHaveLength(limit);
-    expect(limit).toBe(100);
+    expect(limit).toBe(140);
     for (let i = 1; i <= 30; i += 1) {
       expect(() => stepWorld(w, tablet, i * 16, half)).not.toThrow();
       expect(() => drawWorld(w, 'dark', i * 16, tablet)).not.toThrow();
@@ -38,7 +39,7 @@ describe('獲物と波紋の上限 (T-S7, SD8)', () => {
       rand: half,
     });
     stepWorld(w, tablet, 16, half);
-    const m = (w.agents[0].state as MouseAgentState).mouse;
+    const m = (innermostState(w.agents[0].state) as MouseAgentState).mouse;
     Object.assign(m, { x: 500, y: 400, vx: 0, vy: 0, mode: 'stop', modeUntil: 1e9, leaveAt: 1e9, hasBeenInside: true });
     let now = 16;
     for (let i = 0; i < 100; i += 1) {

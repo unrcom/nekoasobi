@@ -3,6 +3,7 @@ import { mouseBehavior, mouseStillPose, type MouseAgentState } from '../behavior
 import { MOTION } from '../behaviors/toyMotion';
 import { drawMouse } from '../render/mouse';
 import { definePreyKind } from './define';
+import { dashUse, peekUse } from './modifierUses';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 export const mouseKind = definePreyKind<MouseAgentState>({
@@ -10,6 +11,8 @@ export const mouseKind = definePreyKind<MouseAgentState>({
   name: 'ネズミ',
   baseMotion: mouseBehavior,
   baseRender: drawMouse,
+  // BR6.3：隠れてときどき顔を出す（左右の端だけ）→ 止まってから急に走り出す（見込み 1・初めの待ち 2〜5 秒・次の待ち 4〜8 秒）。note の土台は 並び 3 × 8
+  modifiers: [peekUse(24, true), dashUse(24, 1, [2, 5], [4, 8])],
   stillPose: mouseStillPose,
   sounds: {
     // 足音「テ」「ケ」。交互に鳴らして「テケテケ」にする（逃げるときの速い足どりでも続けて鳴るように間隔は短く）

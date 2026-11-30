@@ -50,9 +50,15 @@ export function changePlayCapMinutes(value: PlayCapMinutes, delta: 1 | -1): Play
  */
 export const PREY_COUNT = Object.freeze({ perKindMin: 0, totalMin: 1, totalMax: 50, initialEach: 1 });
 
-/** どの種類も n 匹。 */
+/**
+ * v0.2 までの 5 種類。「各 n 匹」のまとめて選ぶ組み合わせと、最初の数は、この 5 種類だけにする。
+ * 新しい 2 種類（はねるボール・けだま。U2）は、設定の画面の形を U3 が決めるまで、0 匹から始める（種類ごとの数の画面で選べる。FR4.4）。
+ */
+const LEGACY_KIND_IDS: readonly string[] = ['string', 'tail', 'teaser', 'mouse', 'bird'];
+
+/** v0.2 までの 5 種類が n 匹ずつ（新しい種類は 0 匹）。 */
 function eachKind(n: number): PreyCounts {
-  return Object.freeze(Object.fromEntries(PREY_KIND_IDS.map((kind) => [kind, n])));
+  return Object.freeze(Object.fromEntries(PREY_KIND_IDS.map((kind) => [kind, LEGACY_KIND_IDS.includes(kind) ? n : 0])));
 }
 
 /**
@@ -136,7 +142,7 @@ function isLegacyPreyCount(value: unknown): value is number {
  */
 function readPreyCounts(v: Record<string, unknown>): PreyCounts {
   if (v.preyCounts !== undefined) return isPreyCounts(v.preyCounts) ? fillKinds(v.preyCounts) : DEFAULT_SETTINGS.preyCounts;
-  if (isLegacyPreyCount(v.preyCount)) return toPreyCounts(splitEvenly(v.preyCount));
+  if (isLegacyPreyCount(v.preyCount)) return fillKinds(toPreyCounts(splitEvenly(v.preyCount, LEGACY_KIND_IDS))); // 前の版の合計は、v0.2 までの 5 種類に同じ数ずつ分ける
   return DEFAULT_SETTINGS.preyCounts;
 }
 

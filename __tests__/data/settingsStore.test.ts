@@ -15,8 +15,8 @@ import {
   totalPrey,
 } from '../../src/data/settingsStore';
 
-const ONE_EACH = { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1 };
-const SIX_EACH = { string: 6, tail: 6, teaser: 6, mouse: 6, bird: 6 };
+const ONE_EACH = { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1, ball: 0, kedama: 0 };
+const SIX_EACH = { string: 6, tail: 6, teaser: 6, mouse: 6, bird: 6, ball: 0, kedama: 0 };
 
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -40,7 +40,7 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
   });
 
   it('keeps changed settings for the next play, even with a new store instance', async () => {
-    const preyCounts = { string: 0, tail: 2, teaser: 0, mouse: 3, bird: 45 };
+    const preyCounts = { string: 0, tail: 2, teaser: 0, mouse: 3, bird: 45, ball: 0, kedama: 0 };
     const settings = {
       idleSeconds: 120,
       soundOn: false,
@@ -76,42 +76,42 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
 
   it('offers the three test sets: same as v0.0.0 (no bird), 6 each, 10 each (FR5.2)', () => {
     expect(PREY_COUNT_PRESETS.map((p) => [p.id, p.counts])).toEqual([
-      ['v0', { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 0 }],
+      ['v0', { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 0, ball: 0, kedama: 0 }],
       ['each6', SIX_EACH],
-      ['each10', { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10 }],
+      ['each10', { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10, ball: 0, kedama: 0 }],
     ]);
     PREY_COUNT_PRESETS.forEach((p) => expect(totalPrey(p.counts)).toBeLessThanOrEqual(PREY_COUNT.totalMax));
   });
 
   it('lets a kind go down to 0, but never lets the total go above 50 or down to 0 (FR5.1)', () => {
-    const almostFull = { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 9 };
+    const almostFull = { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 9, ball: 0, kedama: 0 };
     expect(canChangePreyCount(almostFull, 'bird', 1)).toBe(true);
     const full = changePreyCount(almostFull, 'bird', 1);
     expect(totalPrey(full)).toBe(50);
     expect(canChangePreyCount(full, 'string', 1)).toBe(false);
     expect(changePreyCount(full, 'string', 1)).toBe(full);
 
-    const onlyOne = { string: 1, tail: 0, teaser: 0, mouse: 0, bird: 0 };
+    const onlyOne = { string: 1, tail: 0, teaser: 0, mouse: 0, bird: 0, ball: 0, kedama: 0 };
     expect(canChangePreyCount(onlyOne, 'string', -1)).toBe(false);
     expect(canChangePreyCount(onlyOne, 'tail', -1)).toBe(false);
-    expect(changePreyCount(ONE_EACH, 'bird', -1)).toEqual({ ...ONE_EACH, bird: 0 });
+    expect(changePreyCount(ONE_EACH, 'bird', -1)).toEqual({ ...ONE_EACH, bird: 0, ball: 0, kedama: 0 });
     expect(canChangePreyCount(ONE_EACH, 'snake', 1)).toBe(false);
   });
 
   it('gives the same key for the same numbers, so the play field makes the prey again only when they change (FR5.2)', () => {
     // 遊び画面はこの文字列で比べて、世界を作り直すかを決める（テストの reanimated の置き換えは描くたびに共有値を作り直すので、ここで確かめる）
     expect(preyCountsKey({ ...ONE_EACH })).toBe(preyCountsKey(ONE_EACH));
-    expect(preyCountsKey({ string: 1, tail: 1, teaser: 1, mouse: 1 })).toBe(preyCountsKey({ ...ONE_EACH, bird: 0 }));
-    expect(preyCountsKey({ ...ONE_EACH, bird: 0 })).not.toBe(preyCountsKey(ONE_EACH));
+    expect(preyCountsKey({ string: 1, tail: 1, teaser: 1, mouse: 1 })).toBe(preyCountsKey({ ...ONE_EACH, bird: 0, ball: 0, kedama: 0 }));
+    expect(preyCountsKey({ ...ONE_EACH, bird: 0, ball: 0, kedama: 0 })).not.toBe(preyCountsKey(ONE_EACH));
     expect(preyCountsKey({ ...ONE_EACH, string: 2, tail: 0 })).not.toBe(preyCountsKey({ ...ONE_EACH, string: 0, tail: 2 }));
   });
 
   it.each([
-    ['a total above 50', { string: 11, tail: 10, teaser: 10, mouse: 10, bird: 10 }],
-    ['a total of 0', { string: 0, tail: 0, teaser: 0, mouse: 0, bird: 0 }],
-    ['a negative count', { string: -1, tail: 2, teaser: 0, mouse: 0, bird: 0 }],
-    ['a count that is not whole', { string: 1.5, tail: 1, teaser: 1, mouse: 1, bird: 1 }],
-    ['a count that is not a number', { string: '3', tail: 1, teaser: 1, mouse: 1, bird: 1 }],
+    ['a total above 50', { string: 11, tail: 10, teaser: 10, mouse: 10, bird: 10, ball: 0, kedama: 0 }],
+    ['a total of 0', { string: 0, tail: 0, teaser: 0, mouse: 0, bird: 0, ball: 0, kedama: 0 }],
+    ['a negative count', { string: -1, tail: 2, teaser: 0, mouse: 0, bird: 0, ball: 0, kedama: 0 }],
+    ['a count that is not whole', { string: 1.5, tail: 1, teaser: 1, mouse: 1, bird: 1, ball: 0, kedama: 0 }],
+    ['a count that is not a number', { string: '3', tail: 1, teaser: 1, mouse: 1, bird: 1, ball: 0, kedama: 0 }],
     ['not an object', 30],
     ['a list', [1, 1, 1, 1, 1]],
   ])('goes back to 1 of each kind when the stored counts have %s (FR5.4)', async (_label, preyCounts) => {
@@ -129,13 +129,13 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
 
   it('treats a kind that is not written as 0, and drops kinds that are not in the list (FR5.4)', async () => {
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 60, soundOn: true, background: 'dark', preyCounts: { mouse: 3, snake: 9 } }));
-    expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 0, tail: 0, teaser: 0, mouse: 3, bird: 0 });
+    expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 0, tail: 0, teaser: 0, mouse: 3, bird: 0, ball: 0, kedama: 0 });
   });
 
   it.each([
     [5, ONE_EACH],
     [30, SIX_EACH],
-    [50, { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10 }],
+    [50, { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10, ball: 0, kedama: 0 }],
   ])('turns an old prey count of %s into the same split per kind (FR5.4)', async (preyCount, expected) => {
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 60, soundOn: true, background: 'dark', preyCount }));
     expect(await createSettingsStore().load()).toEqual({
@@ -160,7 +160,7 @@ describe('settingsStore (FR4.2, FR2.6)', () => {
   });
 
   it('prefers the counts per kind when both the new and the old values are stored', async () => {
-    const preyCounts = { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 0 };
+    const preyCounts = { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 0, ball: 0, kedama: 0 };
     await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 60, soundOn: true, background: 'dark', preyCount: 30, preyCounts }));
     expect((await createSettingsStore().load()).preyCounts).toEqual(preyCounts);
   });

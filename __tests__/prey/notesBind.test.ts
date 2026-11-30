@@ -2,12 +2,16 @@
  * UI スレッドへ渡ったあとの形（偽の写し）で、警告の入れ直し（bindNotes）を確かめる（N2・N4・前提 P1・GR13）。
  * worklet は使う関数を定義のときに取り込むので、bindNotes を見張りに替えられない。入れ直しの「結果」（どの持ち物が、どの物を指すか）で確かめる。
  */
+import { NOTE_LABELS } from '../../src/prey/kinds/noteLabels';
 import { createWorld, pointWorld, setBoredMultiplier, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import type { World } from '../../src/prey/types';
 import { copyWorldLikeUi } from '../helpers/copyWorldLikeUi';
 import { installNotesProbe, probeControl } from '../helpers/notesProbe';
 import { evenly, specsOf } from '../helpers/preyCounts';
+
+/** 警告の 1 行の文（表 NOTE_LABELS の文 ＋ 受け取った値） */
+const noted = (code: number, got: string): string => `${NOTE_LABELS[code]} 受け取った値=${got}`;
 
 const tablet = { width: 1024, height: 768 };
 const half = () => 0.5;
@@ -77,7 +81,7 @@ describe('警告の入れ直し N-i1〜N-i7 (N2, N4, 前提 P1, GR13)', () => {
     probeControl.got = Number.NaN;
     warn.mockClear();
     stepWorld(w, tablet, 32, half);
-    expect(warn.mock.calls.map((c) => c[0])).toEqual(['note#21 受け取った値=NaN']);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([noted(21, 'NaN')]);
     expect(w.warned!.notes.count).toBe(0);
     // 同じ code は、もう出ない
     stepWorld(w, tablet, 48, half);
@@ -134,7 +138,7 @@ describe('警告の入れ直し N-i1〜N-i7 (N2, N4, 前提 P1, GR13)', () => {
     probeControl.got = 7;
     warn.mockClear();
     stepWorld(w2, tablet, 48, half);
-    expect(warn.mock.calls.map((c) => c[0])).toEqual(['note#30 受け取った値=7']);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([noted(30, '7')]);
     // (5) 写さずにもう 1 回操作しても、入れ直さない
     const swapped = { swapped: true };
     (w2.agents[0].state as Stacked).own.notes = swapped;

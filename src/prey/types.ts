@@ -179,6 +179,8 @@ export type MotionModifier = {
   wrap(inner: BehaviorWithExtras, params: Record<string, unknown>): BehaviorWithExtras<ModifiedState>;
   requires: readonly string[];
   timeOffset?(own: unknown, now: number): number;
+  /** U2：部品の数（ModifierUse の params）のまちがいを、まとめて返す（なければ空）。種類の定義を作るときに確かめる（NFR11.3） */
+  validate?(params: Record<string, unknown>): string[];
 };
 
 /**

@@ -8,7 +8,7 @@
  * 獲物ごとの違いは、種類の動きの部品（kinds/index.ts の PREY_BEHAVIORS）に任せる。ここには種類ごとの分岐を書かない。
  * UI スレッドで動かす関数は 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
  */
-import { PREY_BASE_BEHAVIORS, PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS } from '../kinds';
+import { PREY_BASE_BEHAVIORS, PREY_BEHAVIORS, PREY_COLORS, PREY_KIND_IDS, PREY_KINDS } from '../kinds';
 import {
   NO_BORED_MULTIPLIER,
   type Agent,
@@ -244,6 +244,15 @@ export function isAnythingOnScreen(world: World, field: Field): boolean {
 }
 
 /**
+ * 警告の頭（kind の欄）に出す種類の名前（NFR11.2）。種類の一覧にある id ならその id、それ以外（長い文字・記号を含む文字・数・undefined）は 'unknown'。
+ * 呼び出し側から来た値を、一覧と照らさずにログに出さない（U1 のレビュー R-07。U2 の持ち越し）。一覧は PREY_KIND_IDS を直接見る（id を二重に持たない）
+ */
+export function previewKindLabel(kindId: unknown): string {
+  'worklet';
+  return typeof kindId === 'string' && PREY_KIND_IDS.includes(kindId) ? kindId : 'unknown';
+}
+
+/**
  * 見本の世界で、種類の大きさと速さの倍率を変える（WF6。BR2.3・BR2.4・BR6.3）。その種類の獲物すべてに入れる。
  * 獲物は今いる所から続けて動き、次のコマから、新しい大きさで描き・当たり、新しい速さで動く（入り直さない）。
  * 数でない値は 1 にし、0.5〜2 に収める（直したら警告）。遊びの世界では、受け付けず、警告を残す（BR2.6）。
@@ -251,11 +260,12 @@ export function isAnythingOnScreen(world: World, field: Field): boolean {
 export function setPreviewScales(world: World, kindId: string, sizeScale: number, speedScale: number): void {
   'worklet';
   enterOperation(world);
+  const label = previewKindLabel(kindId);
   if (world.previewMode !== true) {
-    warnFixed(kindId, 'setPreviewScales', sizeScale, '遊びの世界では倍率を変えられない（見本の世界だけ）');
+    warnFixed(label, 'setPreviewScales', sizeScale, '遊びの世界では倍率を変えられない（見本の世界だけ）');
   } else {
-    const size = fixNumber(kindId, 'sizeScale', sizeScale, 1, SCALE_MIN, SCALE_MAX, false);
-    const speed = fixNumber(kindId, 'speedScale', speedScale, 1, SCALE_MIN, SCALE_MAX, false);
+    const size = fixNumber(label, 'sizeScale', sizeScale, 1, SCALE_MIN, SCALE_MAX, false);
+    const speed = fixNumber(label, 'speedScale', speedScale, 1, SCALE_MIN, SCALE_MAX, false);
     for (const a of world.agents) {
       if (a.kind !== kindId) continue;
       a.sizeScale = size;

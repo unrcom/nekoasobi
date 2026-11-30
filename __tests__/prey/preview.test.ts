@@ -1,3 +1,4 @@
+import { innermostState } from '../../src/prey/behaviors/modifiers';
 import type { BirdJointState } from '../../src/prey/behaviors/birdJoint';
 import { applyModifiers, isModifiedState, probe } from '../../src/prey/behaviors/modifiers';
 import type { ToyAgentState } from '../../src/prey/behaviors/strand';
@@ -32,7 +33,7 @@ function run(world: World, from: number, frames: number): number {
 }
 
 function forceStringLeave(agent: Agent): void {
-  const toy = (agent.state as ToyAgentState).toy;
+  const toy = (innermostState(agent.state) as ToyAgentState).toy;
   toy.travel!.hasBeenInside = true;
   toy.startledUntil = 0;
   toy.points.forEach((p) => {
@@ -66,7 +67,7 @@ describe('見本の世界 (BR6.1〜BR6.6)', () => {
   it('BR6.2: touching a preview changes nothing: no hit, no ripple, no finger position, no touch boost, no touched time', () => {
     const w = previewWorld('mouse', SMALL);
     run(w, 0, 60);
-    const m = (w.agents[0].state as { mouse: { x: number; y: number } }).mouse;
+    const m = (innermostState(w.agents[0].state) as { mouse: { x: number; y: number } }).mouse;
     const before = JSON.stringify(w.agents);
     const result = touchWorld(w, { x: m.x, y: m.y }, ignored, 2_000, half);
     expect(result).toEqual({ hit: false, cues: [], hitKinds: [] });
@@ -113,7 +114,7 @@ describe('見本の世界 (BR6.1〜BR6.6)', () => {
     const w = previewWorld('string', SMALL, 1, 1);
     run(w, 0, 20);
     const a = w.agents[0];
-    const toy = (a.state as ToyAgentState).toy;
+    const toy = (innermostState(a.state) as ToyAgentState).toy;
     const head = { ...toy.points[0] };
     const width = toy.width;
     setPreviewScales(w, 'string', 2, 2);
@@ -194,8 +195,22 @@ describe('見本の世界 (BR6.1〜BR6.6)', () => {
         x?: number;
         y?: number;
         dir?: number;
+        center?: { x: number; y: number };
+        tail?: { x: number; y: number }[];
       };
-      if (state.mouse) expect([state.mouse.x, state.mouse.y, state.mouse.dir]).toEqual([358, 160, 1]);
+      if (kind.id === 'ball') {
+        // はねるボール：玉の中心が世界の真ん中（BR6.7）
+        expect([state.x, state.y]).toEqual([358, 160]);
+      } else if (kind.id === 'kedama') {
+        // けだま：玉と尻尾の点がすべて世界の中・尻尾は玉の下へまっすぐ（BR6.7）
+        expect(state.center!.x).toBe(358);
+        for (const p of [state.center!, ...state.tail!]) {
+          expect(p.x).toBeGreaterThanOrEqual(0);
+          expect(p.x).toBeLessThanOrEqual(716);
+          expect(p.y).toBeGreaterThanOrEqual(0);
+          expect(p.y).toBeLessThanOrEqual(320);
+        }
+      } else if (state.mouse) expect([state.mouse.x, state.mouse.y, state.mouse.dir]).toEqual([358, 160, 1]);
       else if (state.toy) {
         const xs = state.toy.points.map((p) => p.x);
         // 体の頭（先）は右、世界の幅の中に収まる
