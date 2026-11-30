@@ -1,0 +1,47 @@
+/**
+ * U3 端末の設定：決まりの数と、保存のキー（BR2〜BR5・BR13・SD9・SD14）。
+ * 範囲と刻みは、ここ 1 か所に置く。純粋な部品（LC1〜LC4）が読む。
+ */
+
+/** 新しい設定の保存のキー（最後の数は保存の形の番号で、アプリの版ではない） */
+export const SETTINGS_KEY_V2 = 'nekoui.settings.v2';
+/** v0.2 の設定の保存のキー。読むのは読み替えの関数だけ（BR10.1） */
+export const LEGACY_SETTINGS_KEY_V1 = 'nekoui.settings.v1';
+/** 確かめ用の表示の保存のキー（v0.2 のまま。BR12.3） */
+export const DEBUG_FLAGS_KEY = 'nekoui.debugFlags.v1';
+/** 「読めなかった」の印のキー（U6 の SD4 と同じ名前と形） */
+export const READFAIL_MARK_KEY = 'nekoui.readfail.v1';
+
+/** 書く文字を、いつもこの長さ以上にそろえる（U6 の SD4 と同じ。1,024 の境目を必ず超える） */
+export const PAD_MIN_LENGTH = 1100;
+/** これより長い保存は、読まずに unreadable にする（SD9） */
+export const MAX_STORED_LENGTH = 16384;
+
+export const TOTAL_MAX = 50;
+export const COUNT_MIN = 1;
+export const COUNT_MAX = 20;
+
+export const INTERVAL_MIN = 0;
+export const INTERVAL_MAX = 60;
+export const SECONDS_STEP = 0.5;
+
+export const SCALE_MIN = 0.5;
+export const SCALE_MAX = 2;
+export const SCALE_STEP = 0.1;
+
+export const PLAY_CAP_MIN = 1;
+export const PLAY_CAP_MAX = 120;
+export const PLAY_CAP_DEFAULT = 5;
+
+export const ABSENT_END_OPTIONS = [30, 60, 120, 300] as const;
+export const BORED_OPTIONS = [10, 30, 60, 120] as const;
+export const BACKGROUND_OPTIONS = ['dark', 'light'] as const;
+
+export const ABSENT_END_DEFAULT = 30;
+export const BORED_DEFAULT = 10;
+
+/** v0.2 までの 5 種類（読み替えで v0.2 の数を読むのは、この 5 つだけ。BR10.2・BR10.5） */
+export const LEGACY_KIND_IDS: readonly string[] = ['string', 'tail', 'teaser', 'mouse', 'bird'];
+
+/** 「v0.0.0 と同じ」で「✓」・1 匹にする種類（BR7.1） */
+export const PRESET_V0_KIND_IDS: readonly string[] = ['string', 'tail', 'teaser', 'mouse'];
