@@ -982,3 +982,107 @@ describe('U6 保存の鍵に、操作のための新しい鍵がない', () => {
     expect(keys).toContain(PENDING_KEY_V2);
   });
 });
+
+describe('U6 R-01 消す頼みの返事を待つ間に「アカウントがない」を受けた（レビュー iteration 1 の R-01）', () => {
+  const flush = async () => {
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+  };
+
+  /** 消す頼みの返事を止めておく。返事を返す関数（`release`）と、消す頼みの結果を返す */
+  async function heldDelete(h: AccountHarness, reply: () => ReturnType<typeof okReply> | typeof NO_REPLY) {
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const origCall = h.ops.call.bind(h.ops);
+    h.ops.call = async (op, body, opts) => {
+      if (op === 'delete_account') await held;
+      return origCall(op, body, opts);
+    };
+    h.ops.reply = (op) => (op === 'delete_account' ? reply() : okReply());
+    const pendingDelete = h.account.deleteAccount();
+    await flush(); // 消す頼みが、返事の待ちに着くまで
+    return { release, pendingDelete };
+  }
+
+  it('U6-R01a: 返事を待つ間に記録の送りが「アカウントがない」を受けても、先に gone にしない。返事が ok で来たら、not_started で終わり、「この端末で消した」が 1 回届く。不要な警告は出ない', async () => {
+    const h = await anonymous();
+    await keep(h, 'r1');
+    const deleted = jest.fn();
+    h.account.onDeviceDeleted(deleted);
+    const { release, pendingDelete } = await heldDelete(h, () => okReply({ apple_revoked: false, already_deleted: false }));
+    h.gate.next = { type: 'gone' };
+    await h.records.retry(); // 送りが「アカウントがない」を受ける（BR3.8）。消す頼みが走っている
+    h.gate.next = undefined;
+    expect(h.account.state().phase).toBe('anonymous'); // 返事を待つ間は、gone にしない
+    release();
+    expect(await pendingDelete).toEqual({ kind: 'delete', status: 'succeeded' });
+    await h.account.settled();
+    expect(h.account.state()).toMatchObject({ phase: 'not_started', operationNote: undefined });
+    expect(pending(h)).toBe(0);
+    expect((await h.session.read()).status).toBe('none');
+    expect(deleted).toHaveBeenCalledTimes(1);
+    expect(h.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+    expect(h.lines.filter((l) => l.includes('delete_cleanup_stopped'))).toHaveLength(0);
+  });
+
+  it('U6-R01b: 後片付けが表で止まったとき（返事を待つ間にログインの情報が使えなくなり、phase が pending になった）は、「消せた」と返さない。警告が 1 つ。メモは残る', async () => {
+    const h = await anonymous();
+    await keep(h, 'r1');
+    const deleted = jest.fn();
+    h.account.onDeviceDeleted(deleted);
+    const { release, pendingDelete } = await heldDelete(h, () => okReply({ apple_revoked: false, already_deleted: false }));
+    h.auth.signInResult = () => ({ reply: { type: 'no_reply' } }); // 新しい匿名を作れない：pending のまま（作り直しが済まない）
+    h.gate.next = { type: 'ambiguous' }; // ログインの情報が使えない（BR9.2）：anonymous → pending
+    await h.records.retry();
+    await flush();
+    h.gate.next = undefined;
+    expect(h.account.state().phase).toBe('pending');
+    release();
+    expect(await pendingDelete).toEqual({ kind: 'delete', status: 'failed', error: { kind: 'server_error' } });
+    expect(h.lines.filter((l) => l.includes('delete_cleanup_stopped'))).toHaveLength(1);
+    expect(h.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(1); // pending>not_started（表にない移り方）
+    expect(deleted).not.toHaveBeenCalled();
+    expect(h.account.state().operationNote).toMatchObject({ kind: 'delete' }); // 次の起動で、決めてよいメモになる
+  });
+
+  it('U6-R01c: 返事が来ない（network）形でも、あとで「アカウントがない」を扱う。メモ（unsettled）が先に決める（BR6.9）：後片付けが済み、「この端末で消した」が 1 回届く', async () => {
+    const h = await anonymous();
+    await keep(h, 'r1');
+    const deleted = jest.fn();
+    h.account.onDeviceDeleted(deleted);
+    const { release, pendingDelete } = await heldDelete(h, () => NO_REPLY);
+    h.gate.next = { type: 'gone' };
+    await h.records.retry();
+    h.gate.next = undefined;
+    release();
+    expect(await pendingDelete).toEqual({ kind: 'delete', status: 'failed', error: { kind: 'network' } });
+    await h.account.settled();
+    expect(h.account.state()).toMatchObject({ phase: 'not_started' });
+    expect(pending(h)).toBe(0);
+    expect(deleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('U6-R01d: つなぐの最中の「アカウントがない」は、今までどおり、すぐ gone にする（直したのは、消す頼みの間だけ）', async () => {
+    const h = await anonymous();
+    await keep(h, 'r1');
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    h.auth.linkResult = async () => {
+      await held;
+      return { reply: { type: 'ok' } };
+    };
+    const linking = h.account.link('google');
+    await flush();
+    h.gate.next = { type: 'gone' };
+    await h.records.retry();
+    await flush();
+    h.gate.next = undefined;
+    expect(h.account.state().phase).toBe('gone'); // 操作が終わるのを待たない（今までと同じ）
+    release();
+    await linking;
+    await h.account.settled();
+  });
+});

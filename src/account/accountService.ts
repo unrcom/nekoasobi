@@ -159,6 +159,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   /** 走っている操作（BR1.3）。同じ「はじめる」は、結果を共有する */
   let running: { kind: AccountOperation['kind']; promise: Promise<AccountOperation> } | undefined;
   let foregroundAfter = false;
+  /** 消す頼みの返事を待つ間に「アカウントがない」を受けた（R-01）：操作が終わってから、1 回だけ扱う */
+  let goneAfterDelete = false;
   const inflight = new Set<Promise<void>>();
 
   const canWrite = () => loadState === 'ok' || loadState === 'corrupt';
@@ -166,8 +168,14 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
   const readStatus = (): 'ok' | 'unreadable' => (loadState === 'failed' || slot.isBlocked() ? 'unreadable' : 'ok');
 
+  /** 片付けの途中（`cleanupPending`）で、保存の中身（まだ決めていないメモのある状態）をメモリに置いたまま、画面には gone を見せるための値（R-02） */
+  let heldGone: { goneReason: GoneReason | undefined } | undefined;
+
   const view = (): AccountView => ({
     ...st(),
+    ...(cleanupPending && heldGone
+      ? { phase: 'gone' as const, goneReason: heldGone.goneReason ?? ('inactive' as const), userId: undefined, linkedProvider: undefined }
+      : {}),
     readStatus: readStatus(),
     cleanupPending,
     ...(email !== undefined && st().phase === 'linked' ? { linkedEmail: email } : {}),
@@ -335,8 +343,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
    * 消せたあとの後片付け（SD7 の手順 1〜6。BR7.2）。途中で止まっても、「消せた」の印で、あとの手順から続けられる。
    * 状態を読めない・書けない起動でも、メモリの写しが正なので続ける（書けなかった分は、状態の書き直し（`flush`）が書く）。
    */
-  const finishDeleteCleanup = async (note: OperationNote): Promise<void> => {
-    if (!mayMoveTo('not_started')) return; // 表にない移り方：何も消さずに止める（BR1.2）
+  const finishDeleteCleanup = async (note: OperationNote): Promise<boolean> => {
+    if (!mayMoveTo('not_started')) return false; // 表にない移り方：何も消さずに止める（BR1.2）。止まったことを、呼び手に返す（R-01）
     if (note.serverConfirmed !== true) {
       await commit((cur) => (cur.operationNote ? { ...cur, operationNote: { ...cur.operationNote, serverConfirmed: true } } : cur)); // 1
     }
@@ -354,6 +362,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     const notified = await notifyDeviceDeleted(); // 5
     if (notified) await commit((cur) => ({ ...cur, operationNote: undefined, unverifiedNote: undefined })); // 6
     else log.emitWhileFailing('operation_failed', 'device_deleted_not_notified', { reason: 'device_deleted_not_notified' });
+    return true;
   };
 
   /** まとめは済んだとみる（BR6.8）：not_started・merged。記録は捨てず、持ち主を空にする（S0 で戻したら送る）。ログインを消す */
@@ -670,6 +679,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
   /** 走っている操作があるあいだは、前面に戻ったときの確かめをしない。操作が終わってから 1 回だけ行う（BR10.2） */
   const afterOperation = (): void => {
+    if (goneAfterDelete) {
+      // 消す頼みの間に来た「アカウントがない」（R-01）：消せていれば、もう not_started か gone。そのときは何もしない（余計な警告を出さない）
+      goneAfterDelete = false;
+      const phase = st().phase;
+      if (phase !== 'not_started' && phase !== 'gone') void track(enterGone());
+    }
     if (!foregroundAfter) return;
     foregroundAfter = false;
     void self.checkOnForeground();
@@ -677,6 +692,10 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
   // 記録を送って「アカウントがない」と言われた（BR3.8）：BR8.3 の道（RecordSync は、自分では捨てない）
   records.onAccountGone(() => {
+    if (running?.kind === 'delete') {
+      goneAfterDelete = true; // 消す頼みの返事を待つ間は、先に gone にしない。返事が来て後片付けが済んでから扱う（R-01）
+      return;
+    }
     void track(enterGone());
   });
 
@@ -845,11 +864,24 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     async reread() {
       // 読むだけで書かない（C-A2）。1 回の呼び出しで 1 回読む。結果は知らせで返る。ok のあとの確かめは、U6 が別に続ける
       const wasCleanup = cleanupPending;
+      heldGone = undefined; // 前の reread で「メモを決められなかった」ときの見せ方は、読み直すたびに作り直す
       const goneBefore = st(); // 読み直すと、メモリの状態が、保存の中身に置きかわる。片付けの途中なら、gone を保つ
       const read = await slot.load();
       loadState = read.status === 'ok' ? 'ok' : read.status === 'corrupt' ? 'corrupt' : 'failed';
       if (wasCleanup && read.status === 'ok') {
-        // 読めた：BR8.3 の順で全部行う（記録を捨てる → gone を書く → ログインを消す）。保存の中のメモは、残す
+        // 読めた：決めてよいメモ（まとめ・消す）があれば、BR8.3 より先に、メモで決める（BR6.9。C-A5。R-02）
+        const decided = await decideNote();
+        if (decided === 'decided') {
+          cleanupPending = false; // メモの道が、記録・ログイン・状態まで片付けた
+          publish();
+          return;
+        }
+        if (decided === 'unknown') {
+          heldGone = { goneReason: goneBefore.goneReason }; // 確かめられない（通信がない）：書かずに止める。画面には gone を見せ続ける。cleanupPending は真のまま。次の reread で、また照らす
+          publish();
+          return;
+        }
+        // メモがない（または、メモのアカウントがまだある）：BR8.3 の順で全部行う（記録を捨てる → gone を書く → ログインを消す）
         const stored = st();
         if (!mayMoveTo('gone')) {
           publish(); // 表にない移り方：何も消さずに止める（BR1.2）。cleanupPending は、そのまま（次の reread で、また照らす）
@@ -1164,7 +1196,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
           const reply = await opsClient.deleteAccount(authorizationCode);
           if (reply.type === 'ok' || reply.type === 'gone') {
             // 消せた（already_deleted も。決まった「ない」の返事も）：「消せた」の印を書いて、後片付けへ（SD7）
-            await finishDeleteCleanup(note);
+            const cleaned = await finishDeleteCleanup(note);
+            if (!cleaned) {
+              // 後片付けが表で止まった：消せたとは返さない（R-01）。メモは残り、次の起動で決めてよいメモになる
+              log.emit('operation_failed', { reason: 'delete_cleanup_stopped' });
+              return fail('delete', 'server_error');
+            }
             return succeed('delete');
           }
           if (reply.type === 'kind') {

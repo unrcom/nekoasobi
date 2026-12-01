@@ -10,7 +10,7 @@ import { DAY, USER_A, createAccountHarness, reopen } from '../helpers/account/ac
 import type { AccountHarness } from '../helpers/account/accountHarness';
 import { record } from '../helpers/account/recordHarness';
 import { ACCOUNT_KEY, INACTIVE_PERIOD_MS, PENDING_KEY_V2, RECREATE_AFTER_MS } from '../../src/account/policy';
-import type { DeviceAccount } from '../../src/account/types';
+import type { DeviceAccount, OperationNote } from '../../src/account/types';
 
 const goneReply = { type: 'json' as const, status: 200, body: { ok: false, error: { kind: 'account_gone' } } };
 const lastView = (h: AccountHarness) => h.views[h.views.length - 1];
@@ -221,6 +221,79 @@ describe('U6 XT-05 cleanupPending（C-A5）', () => {
     expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toEqual([]);
     expect(JSON.parse(droid.rows()[ACCOUNT_KEY])).toMatchObject({ phase: 'gone', goneReason: 'inactive' });
     expect((await second.session.read()).status).toBe('none');
+  });
+});
+
+describe('U6 R-02 reread の後片付けで、決めてよいメモを先に決める（C-A5。レビュー iteration 1 の R-02）', () => {
+  const FRESH = { type: 'fresh' as const, accessToken: 't', userId: USER_A, expiresAt: 0 };
+  const NO_REPLY_OPS = { type: 'no_reply' as const };
+  const older = { startedAt: 1, fromUserId: USER_A, launchId: 'older-launch' }; // 前の起動で閉じたメモ（決めてよいメモ）
+
+  /** 読めない起動で、アカウントがないと受け、gone（cleanupPending）になった形。保存の中には、前の起動のメモがある */
+  async function unreadableWithNote(note: OperationNote) {
+    const droid = androidLikeStorage();
+    const h = createAccountHarness({ android: droid });
+    await h.putSession();
+    await h.putState({ phase: 'anonymous', userId: USER_A });
+    h.table.onInsert = () => ({ type: 'no_reply' });
+    h.gate.next = FRESH;
+    await open(h);
+    await h.records.saveRecord(record('disk1'));
+    await h.putState({ phase: 'anonymous', userId: USER_A, operationNote: note }); // 保存の中のメモ（読めない起動では見えない）
+    const second = createAccountHarness({ android: droid, keyStore: h.keyStore });
+    second.gate.next = FRESH;
+    second.ops.reply = () => goneReply;
+    droid.faults.failNextGet(ACCOUNT_KEY); // 開いたときの 1 回だけ読めない
+    await open(second);
+    expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true });
+    return { droid, second };
+  }
+
+  it('U6-R02a: 保存の中に「消せた」の印つきの消すメモがある：reread で、メモが先に決める（後片付け）。not_started・「この端末で消した」が 1 回・cleanupPending が消える。次の起動も、警告なしで終わる', async () => {
+    const { droid, second } = await unreadableWithNote({ ...older, kind: 'delete', state: 'unsettled', serverConfirmed: true });
+    const deleted = jest.fn();
+    second.account.onDeviceDeleted(deleted);
+    await second.account.reread();
+    await second.account.settled();
+    expect(second.account.state()).toMatchObject({ phase: 'not_started', cleanupPending: false, operationNote: undefined });
+    expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toEqual([]);
+    expect((await second.session.read()).status).toBe('none');
+    expect(deleted).toHaveBeenCalledTimes(1);
+    expect(second.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+    // 次の起動：止まり続けない（警告が出ない。メモも残らない）
+    const third = createAccountHarness({ android: droid, keyStore: second.keyStore });
+    third.account.onDeviceDeleted(() => undefined);
+    await open(third);
+    expect(third.account.state()).toMatchObject({ phase: 'not_started', readStatus: 'ok' });
+    expect(third.account.state().operationNote).toBeUndefined();
+    expect(third.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+  });
+
+  it('U6-R02b: 保存の中にまとめのメモがある：reread で、メモが先に決める（enterMerged）。not_started・merged・cleanupPending が消える', async () => {
+    const { droid, second } = await unreadableWithNote({ ...older, kind: 'merge', state: 'unsettled' });
+    await second.account.reread();
+    await second.account.settled();
+    expect(second.account.state()).toMatchObject({ phase: 'not_started', goneReason: 'merged', cleanupPending: false, operationNote: undefined });
+    expect(JSON.parse(droid.rows()[ACCOUNT_KEY])).toMatchObject({ phase: 'not_started', goneReason: 'merged' });
+    expect(second.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+  });
+
+  it('U6-R02c: メモがあり、アカウントがあるかを確かめられない（通信がない）：書かずに止まる。cleanupPending は真のまま。記録も、ログインも、保存の状態も、そのまま。次の reread で、また照らす', async () => {
+    const { droid, second } = await unreadableWithNote({ ...older, kind: 'delete', state: 'unsettled' });
+    second.ops.reply = () => NO_REPLY_OPS; // メモのアカウントがあるかを、確かめられない
+    await second.account.reread();
+    await second.account.settled();
+    expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true });
+    expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1); // 記録は捨てていない
+    expect((await second.session.read()).status).toBe('session'); // ログインも、そのまま
+    expect(JSON.parse(droid.rows()[ACCOUNT_KEY])).toMatchObject({ phase: 'anonymous', operationNote: { kind: 'delete' } }); // 保存の状態は、書きかえていない
+    expect(second.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+    // 通信が戻ったら、次の reread で、メモが決める
+    second.ops.reply = () => goneReply;
+    second.account.onDeviceDeleted(() => undefined);
+    await second.account.reread();
+    await second.account.settled();
+    expect(second.account.state()).toMatchObject({ phase: 'not_started', cleanupPending: false });
   });
 });
 
