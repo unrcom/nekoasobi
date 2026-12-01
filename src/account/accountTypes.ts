@@ -2,6 +2,7 @@
  * U6 AccountService の外への約束の型（GA の C-A1〜C-A7）。U7 は `import type` して使う（`nekoui.` の文字を U7 に書かない）。
  * 型だけを置く（実行時のコードはない）。
  */
+import type { UpgradeOutcome } from '../settings/types';
 import type { AccountOperation, DeviceAccount, LoginRestore, Provider, StorageKind, UpgradeMarker } from './types';
 
 /**
@@ -53,6 +54,11 @@ export type AccountService = {
   acknowledgeLoss(kind: StorageKind): Promise<AcknowledgeResult>;
   /** C-A7：確かめ用の表示（7 回タップ）に 1 行出す */
   loginRestore(): LoginRestore;
+  /**
+   * v0.2 からの引き継ぎの終わりに、LegacyUpgrade が頼む（BR11.6。状態を書くのは AccountService だけ。BR1.1）。
+   * 保存に状態がなければ、not_started で書く（S0 を出す。FR8.1）。すでにあれば、何もしない。読めない起動では、何も書かない。計画の約束の表にない追加（Step 24）
+   */
+  initForUpgrade(): Promise<void>;
 };
 
 /** LegacyUpgrade の外への約束（BR11） */
@@ -64,10 +70,15 @@ export type LegacyUpgradeService = {
 };
 
 export type LegacyUpgradeResult = {
-  /** 引き継ぎを終えた（印が completed）か */
+  /** 引き継ぎを終えた（印が completed）か。印を書かなかった（新しい端末・印のキーを読めない）ときは false */
   completed: boolean;
   /** S0 に M12 を出すか */
   showLegacyNotice: boolean;
   /** 設定の分の結果（U3。`legacy_unreadable` 相当は、印のキーを読めなかったとき） */
   settingsResult: UpgradeMarker['settingsResult'];
+  /**
+   * U3 の結果そのまま（`readResult` を含む）。AppState は、これと `loadSettings` の結果を、U3 の `decideStartupSettings` にそのまま渡す（R-09）。
+   * 印が completed の起動は `NO_LEGACY_OUTCOME`。**計画の型にない追加（Step 24）：U7 が `settingsResult` の文字だけでは、設定の知らせを決められないため**
+   */
+  outcome: UpgradeOutcome;
 };

@@ -77,6 +77,7 @@ export type AccountCore = Pick<
   | 'checkOnForeground'
   | 'onNetworkRestored'
   | 'loginRestore'
+  | 'initForUpgrade'
 > & {
   /** RecordSync に渡す、使えるセッションの窓口（SD2・SD11）。組み立てが、RecordSync に渡す */
   sessionProvider: SessionProvider;
@@ -827,6 +828,19 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     availableProviders: () => (deps.platform === 'ios' ? ['apple', 'google'] : ['google']),
 
     loginRestore: (): LoginRestore => sessionStorage.loginRestore(),
+
+    /** BR11.6：引き継ぎの終わりに、保存に状態がなければ not_started で書く（S0 を出す）。すでにあれば何もしない。読めなければ何も書かない */
+    async initForUpgrade() {
+      try {
+        if (loadState !== 'unloaded') return; // 起動の初め（`checkOnOpen` の前）に、1 回だけ呼ぶ約束。読んだあとは何もしない
+        const read = await slot.load();
+        loadState = read.status === 'ok' ? 'ok' : read.status === 'corrupt' ? 'corrupt' : 'failed';
+        if (read.status !== 'ok' || read.value !== null) return; // 読めない・壊れている・すでにある：書かない
+        await commit((cur) => cur); // 初めの値（not_started）を書く
+      } catch (e) {
+        log.emit('operation_failed', { reason: 'init_for_upgrade', cause: e instanceof Error ? e.name : typeof e });
+      }
+    },
 
     /** C-A3：読めなかった印の付いた種類だけ（種類の名前で。保存のキーの文字ではない）。`nulls` は、保存した印の null の数 */
     storageHealth(): StorageHealth {

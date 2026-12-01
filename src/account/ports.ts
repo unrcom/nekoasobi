@@ -16,6 +16,12 @@ export type KeyStorePort = {
   delete(key: string): Promise<void>;
 };
 
+/**
+ * 保存のキーの一覧（`AsyncStorage.getAllKeys` の窓口）。LegacyUpgrade が、v0.2 の「sb-…-auth-token」を探すためだけに使う（BR11.1・BR11.4）。
+ * U3 の `KeyValueStorage` には、一覧の口がない。**本物は、U7 の組み立てが渡す**（U6 は AsyncStorage を import しない。UT-26）。読めなければ投げる
+ */
+export type StorageKeysPort = { getAllKeys(): Promise<readonly string[]> };
+
 /** 時計（端末の時刻。ミリ秒）。U6 のコードは `Date` を直接使わず、渡された時計だけを使う */
 export type ClockPort = { now(): number };
 
