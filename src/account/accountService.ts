@@ -9,23 +9,37 @@
  * 「消されていた」（BR8.3）は、`report_activity`・セッションの更新・**RecordSync の `onAccountGone` の知らせ**（BR3.8）のどれから来ても、
  * 同じ道で行う：送れていない記録を捨てる（RecordSync の `discardExcept`）→ gone を書く → 端末のログインを消す（状態を先に書く）。
  * 状態を読めない起動（SD6）：メモリだけで gone にし、ディスクの片付けは次の機会に回す（`cleanupPending`）。
- * 操作（つなぐ・戻す・消す）・メモ（`operationNote`・`unverifiedNote`）の決め・`acknowledgeLoss`・`storageHealth` は、Step 20〜22 でこのファイルに足す。
- * TODO(Step 22)：決めてよいメモ（BR6.9）があるとき、BR8.3・BR9.1 より先にメモで決める。いまは、メモを読み書きせず、状態の中に残すだけ
- * （この版のテストは、メモのない形だけ。メモを足すときに、決める道を 1 か所に足す）。
+ * 操作（Step 20。SD7・SD13・BR4.x〜BR7.x）：つなぐ（`link`）・S0 で戻す（`restoreFromWelcome`）・S9 で戻す（`restoreIntoLinked`）・消す（`deleteAccount`）と、
+ * 「この端末で消した」の知らせ（`onDeviceDeleted`）。操作は 1 つずつ（走っている間の 2 つ目は `busy`）。まとめる・消すの頼みの前に、メモ（`operationNote`）を書く。
+ * しるし・印・nonce（`ProviderCredential`）は、1 つの操作の中の変数だけに持つ（結果・状態・メモ・ログ・保存に入れない。SD13）。
+ * 決めてよいメモ（BR6.9）は、BR8.3・BR9.1 より先に、BR6.8（merge）・BR7.5（delete）で決める（`decideNote`）。
+ * 確かめられない「消している」メモ（SD8）は、ここでは「作る」だけ（`convertToUnverified`）。決める 3 つの道・`acknowledgeLoss`・`storageHealth` は Step 22。
  * 時計・乱数・通信・保存・ログは、渡されたものだけを使う。投げない（操作は結果で返す）。
  */
 import type { PaddedStore } from '../settings/paddedStore';
 import type { AccountService, AccountView } from './accountTypes';
 import { createKeyedSlot } from './keyedStore';
 import type { AccountLogPort } from './logPort';
-import type { AuthPort, ClockPort, IdPort, OpsPort, SessionProvider } from './ports';
+import type { AuthPort, ClockPort, IdPort, OpsPort, ProviderCredential, ProvidersPort, SessionProvider } from './ports';
+import { createOpsClient, isLinked } from './opsClient';
 import { ACCOUNT_KEY, INACTIVE_PERIOD_MS, RECREATE_AFTER_MS } from './policy';
 import { mapAuth, mapOps } from './replyMapper';
-import type { OpsName, OpsReply } from './replyMapper';
+import type { Mapped, OpsName, OpsReply } from './replyMapper';
 import type { RecordSyncOwnerPort, OwnerState } from './recordSyncTypes';
 import type { SessionGate } from './sessionGate';
 import type { SessionStorage } from './sessionStorage';
-import type { AccountOperation, AccountPhase, DeviceAccount, GoneReason, LoginRestore, Provider } from './types';
+import type {
+  AccountErrorKind,
+  AccountNotice,
+  AccountOperation,
+  AccountOperationKind,
+  AccountPhase,
+  DeviceAccount,
+  GoneReason,
+  LoginRestore,
+  OperationNote,
+  Provider,
+} from './types';
 
 export type AccountServiceDeps = {
   padded: PaddedStore;
@@ -33,6 +47,8 @@ export type AccountServiceDeps = {
   gate: SessionGate;
   auth: AuthPort;
   ops: OpsPort;
+  /** Apple・Google のサインインの窓口（`providers.ts`）。しるし・印・nonce は、これが返す `ProviderCredential` の中だけ */
+  providers: ProvidersPort;
   records: RecordSyncOwnerPort;
   clock: ClockPort;
   ids: IdPort;
@@ -40,7 +56,7 @@ export type AccountServiceDeps = {
   platform: 'ios' | 'android';
 };
 
-/** この版（Step 18）で出す口。操作・メモ・承認のある回復は、Step 20〜22 で足して、`AccountService` 全体にする */
+/** この版（Step 20）で出す口。確かめられないメモの決め・承認のある回復（`acknowledgeLoss`・`storageHealth`）は、Step 22 で足して、`AccountService` 全体にする */
 export type AccountCore = Pick<
   AccountService,
   | 'state'
@@ -48,6 +64,11 @@ export type AccountCore = Pick<
   | 'reread'
   | 'availableProviders'
   | 'start'
+  | 'link'
+  | 'restoreFromWelcome'
+  | 'restoreIntoLinked'
+  | 'deleteAccount'
+  | 'onDeviceDeleted'
   | 'checkOnOpen'
   | 'checkOnForeground'
   | 'onNetworkRestored'
@@ -84,8 +105,19 @@ export function ownerStateOf(account: DeviceAccount): OwnerState {
 
 type SignIn = { type: 'ok'; userId: string } | { type: 'rate_limited' } | { type: 'network' } | { type: 'error'; kind: 'server_error' | 'invalid_request' };
 
+/** 決めてよいメモの答え：`none`（メモなし・または決めずに続けてよい）・`decided`（メモで状態を決めた）・`unknown`（確かめられない。メモを残して次の機会に） */
+type NoteDecision = 'none' | 'decided' | 'unknown';
+
+const fail = (kind: AccountOperationKind, error: AccountErrorKind): AccountOperation => ({ kind, status: 'failed', error: { kind: error } });
+const succeed = (kind: AccountOperationKind, notice?: AccountNotice): AccountOperation => ({
+  kind,
+  status: 'succeeded',
+  ...(notice !== undefined ? { notice } : {}),
+});
+
 export function createAccountService(deps: AccountServiceDeps): AccountCore {
   const { padded, sessionStorage, gate, auth, ops, records, clock, ids, log } = deps;
+  const opsClient = createOpsClient(ops);
 
   const slot = createKeyedSlot<DeviceAccount>({
     key: ACCOUNT_KEY,
@@ -102,10 +134,10 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   let loadState: 'unloaded' | 'ok' | 'failed' | 'corrupt' = 'unloaded';
   let cleanupPending = false;
   let email: string | undefined;
-  /** この起動の印。メモ（Step 22）が使う。いまは、起動ごとに作るだけ */
+  /** この起動の印。メモに入れる（書いた起動と今の起動が違えば、前の起動で閉じたメモ。BR6.9・BR10.2） */
   let launchId = ids.uuid();
-  void launchId;
   const listeners = new Set<(view: AccountView) => void>();
+  const deviceDeletedListeners = new Set<() => void | Promise<void>>();
   /** 走っている操作（BR1.3）。同じ「はじめる」は、結果を共有する */
   let running: { kind: AccountOperation['kind']; promise: Promise<AccountOperation> } | undefined;
   let foregroundAfter = false;
@@ -138,10 +170,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   /** 状態の書き込み（BR1.1。1 本の列）。メモリの状態が正：書けなくても戻さない。期待は、受けたときに確かめる */
   const commit = async (
     change: (current: DeviceAccount) => DeviceAccount,
-    expect?: { phase: AccountPhase; userId?: string },
+    expect?: { phase: AccountPhase; userId?: string; guard?: (current: DeviceAccount) => boolean },
   ): Promise<'ok' | 'stale' | 'unsaved'> => {
     const pending = slot.mutate((cur) => {
-      if (expect && (cur.phase !== expect.phase || cur.userId !== expect.userId)) return { rejected: 'stale' };
+      if (expect && (cur.phase !== expect.phase || cur.userId !== expect.userId || (expect.guard && !expect.guard(cur)))) {
+        return { rejected: 'stale' };
+      }
       return { next: change(cur) };
     });
     publish();
@@ -212,9 +246,146 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     }
   };
 
+  // ---- メモ（operationNote）の決め（BR6.8・BR6.9・BR7.5。SD7） ----
+
+  /** 決めてよいメモ（BR6.9）：前の起動で閉じた（launchId が違う）か、終わったが決まっていない（unsettled）もの。今の起動の running は、走っている自分の操作のもの */
+  const decidableNote = (): OperationNote | undefined => {
+    const note = st().operationNote;
+    if (!note) return undefined;
+    if (note.state === 'running' && note.launchId === launchId) return undefined;
+    return note;
+  };
+
+  const clearNote = (): Promise<'ok' | 'stale' | 'unsaved'> => commit((cur) => (cur.operationNote ? { ...cur, operationNote: undefined } : cur));
+
+  const settleNote = (extra: Partial<OperationNote> = {}): Promise<'ok' | 'stale' | 'unsaved'> =>
+    commit((cur) => (cur.operationNote ? { ...cur, operationNote: { ...cur.operationNote, ...extra, state: 'unsettled' } } : cur));
+
+  /** 「この端末で消した」を、聞き手すべてに知らせる。1 つでも失敗したら（または聞き手がなければ）false（メモを残して、次の起動でもう一度知らせる。少なくとも 1 回。SD7） */
+  const notifyDeviceDeleted = async (): Promise<boolean> => {
+    if (deviceDeletedListeners.size === 0) return false;
+    let allOk = true;
+    for (const listener of [...deviceDeletedListeners]) {
+      try {
+        await listener();
+      } catch (e) {
+        allOk = false;
+        log.emit('operation_failed', { reason: 'device_deleted_listener', cause: e instanceof Error ? e.name : typeof e });
+      }
+    }
+    return allOk;
+  };
+
+  /**
+   * 消せたあとの後片付け（SD7 の手順 1〜6。BR7.2）。途中で止まっても、「消せた」の印で、あとの手順から続けられる。
+   * 状態を読めない・書けない起動でも、メモリの写しが正なので続ける（書けなかった分は、状態の書き直し（`flush`）が書く）。
+   */
+  const finishDeleteCleanup = async (note: OperationNote): Promise<void> => {
+    if (note.serverConfirmed !== true) {
+      await commit((cur) => (cur.operationNote ? { ...cur, operationNote: { ...cur.operationNote, serverConfirmed: true } } : cur)); // 1
+    }
+    await records.discardAll('device_deleted'); // 2
+    await commit((cur) => ({
+      ...cur,
+      phase: 'not_started',
+      goneReason: undefined,
+      userId: undefined,
+      linkedProvider: undefined,
+      retryAfter: undefined,
+    })); // 3：メモ（「消せた」の印を含む）と unverifiedNote は残す
+    email = undefined;
+    await clearLogin('deleted'); // 4
+    const notified = await notifyDeviceDeleted(); // 5
+    if (notified) await commit((cur) => ({ ...cur, operationNote: undefined, unverifiedNote: undefined })); // 6
+    else log.emitWhileFailing('operation_failed', 'device_deleted_not_notified', { reason: 'device_deleted_not_notified' });
+  };
+
+  /** まとめは済んだとみる（BR6.8）：not_started・merged。記録は捨てず、持ち主を空にする（S0 で戻したら送る）。ログインを消す */
+  const enterMerged = async (): Promise<void> => {
+    await records.clearOwner(st().unverifiedNote ? { except: st().unverifiedNote?.fromUserId } : undefined);
+    await commit((cur) => ({
+      ...cur,
+      phase: 'not_started',
+      goneReason: 'merged',
+      userId: undefined,
+      linkedProvider: undefined,
+      retryAfter: undefined,
+      operationNote: undefined,
+    }));
+    email = undefined;
+    await clearLogin('merged');
+  };
+
+  /** 決めてよいメモで、「アカウントがもうない」と分かったときの答え：merge は merged（BR6.8）、delete は後片付け（BR7.5。M26・M27 は出さない） */
+  const applyNoteGone = async (note: OperationNote): Promise<void> => {
+    if (note.kind === 'merge') await enterMerged();
+    else await finishDeleteCleanup(note);
+  };
+
+  /** 確かめられない「消している」メモに移す（SD8。メモを `unverifiedNote` に。決める 3 つの道は Step 22） */
+  const convertToUnverified = async (note: OperationNote): Promise<void> => {
+    await commit((cur) => ({
+      ...cur,
+      operationNote: undefined,
+      unverifiedNote: { fromUserId: note.fromUserId, startedAt: note.startedAt, accountKind: cur.phase === 'linked' ? 'linked' : 'anonymous' },
+    }));
+  };
+
+  /** メモのアカウントがあるかを、1 回確かめる（SD2・SD8）。「消せた」の印があれば、確かめずに gone */
+  const probeNoteAccount = async (note: OperationNote): Promise<'gone' | 'exists' | 'unknown' | 'unverified'> => {
+    if (note.serverConfirmed === true) return 'gone';
+    const ensured = await gate.ensureFresh();
+    if (ensured.type === 'gone') return 'gone';
+    if (ensured.type === 'transient') return 'unknown';
+    if (ensured.type === 'no_session') return 'unverified';
+    if (ensured.type === 'ambiguous') {
+      const decided = await diagnoseAmbiguous();
+      return decided === 'gone' ? 'gone' : decided === 'transient' ? 'unknown' : 'unverified';
+    }
+    if (ensured.userId !== note.fromUserId) return 'unverified'; // 新しいアカウントの返事では決めない（SD8）
+    const mapped = await opsClient.reportActivity();
+    if (mapped.type === 'gone') return 'gone';
+    if (mapped.type === 'ok') return 'exists';
+    return 'unknown';
+  };
+
+  /** 決めてよいメモがあれば、ほかの決まり（BR8.3・BR9.1・操作）より先に、メモで決める（BR6.9） */
+  const decideNote = async (): Promise<NoteDecision> => {
+    const note = decidableNote();
+    if (!note) return 'none';
+    if (!canWrite()) return 'unknown';
+    if (note.kind === 'delete' && note.serverConfirmed === true) {
+      await finishDeleteCleanup(note); // 印があるので、返事を待たずに続ける（SD7）
+      return 'decided';
+    }
+    const probe = await probeNoteAccount(note);
+    if (probe === 'gone') {
+      await applyNoteGone(note);
+      return 'decided';
+    }
+    if (probe === 'exists') {
+      if (note.kind === 'merge' && note.needsContinue === true) return 'none'; // 元のアカウントが残っていて、続きが要る：メモを残す（NFR5.6）
+      await clearNote(); // まとめ・消すは済んでいない
+      return 'none';
+    }
+    if (probe === 'unverified') {
+      if (note.kind === 'merge') {
+        await enterMerged(); // 確かめられないまとめは merged（SD8・NFR5.19 の終わり）
+        return 'decided';
+      }
+      await convertToUnverified(note);
+      return 'none';
+    }
+    return 'unknown';
+  };
+
   /** 消されていた（BR8.3）：記録を捨てる → gone を書く → 端末のログインを消す（状態を先に書く）。読めない起動は、メモリだけ（SD6） */
   const enterGone = async (): Promise<void> => {
-    // TODO(Step 22)：決めてよいメモ（BR6.9）があれば、ここより先に、メモで決める
+    const note = decidableNote();
+    if (note && canWrite()) {
+      await applyNoteGone(note); // 決めてよいメモがあれば、先にメモで（BR6.9）。M26・M27 は出さない
+      return;
+    }
     const prev = st();
     if (prev.phase === 'gone' && !cleanupPending) return;
     const reason: GoneReason = prev.phase === 'linked' ? 'other_device' : 'inactive';
@@ -270,7 +441,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
   /** セッションがない・使えないときの倒し方（BR1.5 の (1)・BR9.1 の「それでも決められない」） */
   const fallBackWithoutSession = async (): Promise<void> => {
-    // TODO(Step 22)：決めてよいメモがあれば、メモで決める
+    // 決めてよいメモは、確かめの初め（`reconcile` の `decideNote`）で、先に決めている
     if (st().phase === 'anonymous' && inactivePeriodPassed()) await enterGone();
     else await enterLoginLost();
   };
@@ -350,6 +521,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   /** 開いたとき・前面に戻ったときの確かめ（WF1 の 3 の 2〜7） */
   const reconcile = async (mode: 'open' | 'foreground'): Promise<void> => {
     if (cleanupPending) return; // 状態を読めない起動で gone：読めるまで、何も決めない
+    const decided = await decideNote(); // 決めてよいメモは、BR8.3・BR9.1 より先に（BR6.9）
+    if (decided !== 'none') return; // メモで決めた、または確かめられない（メモを残して、次の機会に）
     const read = await sessionStorage.read();
     if (read.status === 'unavailable') {
       log.emitWhileFailing('session_unavailable', 'reconcile', { reason: 'reconcile' });
@@ -425,6 +598,140 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   records.onAccountGone(() => {
     void track(enterGone());
   });
+
+  // ---- 操作（つなぐ・戻す・消す。Step 20） ----
+
+  /** 操作は 1 つずつ（BR1.3）。走っている間の 2 つ目は `busy`。投げない */
+  const beginOp = (kind: AccountOperationKind, work: () => Promise<AccountOperation>): Promise<AccountOperation> => {
+    if (running) return Promise.resolve(fail(kind, 'busy'));
+    const promise = (async (): Promise<AccountOperation> => {
+      try {
+        return await work();
+      } catch (e) {
+        log.emit('operation_failed', { kind, cause: e instanceof Error ? e.name : typeof e });
+        return fail(kind, 'server_error');
+      }
+    })().finally(() => {
+      running = undefined;
+      afterOperation();
+    });
+    running = { kind, promise };
+    return promise;
+  };
+
+  /**
+   * 操作の前の確かめ：状態を読めない起動・片付けを待つ間は `network`（UT-07）。決めてよいメモがあれば、先にメモで決める（NFR5.5。確かめられなければ `network`）。
+   * 状態の種類が合わなければ `invalid_request`（メモで決めて変わったときは `account_gone`。画面は、状態を見て S0 へ）。
+   * まとめの「続きが要る」メモがあるときは、S9 の「前の記録を戻す」（`restore_merge`）だけが進める。ほかの操作は `incomplete`（NFR5.5・NFR5.6）
+   */
+  const prelude = async (kind: AccountOperationKind, allowed: readonly AccountPhase[]): Promise<AccountOperation | undefined> => {
+    if (readStatus() === 'unreadable' || cleanupPending) return fail(kind, 'network');
+    const decided = await decideNote();
+    if (decided === 'unknown') return fail(kind, 'network');
+    const cur = st();
+    if (!allowed.includes(cur.phase)) return fail(kind, decided === 'decided' ? 'account_gone' : 'invalid_request');
+    if (cur.operationNote && !(kind === 'restore_merge' && cur.operationNote.kind === 'merge')) return fail(kind, 'incomplete');
+    return undefined;
+  };
+
+  /** 頼む前に、使えるセッションを 1 本の道で用意する（SessionGate）。使えなければ、理由の種類を返す */
+  const requireFresh = async (): Promise<{ ok: true } | { ok: false; error: AccountErrorKind }> => {
+    const ensured = await gate.ensureFresh();
+    switch (ensured.type) {
+      case 'fresh':
+        return { ok: true };
+      case 'transient':
+        return { ok: false, error: 'network' };
+      case 'gone':
+        await enterGone();
+        return { ok: false, error: 'account_gone' };
+      case 'no_session':
+        void track(fallBackWithoutSession());
+        return { ok: false, error: 'not_authenticated' };
+      default:
+        void track(handleAmbiguous());
+        return { ok: false, error: 'not_authenticated' };
+    }
+  };
+
+  /** 返事の種類を、操作のまちがいの種類にする（`ok` でないとき）。`gone` は、アカウントがない（BR8.3 の道へ） */
+  const errorOf = async (mapped: Mapped): Promise<AccountErrorKind> => {
+    if (mapped.warn) log.emitOnce('unexpected_reply', `ops:${mapped.warn.status ?? ''}`, { kind: mapped.warn.source, status: mapped.warn.status });
+    if (mapped.type === 'kind') return mapped.kind;
+    if (mapped.type === 'gone') {
+      await enterGone();
+      return 'account_gone';
+    }
+    return 'network'; // transient・ambiguous：結果が分からない
+  };
+
+  /**
+   * Apple・Google でサインインして、しるし・印・nonce を受け取る。**`fn` の中だけで使い、終わったら手放す**（SD13）。
+   * 操作をまたいで持たない。やめたら `cancelled`（何も変えない。BR4.5）。Android の Apple は `invalid_request`（BR4.1）
+   */
+  const withCredential = async (
+    kind: AccountOperationKind,
+    provider: Provider,
+    fn: (credential: ProviderCredential) => Promise<AccountOperation>,
+  ): Promise<AccountOperation> => {
+    if (provider === 'apple' && deps.platform !== 'ios') return fail(kind, 'invalid_request');
+    let signed: Awaited<ReturnType<ProvidersPort['signIn']>> | undefined;
+    try {
+      signed = await deps.providers.signIn(provider);
+    } catch {
+      return fail(kind, 'server_error');
+    }
+    if (signed.type === 'cancelled') return fail(kind, 'cancelled');
+    if (signed.type === 'failed') return fail(kind, signed.kind);
+    let credential: ProviderCredential | undefined = signed.credential;
+    signed = undefined;
+    try {
+      return await fn(credential);
+    } finally {
+      credential = undefined;
+    }
+  };
+
+  /** Apple で戻したあと、使わなかった印で、Apple の情報をサーバーに 1 回渡す。失敗しても止めない（BR5.3） */
+  const registerAppleBestEffort = async (credential: ProviderCredential): Promise<void> => {
+    if (credential.provider !== 'apple' || !credential.authorizationCode) return;
+    try {
+      const fresh = await gate.ensureFresh();
+      if (fresh.type !== 'fresh') return;
+      const mapped = await opsClient.registerAppleCredential(credential.authorizationCode, credential.idToken, credential.nonce);
+      if (mapped.type !== 'ok') log.emit('operation_failed', { reason: 'register_apple_best_effort', kind: mapped.type === 'kind' ? mapped.kind : mapped.type });
+    } catch {
+      log.emit('operation_failed', { reason: 'register_apple_best_effort' });
+    }
+  };
+
+  /** 今のアカウントに、受け取ったしるしでつなぐ（BR4.2・BR4.3）。Apple は、サーバーへの受け渡しが先。つなげたら linked */
+  const performLink = async (kind: AccountOperationKind, credential: ProviderCredential): Promise<AccountOperation> => {
+    const base = st();
+    const fresh = await requireFresh();
+    if (!fresh.ok) return fail(kind, fresh.error);
+    if (credential.provider === 'apple') {
+      const registered = await opsClient.registerAppleCredential(credential.authorizationCode ?? '', credential.idToken, credential.nonce);
+      if (registered.type !== 'ok') return fail(kind, await errorOf(registered)); // already_linked・network など。つながずに止める
+    }
+    const ran = await gate.runWithFresh(async () => {
+      try {
+        return await auth.linkWithIdToken(credential.provider, credential.idToken, credential.nonce);
+      } catch {
+        return { reply: { type: 'no_reply' as const } };
+      }
+    });
+    if (ran.type !== 'used') return fail(kind, ran.type === 'transient' ? 'network' : 'not_authenticated');
+    const linked = mapAuth('link_identity', ran.value.reply);
+    if (linked.type !== 'ok') return fail(kind, await errorOf(linked));
+    const committed = await commit(
+      (cur) => ({ ...cur, phase: 'linked', linkedProvider: credential.provider, goneReason: undefined, lastServerContactAt: clock.now() }),
+      { phase: 'anonymous', userId: base.userId },
+    );
+    if (committed === 'stale') return fail(kind, st().phase === 'gone' ? 'account_gone' : 'server_error');
+    await readLinks(); // つないだ相手・アドレスを Auth から読む（読めなければ、保存の状態のまま）
+    return succeed(kind);
+  };
 
   const sessionProvider: SessionProvider = {
     async getUsable(force) {
@@ -504,8 +811,196 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       return promise;
     },
 
+    onDeviceDeleted(listener) {
+      deviceDeletedListeners.add(listener);
+      return () => {
+        deviceDeletedListeners.delete(listener);
+      };
+    },
+
+    /** S9 の「つなぐ」（WF4。BR4.2〜BR4.6）。anonymous のときだけ */
+    link(provider) {
+      return beginOp('link', async () => {
+        const early = await prelude('link', ['anonymous']);
+        if (early) return early;
+        return withCredential('link', provider, (credential) => performLink('link', credential));
+      });
+    },
+
+    /** S0 の「前の記録を戻す」（WF5。BR5.1〜BR5.4）。つながっているかを確かめてから、Auth にサインインする */
+    restoreFromWelcome(provider) {
+      return beginOp('restore_welcome', async () => {
+        const early = await prelude('restore_welcome', ['not_started', 'gone']);
+        if (early) return early;
+        const base = st();
+        return withCredential('restore_welcome', provider, async (credential) => {
+          const checked = await opsClient.checkLinked(provider, credential.idToken, credential.nonce);
+          if (checked.type !== 'ok') return fail('restore_welcome', await errorOf(checked)); // rate_limited・network など。Auth には進まない（NFR4.2）
+          if (!isLinked(checked)) return fail('restore_welcome', 'not_linked'); // 状態は前のまま（BR5.2）
+          let signed: Awaited<ReturnType<AuthPort['signInWithIdToken']>>;
+          try {
+            signed = await auth.signInWithIdToken(provider, credential.idToken, credential.nonce);
+          } catch {
+            return fail('restore_welcome', 'network');
+          }
+          const mapped = mapAuth('id_token_sign_in', signed.reply);
+          if (mapped.type !== 'ok') return fail('restore_welcome', await errorOf(mapped)); // not_linked（確かめたあとに消された、など）も同じ
+          if (!signed.userId || signed.sessionSaved === false) return fail('restore_welcome', 'server_error'); // 端末が持てない形：linked にしない
+          const userId = signed.userId;
+          const committed = await commit(
+            (cur) => ({
+              ...cur,
+              phase: 'linked',
+              userId,
+              linkedProvider: provider,
+              goneReason: undefined,
+              retryAfter: undefined,
+              lastServerContactAt: clock.now(),
+            }),
+            { phase: base.phase, userId: base.userId },
+          );
+          if (committed === 'stale') return fail('restore_welcome', 'server_error');
+          // TODO(Step 22)：確かめられない「消している」メモの (b)（同じアカウントに入り直した）で、メモを消して置いていた記録を送る。結果に「消すのが済んでいなかった」を入れる
+          await records.assignOwner(userId); // 持ち主のない記録に持ち主を入れて送る（BR5.4）
+          void records.flushOwned();
+          await readLinks();
+          await registerAppleBestEffort(credential); // BR5.3
+          return succeed('restore_welcome');
+        });
+      });
+    },
+
+    /**
+     * S9 の「前の記録を戻す」（まとめる。WF6。BR6.1〜BR6.9）。anonymous のときだけ：
+     * 送れていない記録を全部送る → サインインする → 「まとめている」メモ → まとめる頼み → 同じしるしでまとめた先にサインイン → メモを消す
+     */
+    restoreIntoLinked(provider) {
+      return beginOp('restore_merge', async () => {
+        const early = await prelude('restore_merge', ['anonymous']);
+        if (early) return early;
+        const base = st();
+        const allSent = await records.flushOwned(); // BR6.1：1 件でも送れなければ止める
+        const afterFlush = st();
+        if (afterFlush.phase !== 'anonymous' || afterFlush.userId !== base.userId) return fail('restore_merge', 'account_gone'); // 送って「アカウントがない」と分かった
+        if (!allSent) return fail('restore_merge', 'network');
+        return withCredential('restore_merge', provider, async (credential) => {
+          const fresh = await requireFresh();
+          if (!fresh.ok) return fail('restore_merge', fresh.error);
+          const fromUserId = base.userId ?? '';
+          // BR6.2：頼む前にメモを書く。書けなければ、まとめずに止める
+          const note: OperationNote = { kind: 'merge', state: 'running', startedAt: clock.now(), provider, fromUserId, launchId };
+          const wrote = await commit((cur) => ({ ...cur, operationNote: note }), {
+            phase: 'anonymous',
+            userId: base.userId,
+            guard: (cur) => cur.operationNote === undefined || cur.operationNote.kind === 'merge',
+          });
+          if (wrote !== 'ok') {
+            await clearNote();
+            return fail('restore_merge', 'server_error');
+          }
+          let merged = await opsClient.mergeIntoLinked(provider, credential.idToken, credential.nonce);
+          if (merged.type === 'kind' && merged.kind === 'incomplete') {
+            merged = await opsClient.mergeIntoLinked(provider, credential.idToken, credential.nonce); // BR6.7：もう 1 回だけ
+            if (merged.type === 'kind' && merged.kind === 'incomplete') {
+              await settleNote({ needsContinue: true }); // 続きが要る（NFR5.6）
+              return fail('restore_merge', 'incomplete');
+            }
+          }
+          if (merged.type === 'kind' && merged.kind === 'not_linked') {
+            await clearNote(); // BR6.5：どこにもつながっていない：「つなぐ」と同じに進む
+            const linkedOnly = await performLink('restore_merge', credential);
+            return linkedOnly.status === 'succeeded' ? succeed('restore_merge', 'linked_no_records') : linkedOnly;
+          }
+          if (merged.type !== 'ok' && merged.type !== 'gone') {
+            // まとめずに終わったと分かるまちがいは、メモを消す。サーバーで済んだかもしれない（server_error・返事なし・知らない返事）は、決まらないまま残す
+            const definitelyNotDone =
+              merged.type === 'kind' &&
+              (merged.kind === 'invalid_request' || merged.kind === 'not_authenticated' || merged.kind === 'rate_limited' || merged.kind === 'already_linked');
+            if (definitelyNotDone) await clearNote();
+            else await settleNote();
+            return fail('restore_merge', await errorOf(merged));
+          }
+          // ok か、送り直して account_gone（前の頼みで済んだとみる。BR6.6）：同じしるしで、まとめた先にサインインする
+          let signed: Awaited<ReturnType<AuthPort['signInWithIdToken']>> | undefined;
+          try {
+            signed = await auth.signInWithIdToken(provider, credential.idToken, credential.nonce);
+          } catch {
+            signed = undefined;
+          }
+          const signedIn = signed ? mapAuth('id_token_sign_in', signed.reply) : undefined;
+          if (!signed || signedIn?.type !== 'ok' || !signed.userId || signed.sessionSaved === false) {
+            // 状態は anonymous のまま、メモを unsettled で残す（BR6.4）。次の確かめで merged になる（BR6.8・BR6.9）
+            await settleNote();
+            return fail('restore_merge', 'incomplete');
+          }
+          const toUserId = signed.userId;
+          const committed = await commit(
+            (cur) => ({
+              ...cur,
+              phase: 'linked',
+              userId: toUserId,
+              linkedProvider: provider,
+              goneReason: undefined,
+              lastServerContactAt: clock.now(),
+              operationNote: undefined,
+            }),
+            { phase: 'anonymous', userId: base.userId },
+          );
+          if (committed === 'stale') return fail('restore_merge', 'account_gone');
+          // 操作の間に保存した記録（元のアカウントの持ち主のもの）を、まとめた先の持ち主にして送る（元の分は、頼みの前に送り終えている）
+          await records.clearOwner(st().unverifiedNote ? { except: st().unverifiedNote?.fromUserId } : undefined);
+          await records.assignOwner(toUserId);
+          void records.flushOwned();
+          await readLinks();
+          await registerAppleBestEffort(credential); // BR5.3
+          return succeed('restore_merge', 'restored');
+        });
+      });
+    },
+
+    /**
+     * S9a の「消す」（WF7。BR7.1〜BR7.5）。`appleReauth` が true のときは、Apple でサインインし（Auth にはサインインしない）、その印を付けて頼み直す（BR7.3）。
+     * 頼む前に「消している」メモを書き、消せたら「消せた」の印を書いて、SD7 の順で後片付けをする
+     */
+    deleteAccount(appleReauth) {
+      return beginOp('delete', async () => {
+        const early = await prelude('delete', ['anonymous', 'linked']);
+        if (early) return early;
+        const base = st();
+        const run = async (authorizationCode: string | undefined): Promise<AccountOperation> => {
+          const fresh = await requireFresh();
+          if (!fresh.ok) return fail('delete', fresh.error);
+          const note: OperationNote = { kind: 'delete', state: 'running', startedAt: clock.now(), fromUserId: base.userId ?? '', launchId };
+          const wrote = await commit((cur) => ({ ...cur, operationNote: note }), {
+            phase: base.phase,
+            userId: base.userId,
+            guard: (cur) => cur.operationNote === undefined,
+          });
+          if (wrote !== 'ok') {
+            await clearNote();
+            return fail('delete', 'server_error'); // BR7.1：メモを書けなければ、消さずに止める
+          }
+          const reply = await opsClient.deleteAccount(authorizationCode);
+          if (reply.type === 'ok' || reply.type === 'gone') {
+            // 消せた（already_deleted も。決まった「ない」の返事も）：「消せた」の印を書いて、後片付けへ（SD7）
+            await finishDeleteCleanup(note);
+            return succeed('delete');
+          }
+          if (reply.type === 'kind') {
+            await clearNote(); // サーバーで消さずに終わった（apple_reauth_required・apple_revoke_failed・incomplete など）：端末は何も捨てない（BR7.4）
+            return fail('delete', reply.kind);
+          }
+          await settleNote(); // 返事なし・一時のまちがい・見分けられない：結果が分からない。メモを残す（NFR5.18）
+          return fail('delete', await errorOf(reply));
+        };
+        if (appleReauth !== true) return run(undefined);
+        // BR7.3：Apple でサインインして（nonce 付き。Auth にはサインインしない）、その印を付けて頼み直す
+        return withCredential('delete', 'apple', (credential) => run(credential.authorizationCode));
+      });
+    },
+
     async checkOnOpen() {
-      launchId = ids.uuid(); // この起動の印（メモには、書いた起動の印を入れる。BR10.2。メモは Step 22 で足す）
+      launchId = ids.uuid(); // この起動の印（メモには、書いた起動の印を入れる。BR10.2）
       const run = (async () => {
         const read = await slot.load();
         loadState = read.status === 'ok' ? 'ok' : read.status === 'corrupt' ? 'corrupt' : 'failed';

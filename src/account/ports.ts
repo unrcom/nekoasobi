@@ -64,6 +64,14 @@ export type RecordTablePort = {
 /** 乱数（`expo-crypto` の窓口）。launchId などの印を作る。`Math.random` は使わない（TS3） */
 export type IdPort = { uuid(): string };
 
+/** nonce 用の、安全な乱数と SHA-256（`expo-crypto` の窓口。投げることがある。偽物を渡す。TS3・TS8） */
+export type CryptoPort = {
+  /** `bytes` バイトの安全な乱数を、16 進の文字にする */
+  randomHex(bytes: number): Promise<string>;
+  /** 文字の SHA-256（16 進） */
+  sha256Hex(text: string): Promise<string>;
+};
+
 /** 匿名のサインインの結果（本物は、認証用クライアントの `signInAnonymously`。セッションは、クライアントが、ログインの値の置き場に書く） */
 export type AnonymousSignInResult = {
   reply: import('./replyMapper').AuthReply;
@@ -83,7 +91,34 @@ export type LinkRead = {
 /** Auth の窓口（認証用クライアントの上。偽物を渡す）。返事は、`replyMapper` が読む形（メッセージを持たない） */
 export type AuthPort = {
   signInAnonymously(): Promise<AnonymousSignInResult>;
+  /** ID のしるしで Auth にサインインする（S0 で戻す・まとめた先に入る）。セッションは、クライアントが、ログインの値の置き場に書く。`nonce` は元の値（Google は付けない。SD13） */
+  signInWithIdToken(provider: import('./types').Provider, idToken: string, nonce?: string): Promise<AnonymousSignInResult>;
+  /** 今のアカウントに、ID のしるしでつなぐ（`linkIdentity`）。**`fresh` を確かめたあと（セッションを見せる間）に呼ぶ** */
+  linkWithIdToken(provider: import('./types').Provider, idToken: string, nonce?: string): Promise<{ reply: import('./replyMapper').AuthReply }>;
   readLinks(): Promise<LinkRead>;
+};
+
+/**
+ * Apple・Google のサインインで受け取ったもの（SD13）。**1 つの操作の中の変数だけに持つ**：状態・メモ・ログ・保存・操作の結果には入れない。
+ * - `nonce`：Apple だけ（元の値。Auth と U5 の頼みに渡す。Apple の画面には SHA-256 にした値を渡す）。Google は付けない（本人の決め 2026-12-01。
+ *   無料の部品に口がなく、Supabase 側で Google だけ確かめを切る。`nfr-design-carryover.md` の「Google の nonce」）
+ * - `authorizationCode`：Apple だけ（`register_apple_credential`・消す頼み直しに渡す印）
+ */
+export type ProviderCredential = {
+  provider: import('./types').Provider;
+  idToken: string;
+  nonce?: string;
+  authorizationCode?: string;
+};
+
+export type ProviderSignInResult =
+  | { type: 'ok'; credential: ProviderCredential }
+  | { type: 'cancelled' }
+  | { type: 'failed'; kind: 'invalid_request' | 'server_error' };
+
+/** Apple・Google のサインインの窓口（`providers.ts`。偽物を渡す。TS4・TS8）。サーバーには何も送らない */
+export type ProvidersPort = {
+  signIn(provider: import('./types').Provider): Promise<ProviderSignInResult>;
 };
 
 /** U5 の操作の窓口（データ用クライアントの rpc の上。偽物を渡す）。`accessToken` を指定すると、その鍵で頼む（`ambiguous` の確かめ用） */

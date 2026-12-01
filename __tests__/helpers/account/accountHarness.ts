@@ -20,14 +20,22 @@ import type { RecordSyncService } from '../../../src/account/recordSync';
 import { createSessionStorage } from '../../../src/account/sessionStorage';
 import type { SessionStorage } from '../../../src/account/sessionStorage';
 import type { EnsureResult, SessionGate } from '../../../src/account/sessionGate';
-import type { AnonymousSignInResult, AuthPort, LinkRead, OpsPort } from '../../../src/account/ports';
-import type { OpsReply } from '../../../src/account/replyMapper';
+import type { AnonymousSignInResult, AuthPort, LinkRead, OpsPort, ProviderSignInResult, ProvidersPort } from '../../../src/account/ports';
+import type { AuthReply, OpsReply } from '../../../src/account/replyMapper';
 import { ACCOUNT_KEY } from '../../../src/account/policy';
-import type { DeviceAccount } from '../../../src/account/types';
+import type { DeviceAccount, Provider } from '../../../src/account/types';
 
 export const NOW = 1_800_000_000_000;
 export const DAY = 24 * 60 * 60 * 1000;
 export const USER_A = 'user-a';
+/** まとめた先・戻した先のアカウント（既定の `idTokenUserId`） */
+export const USER_B = 'user-b';
+/** 試しのしるし・印・nonce（保存・ログ・結果に一度も出ないことを見る。UT-23） */
+export const SECRET_ID_TOKEN = 'SECRET-ID-TOKEN-7f3a';
+export const SECRET_AUTH_CODE = 'SECRET-AUTH-CODE-91bc';
+
+/** 起動ごとに違う印（本物は乱数）。ハーネスをいくつ作っても重ならない（前の起動のメモを、今の起動と取りちがえない） */
+let idCounter = 0;
 
 export type FakeGate = SessionGate & {
   /** 次の `ensureFresh` の結果。`useStoredSession` が true なら、保存のセッションの期限から決める（既定） */
@@ -40,10 +48,22 @@ export type FakeAuth = AuthPort & {
   signInResult: () => Promise<AnonymousSignInResult> | AnonymousSignInResult;
   linksResult: () => Promise<LinkRead> | LinkRead;
   reads: number;
+  /** ID のしるしでのサインイン・つなぐの呼び出し（しるし・nonce は、渡された形を見るため） */
+  idTokenCalls: Array<{ op: 'sign_in' | 'link'; provider: string; idToken: string; nonce?: string }>;
+  /** ID のしるしでサインインしたときの結果（既定：`idTokenUserId` のセッションを置いて ok） */
+  idTokenSignInResult?: () => Promise<AnonymousSignInResult> | AnonymousSignInResult;
+  idTokenUserId: string;
+  linkResult?: () => Promise<{ reply: AuthReply }> | { reply: AuthReply };
+};
+
+export type FakeProviders = ProvidersPort & {
+  calls: Provider[];
+  /** 次のサインインの結果（なければ、そのつどの試しのしるしの `ok`）。Apple は nonce・印付き */
+  result?: (provider: Provider) => Promise<ProviderSignInResult> | ProviderSignInResult;
 };
 
 export type FakeOps = OpsPort & {
-  calls: Array<{ op: string; accessToken?: string }>;
+  calls: Array<{ op: string; accessToken?: string; body?: unknown }>;
   reply: (op: string, accessToken?: string) => OpsReply;
 };
 
@@ -57,6 +77,7 @@ export type AccountHarness = {
   gate: FakeGate;
   auth: FakeAuth;
   ops: FakeOps;
+  providers: FakeProviders;
   clock: { t: number; now(): number };
   lines: string[];
   padded: ReturnType<typeof createPaddedStore>;
@@ -138,9 +159,21 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
       if (read.status !== 'session') return { reply: { type: 'no_reply' } };
       return { reply: { type: 'ok' }, userId: (JSON.parse(read.value) as { user: { id: string } }).user.id };
     },
+    idTokenCalls: [],
+    idTokenUserId: USER_B,
     async signInAnonymously() {
       auth.signIns += 1;
       return auth.signInResult();
+    },
+    async signInWithIdToken(provider, idToken, nonce) {
+      auth.idTokenCalls.push({ op: 'sign_in', provider, idToken, nonce });
+      if (auth.idTokenSignInResult) return auth.idTokenSignInResult();
+      await session.write(sessionJson(clock.t, 3600, { userId: auth.idTokenUserId }));
+      return { reply: { type: 'ok' }, userId: auth.idTokenUserId, sessionSaved: true };
+    },
+    async linkWithIdToken(provider, idToken, nonce) {
+      auth.idTokenCalls.push({ op: 'link', provider, idToken, nonce });
+      return auth.linkResult ? auth.linkResult() : { reply: { type: 'ok' } };
     },
     async readLinks() {
       auth.reads += 1;
@@ -151,9 +184,26 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
   const ops: FakeOps = {
     calls: [],
     reply: () => ({ type: 'json', status: 200, body: { ok: true, data: {} } }),
-    async call(op, _body, opts) {
-      ops.calls.push({ op, accessToken: opts?.accessToken });
+    async call(op, body, opts) {
+      ops.calls.push({ op, accessToken: opts?.accessToken, body });
       return ops.reply(op, opts?.accessToken);
+    },
+  };
+
+  let nonceCounter = 0;
+  const providers: FakeProviders = {
+    calls: [],
+    async signIn(provider) {
+      providers.calls.push(provider);
+      if (providers.result) return providers.result(provider);
+      nonceCounter += 1;
+      return {
+        type: 'ok',
+        credential:
+          provider === 'apple'
+            ? { provider, idToken: SECRET_ID_TOKEN, nonce: `NONCE-${nonceCounter}`, authorizationCode: SECRET_AUTH_CODE }
+            : { provider, idToken: SECRET_ID_TOKEN },
+      };
     },
   };
 
@@ -163,9 +213,10 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
     gate,
     auth,
     ops,
+    providers,
     records,
     clock,
-    ids: { uuid: (() => { let n = 0; return () => `launch-${(n += 1)}`; })() },
+    ids: { uuid: () => `launch-${(idCounter += 1)}` },
     log,
     platform: options.platform ?? 'ios',
   });
@@ -183,6 +234,7 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
     gate,
     auth,
     ops,
+    providers,
     clock,
     lines,
     padded,
