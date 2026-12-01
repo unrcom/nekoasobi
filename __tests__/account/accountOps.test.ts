@@ -615,7 +615,7 @@ describe('U6 つなぐ（BR4.x）', () => {
         release = () => resolve({ type: 'cancelled' });
       });
     const first = h.account.link('google');
-    await Promise.resolve();
+    for (let i = 0; i < 50 && h.providers.calls.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); // サインインの画面を開くところまで進める
     expect(await h.account.deleteAccount()).toEqual({ kind: 'delete', status: 'failed', error: { kind: 'busy' } });
     expect(await h.account.link('google')).toEqual({ kind: 'link', status: 'failed', error: { kind: 'busy' } });
     release();

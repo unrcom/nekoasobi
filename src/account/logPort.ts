@@ -99,7 +99,8 @@ export function createAccountLogPort(
   now: () => number = () => 0,
 ): AccountLogPort {
   const seen = new Set<string>();
-  const failing = new Map<AccountLogEvent, string>();
+  /** 続く間に出した（出来事, 種類）の組（NFR11.4）。種類が違えば、別々に 1 回ずつ。`clearFailing` は、その出来事の分を全部消す */
+  const failing = new Map<AccountLogEvent, Set<string>>();
   const lastThrottled = new Map<string, number>();
 
   const out = (event: AccountLogEvent, fields?: AllowedFields) => {
@@ -119,8 +120,10 @@ export function createAccountLogPort(
       out(event, fields);
     },
     emitWhileFailing(event, kind, fields) {
-      if (failing.get(event) === kind) return;
-      failing.set(event, kind);
+      const kinds = failing.get(event) ?? new Set<string>();
+      if (kinds.has(kind)) return;
+      kinds.add(kind);
+      failing.set(event, kinds);
       out(event, fields);
     },
     clearFailing(event) {

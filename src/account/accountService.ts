@@ -846,6 +846,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
      */
     async acknowledgeLoss(kind): Promise<AcknowledgeResult> {
       if (!isStorageKind(kind)) return { ok: false, reason: 'unknown_kind' };
+      await padded.whenMarksSettled(); // 印の書き込みが、裏で続いていることがある。終わってから見る（「保存できていない」を、書き込み中と取りちがえない）
       if (!padded.health().some((m) => m.key === KIND_KEYS[kind])) return { ok: false, reason: 'not_marked' };
       if (running) return { ok: false, reason: 'failed' }; // 操作が走っている間は、保存の印に触れない
       try {
@@ -854,11 +855,16 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
           return result.ok ? { ok: true, kind } : { ok: false, reason: 'failed' };
         }
         if (kind === 'upgrade') {
-          // 引き継ぎの印を失う：印がないものとして、次の起動で LegacyUpgrade が走る
-          const ack = await padded.acknowledge(UPGRADE_KEY);
-          if (ack.status !== 'ok') return { ok: false, reason: 'failed' };
+          // 引き継ぎの印を失う：印がないものとして、次の起動で LegacyUpgrade が走る。消す → 印を外す の順（`session` と同じ。取り除きが成功すると、包みが印も外す。
+          // 印が保存できていない間は、取り除きが断られるので、先に印を外す）
+          if (padded.hasUnsavedMarks()) {
+            const ack = await padded.acknowledge(UPGRADE_KEY);
+            if (ack.status !== 'ok') return { ok: false, reason: 'failed' };
+          }
           const removed = await padded.remove(UPGRADE_KEY);
-          return removed.status === 'ok' ? { ok: true, kind } : { ok: false, reason: 'failed' };
+          if (removed.status !== 'ok') return { ok: false, reason: 'failed' }; // 保存した印は、外れていない
+          await padded.acknowledge(UPGRADE_KEY);
+          return { ok: true, kind };
         }
         if (kind === 'state') {
           // 途中の操作のメモと、確かめられないメモを失う：状態を空から始め、セッションがあれば Auth から作る。`cleanupPending` も終わる
@@ -871,11 +877,17 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
           await track(reconcile('open'));
           return { ok: true, kind };
         }
-        // session：匿名のアカウントに戻る道（ログインの値と鍵）を失う。BR1.5：匿名は pending（新しい匿名へ）・つないだは session_lost（S0 で入り直し）
-        const ack = await padded.acknowledge(SESSION_KEY);
-        if (ack.status !== 'ok') return { ok: false, reason: 'failed' };
+        // session：匿名のアカウントに戻る道（ログインの値と鍵）を失う。BR1.5：匿名は pending（新しい匿名へ）・つないだは session_lost（S0 で入り直し）。
+        // 表のとおり、**ログインを消す → 印を外す**の順（失敗したら印が残る）。取り除きが成功すると、包みが印も外す。
+        // ただし、印が保存できていない間（印のキーが読めない・書けない。`hasUnsavedMarks()`）は、包みが取り除きを断る（GR13-d (2)）ので、
+        // 先に印を外す（印のキーが読めなければ、ここで `failed`＝印が残る）。この形では、消すのが失敗すると、印は外れたまま（次に読めなければ、また付く）
+        if (padded.hasUnsavedMarks()) {
+          const ack = await padded.acknowledge(SESSION_KEY);
+          if (ack.status !== 'ok') return { ok: false, reason: 'failed' };
+        }
         const cleared = await sessionStorage.allowClear(() => sessionStorage.clear('acknowledged'));
-        if (!cleared.ok) return { ok: false, reason: 'failed' };
+        if (!cleared.ok) return { ok: false, reason: 'failed' }; // 保存した印は、外れていない
+        await padded.acknowledge(SESSION_KEY); // 取り除きが外している。残っていれば外す（外せなくても、ログインは消えている）
         if (canWrite()) {
           if (st().phase === 'pending') await track(recreate(true));
           else await track(enterLoginLost());
@@ -929,6 +941,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       return beginOp('link', async () => {
         const early = await prelude('link', ['anonymous']);
         if (early) return early;
+        const ready = await requireFresh(); // 使えるセッションがなければ、Apple・Google の画面を開く前に止める
+        if (!ready.ok) return fail('link', ready.error);
         return withCredential('link', provider, (credential) => performLink('link', credential));
       });
     },
@@ -992,6 +1006,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
         const afterFlush = st();
         if (afterFlush.phase !== 'anonymous' || afterFlush.userId !== base.userId) return fail('restore_merge', 'account_gone'); // 送って「アカウントがない」と分かった
         if (!allSent) return fail('restore_merge', 'network');
+        const ready = await requireFresh(); // 使えるセッションがなければ、Apple・Google の画面を開く前に止める
+        if (!ready.ok) return fail('restore_merge', ready.error);
         return withCredential('restore_merge', provider, async (credential) => {
           const fresh = await requireFresh();
           if (!fresh.ok) return fail('restore_merge', fresh.error);
@@ -1103,6 +1119,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
           return fail('delete', await errorOf(reply));
         };
         if (appleReauth !== true) return run(undefined);
+        const ready = await requireFresh(); // 使えるセッションがなければ、Apple の画面を開く前に止める
+        if (!ready.ok) return fail('delete', ready.error);
         // BR7.3：Apple でサインインして（nonce 付き。Auth にはサインインしない）、その印を付けて頼み直す
         return withCredential('delete', 'apple', (credential) => run(credential.authorizationCode));
       });
