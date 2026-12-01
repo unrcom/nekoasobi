@@ -1,0 +1,78 @@
+/**
+ * U6 RecordSync の外への約束の型（GA の C-A6・C-B1〜C-B6）。U8 は `import type` して使う。
+ * U8 が使う口は `RecordSyncForPlay`（`saveRecord`・`recordState`・`subscribe`）だけ（XT-10）。
+ * 型だけを置く（実行時のコードはない）。
+ */
+import type { NewRecord, PlayRecord } from '../domain/records';
+import type { PendingRecord, SaveResult } from './types';
+
+/**
+ * 記録ひとつの今の様子（C-B1。メモリから返す）。
+ * - sent・discarded：変わらない（C2）。kept：端末に置いた。failed：送り直しが続けて失敗している
+ * - unsaved：読めなかった間の記録（メモリにしかない。アプリを閉じると消える。C-B5）
+ * - unknown：覚えていない（最後の新しい 20 件より前。C5）
+ */
+export type RecordState = 'sent' | 'kept' | 'failed' | 'discarded' | 'unsaved' | 'unknown';
+
+/**
+ * 送れていない記録の様子（S2 の帯・S9a の件数・S6）。
+ * `blocked`（C-A6）：記録のキーに全体の写しを書けない（読めなかった印が付いている）。
+ */
+export type PendingStatus = { count: number; hasFailed: boolean; blocked: boolean };
+
+/** `subscribe` に届く知らせ（C-B2。記録の状態が変わるたびに呼ぶ） */
+export type RecordSyncEvent = { clientId?: string; state?: RecordState; status: PendingStatus };
+
+/** 画面（U7）が一覧に足す（BR3.6）。端末の記録に M14 の印を付ける */
+export type ListedRecord = { record: PlayRecord; pendingOnDevice: boolean };
+
+export type ListRecordsResult =
+  | { ok: true; records: ListedRecord[] }
+  | { ok: false; reason: 'network' | 'server_error'; pendingOnly: ListedRecord[] };
+
+/** U8 が使う口（`Pick<RecordSync, 'saveRecord' | 'recordState' | 'subscribe'>`。C-B6） */
+export type RecordSyncForPlay = {
+  /** 投げない。消す・捨てる列が待っていても `discarded`（C-B3）。書き込みは、送り直しの通信の待ちの後ろに並ばない（C-B4） */
+  saveRecord(record: NewRecord): Promise<SaveResult>;
+  /** 端末の保存・通信を待たず、メモリから返す（C-B1） */
+  recordState(clientId: string): RecordState;
+  subscribe(listener: (event: RecordSyncEvent) => void): () => void;
+};
+
+/** 捨てる理由（4 つだけ。UT-18）と、一部を捨てる頼みの理由 */
+export type DiscardReason =
+  | 'account_gone'
+  | 'device_deleted'
+  | 'legacy_v1'
+  | 'expired_hold'
+  | 'owner_closed';
+
+/** AccountService が RecordSync に頼むこと（単位の中の約束。`functional-spec.md` の 2 章） */
+export type RecordSyncOwnerPort = {
+  currentOwner(userId: string | undefined): void;
+  assignOwner(userId: string): Promise<void>;
+  /** 持ち主を空にする（捨てない）。`except` の持ち主の記録は空にしない（SD8） */
+  clearOwner(options?: { except?: string }): Promise<void>;
+  /** 送れていない記録をすべて捨てる（SD5 の `reset`） */
+  discardAll(reason: DiscardReason): Promise<void>;
+  /** 持ち主を指して捨てる（SD8 の (c)） */
+  discardOwner(userId: string, reason: DiscardReason): Promise<void>;
+  /** `except` の持ち主以外を捨てる（BR8.3。SD8） */
+  discardExcept(userId: string | undefined, reason: DiscardReason): Promise<void>;
+  /** 今のアカウントの分を全部送り、全部送れたかを返す（BR6.1） */
+  flushOwned(): Promise<boolean>;
+  /** 記録を送って `account_gone` が返ったと知らせる先（BR3.8・BR8.4） */
+  onAccountGone(listener: (userId: string | undefined) => void): () => void;
+  /** v0.2 の `nekoui.pending.v1` を捨てる（BR11.5） */
+  discardLegacy(): Promise<{ ok: boolean }>;
+};
+
+export type RecordSync = RecordSyncForPlay &
+  RecordSyncOwnerPort & {
+    retry(): Promise<void>;
+    status(): PendingStatus;
+    listRecords(): Promise<ListRecordsResult>;
+    updateMemo(id: string, memo: string | null): Promise<{ ok: boolean }>;
+    /** テスト・U7 の確かめ用：端末に置いた記録（読むだけ） */
+    pendingRecords(): readonly PendingRecord[];
+  };
