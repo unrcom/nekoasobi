@@ -200,6 +200,31 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
     expect(PENDING_KEY_V2).toBeDefined();
   });
 
+  it('U6-ASM-09: 通しの流れ（S0 で戻す → 記録 → 消す → もう一度 S0）で、入口の関数に公開の鍵で届いた頼みは、check_linked だけ。ほかは、アクセスの鍵。セッションがない間の、check_linked 以外の操作は、通信に出ない', async () => {
+    const { system, net, state } = build();
+    state.opsReply = (body) => (body.op === 'check_linked' ? { ok: true, data: { linked: true } } : { ok: true, data: {} });
+    await system.account.checkOnOpen();
+    // セッションがない間：check_linked 以外の操作は、状態が許さず、通信にも出ない
+    expect((await system.account.deleteAccount()).error?.kind).toBe('invalid_request');
+    expect((await system.account.link('google')).error?.kind).toBe('invalid_request');
+    expect((await system.account.restoreIntoLinked('google')).error?.kind).toBe('invalid_request');
+    expect(net.requests.filter((r) => r.url.includes('/functions/v1/account-ops'))).toHaveLength(0);
+    await system.account.restoreFromWelcome('google');
+    await system.records.saveRecord(record('c1'));
+    system.account.onDeviceDeleted(() => undefined);
+    await system.account.deleteAccount();
+    await system.account.restoreFromWelcome('google');
+    await system.account.settled();
+    const calls = net.requests.filter((r) => r.url.includes('/functions/v1/account-ops'));
+    expect(calls.map((c) => JSON.parse(c.body ?? '{}').op)).toEqual(['check_linked', 'delete_account', 'check_linked']);
+    for (const call of calls) {
+      const op = JSON.parse(call.body ?? '{}').op as string;
+      if (call.headers.authorization === `Bearer ${FAKE_CONFIG.anonKey}`) expect(op).toBe('check_linked');
+      else expect(call.headers.authorization).toMatch(/^Bearer ACCESS-/);
+    }
+    expect(calls.filter((c) => JSON.parse(c.body ?? '{}').op === 'check_linked')).toHaveLength(2);
+  });
+
   it('U6-ASM-08: 接続先が https でなければ、組み立てが投げる（クライアントを作らない。NFR3.1）', () => {
     expect(() => build({ config: { url: 'http://u6-test.invalid', anonKey: 'k' } })).toThrow(ClientConfigError);
   });
