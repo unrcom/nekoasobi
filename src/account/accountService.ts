@@ -171,6 +171,9 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   /** 片付けの途中（`cleanupPending`）で、保存の中身（まだ決めていないメモのある状態）をメモリに置いたまま、画面には gone を見せるための値（R-02） */
   let heldGone: { goneReason: GoneReason | undefined } | undefined;
 
+  /** 片付けを止めている間（R-02 の `'unknown'`）：保存の中身（anonymous など）はメモリにあるが、画面は gone を見せている。記録の送りも、同じ「受けない」にそろえる（R-06） */
+  const isHeld = (): boolean => cleanupPending && heldGone !== undefined;
+
   const view = (): AccountView => ({
     ...st(),
     ...(cleanupPending && heldGone
@@ -182,7 +185,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   });
 
   const publish = () => {
-    records.currentOwner(ownerStateOf(st()));
+    records.currentOwner(isHeld() ? { accepting: false } : ownerStateOf(st()));
     const v = view();
     for (const l of [...listeners]) {
       try {
@@ -366,8 +369,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   };
 
   /** まとめは済んだとみる（BR6.8）：not_started・merged。記録は捨てず、持ち主を空にする（S0 で戻したら送る）。ログインを消す */
-  const enterMerged = async (): Promise<void> => {
-    if (!mayMoveTo('not_started')) return; // 表にない移り方：何も消さずに止める（BR1.2）
+  const enterMerged = async (): Promise<boolean> => {
+    if (!mayMoveTo('not_started')) return false; // 表にない移り方：何も消さずに止める（BR1.2）。止まったことを呼び手に返す（R-08）
     await records.clearOwner(st().unverifiedNote ? { except: st().unverifiedNote?.fromUserId } : undefined);
     await commit((cur) => ({
       ...cur,
@@ -380,12 +383,18 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     }));
     email = undefined;
     await clearLogin('merged');
+    return true;
   };
 
   /** 決めてよいメモで、「アカウントがもうない」と分かったときの答え：merge は merged（BR6.8）、delete は後片付け（BR7.5。M26・M27 は出さない） */
-  const applyNoteGone = async (note: OperationNote): Promise<void> => {
-    if (note.kind === 'merge') await enterMerged();
-    else await finishDeleteCleanup(note);
+  const applyNoteGone = async (note: OperationNote): Promise<boolean> => {
+    const done = note.kind === 'merge' ? await enterMerged() : await finishDeleteCleanup(note);
+    if (done) {
+      // メモの道で片付けが済んだ：片付けの途中の印を下ろす（R-06）
+      cleanupPending = false;
+      heldGone = undefined;
+    }
+    return done; // 止まったとき（表にない移り方）は false：呼び手は「決めた」と言わない（R-08）
   };
 
   /** 確かめられない「消している」メモに移す（SD8。メモを `unverifiedNote` に。決める 3 つの道は Step 22） */
@@ -421,13 +430,11 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     if (!note) return 'none';
     if (!canWrite()) return 'unknown';
     if (note.kind === 'delete' && note.serverConfirmed === true) {
-      await finishDeleteCleanup(note); // 印があるので、返事を待たずに続ける（SD7）
-      return 'decided';
+      return (await applyNoteGone(note)) ? 'decided' : 'unknown'; // 印があるので、返事を待たずに続ける（SD7）。表で止まったら、決めたと言わない（R-08）
     }
     const probe = await probeNoteAccount(note);
     if (probe === 'gone') {
-      await applyNoteGone(note);
-      return 'decided';
+      return (await applyNoteGone(note)) ? 'decided' : 'unknown';
     }
     if (probe === 'exists') {
       if (note.kind === 'merge' && note.needsContinue === true) return 'none'; // 元のアカウントが残っていて、続きが要る：メモを残す（NFR5.6）
@@ -436,8 +443,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     }
     if (probe === 'unverified') {
       if (note.kind === 'merge') {
-        await enterMerged(); // 確かめられないまとめは merged（SD8・NFR5.19 の終わり）
-        return 'decided';
+        return (await enterMerged()) ? 'decided' : 'unknown'; // 確かめられないまとめは merged（SD8・NFR5.19 の終わり）。表で止まったら、決めたと言わない（R-08）
       }
       await convertToUnverified(note);
       return 'none';
@@ -692,6 +698,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
   // 記録を送って「アカウントがない」と言われた（BR3.8）：BR8.3 の道（RecordSync は、自分では捨てない）
   records.onAccountGone(() => {
+    if (isHeld()) return; // 片付けを止めている間は、何もしない。次の reread が、メモで決める（R-06）
     if (running?.kind === 'delete') {
       goneAfterDelete = true; // 消す頼みの返事を待つ間は、先に gone にしない。返事が来て後片付けが済んでから扱う（R-01）
       return;
@@ -845,6 +852,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       return { type: ensured.type };
     },
     async diagnose() {
+      if (isHeld()) return 'transient'; // 片付けを止めている間は、何も決めず、新しいアカウントも作らない。次の reread に回す（R-06）
       const decided = await diagnoseAmbiguous();
       if (decided === 'unusable') await enterLoginLost();
       return decided; // `gone` は、RecordSync が `onAccountGone` で知らせる（BR3.8）
@@ -993,10 +1001,10 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
         return { kind: 'start', status: 'failed', error: { kind: 'busy' } };
       }
       const attemptStart = async (): Promise<AccountOperation> => {
+        // 状態を読めない起動・片付けを待つ間は、新しいアカウントを作らない（記録の持ち主が決まらない。SD6）。phase の確かめより先（R-07。ほかの操作の `prelude` と同じ順）
+        if (readStatus() === 'unreadable' || cleanupPending) return { kind: 'start', status: 'failed', error: { kind: 'network' } };
         const cur = st();
         if (cur.phase !== 'not_started' && cur.phase !== 'gone') return { kind: 'start', status: 'failed', error: { kind: 'invalid_request' } };
-        // 状態を読めない起動・片付けを待つ間は、新しいアカウントを作らない（記録の持ち主が決まらない。SD6）
-        if (readStatus() === 'unreadable' || cleanupPending) return { kind: 'start', status: 'failed', error: { kind: 'network' } };
         const result = await signIn();
         if (result.type === 'ok') {
           await becomeAnonymous(result.userId);

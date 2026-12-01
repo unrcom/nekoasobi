@@ -295,6 +295,107 @@ describe('U6 R-02 reread の後片付けで、決めてよいメモを先に決�
     await second.account.settled();
     expect(second.account.state()).toMatchObject({ phase: 'not_started', cleanupPending: false });
   });
+
+  describe('止めている間（heldGone）：画面も、記録の持ち主も、gone にそろえる（レビュー iteration 2 の R-06・R-07・R-08）', () => {
+    /** メモ（消す・確かめ前）があり、確かめられず（通信がない）、reread が片付けを止めた形 */
+    async function held() {
+      const { droid, second } = await unreadableWithNote({ ...older, kind: 'delete', state: 'unsettled' });
+      second.ops.reply = () => NO_REPLY_OPS;
+      await second.account.reread();
+      await second.account.settled();
+      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true, readStatus: 'ok' });
+      return { droid, second };
+    }
+
+    /** 次の reread（通信が戻った）：メモが決め、きれいに片付く */
+    async function settleNext(second: AccountHarness, droid: ReturnType<typeof androidLikeStorage>) {
+      second.ops.reply = () => goneReply;
+      const deleted = jest.fn();
+      second.account.onDeviceDeleted(deleted);
+      await second.account.reread();
+      await second.account.settled();
+      expect(second.account.state()).toMatchObject({ phase: 'not_started', cleanupPending: false });
+      expect(second.account.state().operationNote).toBeUndefined();
+      expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toEqual([]); // メモの道で、記録を捨てた
+      expect((await second.session.read()).status).toBe('none');
+      expect(deleted).toHaveBeenCalledTimes(1);
+      expect(second.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+    }
+
+    it('U6-R06a: 止めている間に記録の送りが「アカウントがない」を受ける形：記録は送られない（持ち主は「受けない」）。新しいアカウントを作らない。次の reread で、正しく片付く', async () => {
+      const { droid, second } = await held();
+      second.gate.next = { type: 'gone' };
+      const gateCalls = second.gate.calls.length;
+      await second.records.retry();
+      await second.account.settled();
+      second.gate.next = undefined;
+      expect(second.gate.calls.length).toBe(gateCalls); // 送りの試みが、始まってもいない（持ち主が「受けない」ので、ログインの確かめにも進まない）
+      expect(second.table.inserts).toHaveLength(0); // 1 件も送っていない
+      expect(second.auth.signIns).toBe(0);
+      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true }); // 何も決めていない
+      expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1); // 記録は、そのまま
+      await settleNext(second, droid);
+    });
+
+    it('U6-R06b: 止めている間に記録の送りが「あいまい」を受ける形：新しい匿名のアカウントを作らない。diagnose は何も決めない。次の reread で、正しく片付く', async () => {
+      const { droid, second } = await held();
+      second.gate.next = { type: 'ambiguous' };
+      const gateCalls = second.gate.calls.length;
+      await second.records.retry();
+      await second.account.settled();
+      expect(second.gate.calls.length).toBe(gateCalls); // 送りの試みが、始まってもいない
+      second.ops.reply = () => ({ type: 'json' as const, status: 200, body: { ok: true, data: {} } }); // アカウントはある・ログインが使えない形（止めていなければ、新しい匿名を作る道）
+      expect(await second.account.sessionProvider.diagnose()).toBe('transient'); // 止めている間の diagnose は、何もせず次に回す
+      second.gate.next = undefined;
+      expect(second.auth.signIns).toBe(0); // 新しい匿名のアカウントを作っていない
+      expect(second.table.inserts).toHaveLength(0);
+      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true });
+      expect((await second.session.read()).status).toBe('session'); // ログインも、そのまま
+      await settleNext(second, droid);
+    });
+
+    it('U6-R06c: 止めている間に新しい記録を保存する形：受け付けない（discarded）。送らない。次の reread で、正しく片付く', async () => {
+      const { droid, second } = await held();
+      second.table.onInsert = () => ({ type: 'result', status: 201 });
+      expect((await second.records.saveRecord(record('new1'))).outcome).toBe('discarded');
+      await second.account.settled();
+      expect(second.table.inserts).toHaveLength(0);
+      expect(second.auth.signIns).toBe(0);
+      expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1); // 新しい記録は、保存していない
+      await settleNext(second, droid);
+    });
+
+    it('U6-R06d: 持ち主の知らせが「受ける」のままだった場合の二重の守り：止めている間に「アカウントがない」を受けても、onAccountGone は何もしない（メモを先に決めない）', async () => {
+      const { droid, second } = await held();
+      second.records.currentOwner({ userId: USER_A, accepting: true }); // 1 つ目の守り（持ち主を「受けない」にする）が効かなかった形を作る
+      second.gate.next = { type: 'gone' };
+      await second.records.retry(); // 送りが「アカウントがない」を受け、onAccountGone が呼ばれる
+      await second.account.settled();
+      second.gate.next = undefined;
+      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true }); // 何も決めていない
+      expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1);
+      expect((await second.session.read()).status).toBe('session');
+      second.records.currentOwner({ accepting: false });
+      await settleNext(second, droid); // 次の reread で、正しく片付く
+    });
+
+    it('U6-R07: 止めている間の start() は network（新しいアカウントを作らない。invalid_request ではない）', async () => {
+      const { second } = await held();
+      expect(await second.account.start()).toEqual({ kind: 'start', status: 'failed', error: { kind: 'network' } });
+      expect(second.auth.signIns).toBe(0);
+    });
+
+    it('U6-R08: 後片付けが表で止まる形（phase が pending・「消せた」の印あり）は、decideNote が「決めた」と言わない。ほかの操作は account_gone でなく network。記録もログインも消さない', async () => {
+      const h = createAccountHarness();
+      await h.putSession();
+      await h.putState({ phase: 'pending', operationNote: { ...older, kind: 'delete', state: 'unsettled', serverConfirmed: true } });
+      h.table.onInsert = () => ({ type: 'no_reply' });
+      await open(h);
+      expect(h.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(1); // pending>not_started（表にない移り方）
+      expect((await h.session.read()).status).toBe('session'); // ログインを消していない
+      expect(await h.account.link('google')).toEqual({ kind: 'link', status: 'failed', error: { kind: 'network' } }); // 「アカウントがない」と決めない
+    });
+  });
 });
 
 describe('U6 XT-01・XT-02 readStatus と reread（C-A1・C-A2）', () => {
