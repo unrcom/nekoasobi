@@ -69,8 +69,9 @@ export function createLegacyUpgrade(deps: LegacyUpgradeDeps): LegacyUpgradeServi
   let current: UpgradeMarker | undefined;
 
   /** 印のキーを読めない・書けない起動の答え：何も書かず、何も片付けず、設定は U3 の `legacy_unreadable` と同じ扱い（SD15） */
-  const unreadable = (cause: string): LegacyUpgradeResult => {
-    log.emitWhileFailing('upgrade_unreadable', cause, { reason: cause });
+  const unreadable = (kind: string, detail?: string): LegacyUpgradeResult => {
+    // 続く間は 1 つ（NFR11.4）：種類（どの形で読めないか）ごとに 1 回。理由の細かい違い（`storage_failed`・`unreadable_this_launch`）は、種類にしない
+    log.emitWhileFailing('upgrade_unreadable', kind, { reason: detail ?? kind });
     return { completed: false, showLegacyNotice: false, settingsResult: 'legacy_unreadable', outcome: UNREADABLE_OUTCOME };
   };
 
@@ -119,7 +120,7 @@ export function createLegacyUpgrade(deps: LegacyUpgradeDeps): LegacyUpgradeServi
     async run() {
       try {
         const stored = await padded.read(UPGRADE_KEY);
-        if (stored.status === 'failed') return unreadable(stored.reason); // 印を読めない（`suspect_lost` を含む）：何も書かない
+        if (stored.status === 'failed') return unreadable('marker_read', stored.reason); // 印を読めない（`suspect_lost` を含む）：何も書かない
         log.clearFailing('upgrade_unreadable');
         const existing = stored.value === null ? undefined : decodeMarker(stored.value);
         current = existing;
