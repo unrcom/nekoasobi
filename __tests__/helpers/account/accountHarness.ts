@@ -1,0 +1,204 @@
+/**
+ * U6 AccountService のテストの助け（LC10）：保存（U3 の iOS の写し）・ログインの値の置き場（本物。鍵置き場・暗号は偽物）・
+ * RecordSync（本物。通信は偽物）の上に、AccountService を組み立てる。更新の窓口（SessionGate）・Auth・U5 の操作は、返事を作れる偽物。
+ * 本物のサーバー・本物の supabase-js には触れない（SessionGate の本物の動きは `supabaseClient.test.ts`）。
+ */
+import { createIosLikeStorage } from '../iosLikeStorage';
+import type { IosLikeStorage } from '../iosLikeStorage';
+import type { AndroidLikeStorage } from './androidLikeStorage';
+import { createFakeKeyStore, createNodeCipher } from './fakes';
+import type { FakeKeyStore } from './fakes';
+import { sessionJson } from './fakeNet';
+import { createFakeTable } from './recordHarness';
+import type { FakeTable } from './recordHarness';
+import { createPaddedStore } from '../../../src/settings/paddedStore';
+import { createAccountLogPort } from '../../../src/account/logPort';
+import { createAccountService } from '../../../src/account/accountService';
+import type { AccountCore } from '../../../src/account/accountService';
+import { createRecordSync } from '../../../src/account/recordSync';
+import type { RecordSyncService } from '../../../src/account/recordSync';
+import { createSessionStorage } from '../../../src/account/sessionStorage';
+import type { SessionStorage } from '../../../src/account/sessionStorage';
+import type { EnsureResult, SessionGate } from '../../../src/account/sessionGate';
+import type { AnonymousSignInResult, AuthPort, LinkRead, OpsPort } from '../../../src/account/ports';
+import type { OpsReply } from '../../../src/account/replyMapper';
+import { ACCOUNT_KEY } from '../../../src/account/policy';
+import type { DeviceAccount } from '../../../src/account/types';
+
+export const NOW = 1_800_000_000_000;
+export const DAY = 24 * 60 * 60 * 1000;
+export const USER_A = 'user-a';
+
+export type FakeGate = SessionGate & {
+  /** 次の `ensureFresh` の結果。`useStoredSession` が true なら、保存のセッションの期限から決める（既定） */
+  next?: EnsureResult;
+  calls: number[];
+};
+
+export type FakeAuth = AuthPort & {
+  signIns: number;
+  signInResult: () => Promise<AnonymousSignInResult> | AnonymousSignInResult;
+  linksResult: () => Promise<LinkRead> | LinkRead;
+  reads: number;
+};
+
+export type FakeOps = OpsPort & {
+  calls: Array<{ op: string; accessToken?: string }>;
+  reply: (op: string, accessToken?: string) => OpsReply;
+};
+
+export type AccountHarness = {
+  storage: IosLikeStorage;
+  keyStore: FakeKeyStore;
+  session: SessionStorage;
+  account: AccountCore;
+  records: RecordSyncService;
+  table: FakeTable;
+  gate: FakeGate;
+  auth: FakeAuth;
+  ops: FakeOps;
+  clock: { t: number; now(): number };
+  lines: string[];
+  padded: ReturnType<typeof createPaddedStore>;
+  views: Array<ReturnType<AccountCore['state']>>;
+  /** 保存のセッションを置く（残り `expiresInSec` 秒） */
+  putSession(options?: { expiresInSec?: number; userId?: string }): Promise<void>;
+  /** 保存の状態を置く（起動の前の端末の様子） */
+  putState(state: DeviceAccount): Promise<void>;
+};
+
+export type HarnessOptions = {
+  storage?: IosLikeStorage;
+  /** Android の写しの保存を使う（読みの失敗が、同じ起動の中で直る形。`storage` は使わない）。起こし直しても、同じものを渡す */
+  android?: AndroidLikeStorage;
+  keyStore?: FakeKeyStore;
+  platform?: 'ios' | 'android';
+  time?: number;
+};
+
+/** 起こし直しても、同じ鍵置き場・暗号を使う（暗号の値が、解ける） */
+const sharedCipher = createNodeCipher();
+
+export function createAccountHarness(options: HarnessOptions = {}): AccountHarness {
+  // Android の写しは、同じ口（getItem・setItem・removeItem）。iOS 専用の道具（disk・faults）は、android のテストでは使わない
+  const storage = (options.android as unknown as IosLikeStorage | undefined) ?? options.storage ?? createIosLikeStorage();
+  const keyStore = options.keyStore ?? createFakeKeyStore();
+  const lines: string[] = [];
+  const clock = { t: options.time ?? NOW, now: () => clock.t };
+  const log = createAccountLogPort((l) => lines.push(l), () => clock.t);
+  const padded = createPaddedStore(storage, { log });
+  const session = createSessionStorage({ padded, keyStore, cipher: sharedCipher, log });
+  const table = createFakeTable();
+
+  let account!: AccountCore;
+  const records = createRecordSync({
+    padded,
+    session: { getUsable: (f) => account.sessionProvider.getUsable(f), diagnose: () => account.sessionProvider.diagnose() },
+    table,
+    net: { isOnline: async () => true },
+    clock,
+    timer: { after: () => () => undefined },
+    log,
+  });
+
+  const gate: FakeGate = {
+    calls: [],
+    async ensureFresh(minRemaining) {
+      gate.calls.push(minRemaining ?? -1);
+      if (gate.next) return gate.next;
+      const read = await session.read();
+      if (read.status === 'unavailable') return { type: 'transient' };
+      if (read.status === 'none') return { type: 'no_session' };
+      const stored = JSON.parse(read.value) as { access_token: string; expires_at: number; user: { id: string } };
+      if (stored.expires_at * 1000 - clock.t > (minRemaining ?? 120_000)) {
+        return { type: 'fresh', accessToken: stored.access_token, userId: stored.user.id, expiresAt: stored.expires_at };
+      }
+      return { type: 'transient' };
+    },
+    async runWithFresh(fn, minRemaining) {
+      const ensured = await gate.ensureFresh(minRemaining);
+      if (ensured.type !== 'fresh') return ensured;
+      return { type: 'used', value: await fn() };
+    },
+    async accessToken() {
+      return 'token';
+    },
+  };
+
+  const auth: FakeAuth = {
+    signIns: 0,
+    reads: 0,
+    signInResult: async () => {
+      await session.write(sessionJson(clock.t, 3600, { userId: 'user-new' }));
+      return { reply: { type: 'ok' }, userId: 'user-new', sessionSaved: true };
+    },
+    // 既定：保存のセッションの持ち主（本物の Auth と同じに、いま端末にあるログインの持ち主を返す）
+    linksResult: async () => {
+      const read = await session.read();
+      if (read.status !== 'session') return { reply: { type: 'no_reply' } };
+      return { reply: { type: 'ok' }, userId: (JSON.parse(read.value) as { user: { id: string } }).user.id };
+    },
+    async signInAnonymously() {
+      auth.signIns += 1;
+      return auth.signInResult();
+    },
+    async readLinks() {
+      auth.reads += 1;
+      return auth.linksResult();
+    },
+  };
+
+  const ops: FakeOps = {
+    calls: [],
+    reply: () => ({ type: 'json', status: 200, body: { ok: true, data: {} } }),
+    async call(op, _body, opts) {
+      ops.calls.push({ op, accessToken: opts?.accessToken });
+      return ops.reply(op, opts?.accessToken);
+    },
+  };
+
+  account = createAccountService({
+    padded,
+    sessionStorage: session,
+    gate,
+    auth,
+    ops,
+    records,
+    clock,
+    ids: { uuid: (() => { let n = 0; return () => `launch-${(n += 1)}`; })() },
+    log,
+    platform: options.platform ?? 'ios',
+  });
+
+  const views: AccountHarness['views'] = [];
+  account.subscribe((v) => views.push(v));
+
+  return {
+    storage,
+    keyStore,
+    session,
+    account,
+    records,
+    table,
+    gate,
+    auth,
+    ops,
+    clock,
+    lines,
+    padded,
+    views,
+    async putSession(o = {}) {
+      await session.write(sessionJson(clock.t, o.expiresInSec ?? 3600, { userId: o.userId ?? USER_A }));
+    },
+    async putState(state) {
+      await storage.setItem(ACCOUNT_KEY, JSON.stringify(state).padEnd(1100, ' '));
+    },
+  };
+}
+
+/** 保存を起こし直して、同じ鍵置き場で、新しい AccountService（起動し直し）を作る */
+export function reopen(h: AccountHarness, configure?: (storage: IosLikeStorage) => void, options: Omit<HarnessOptions, 'storage' | 'keyStore'> = {}): AccountHarness {
+  const storage = h.storage.restart();
+  configure?.(storage);
+  return createAccountHarness({ storage, keyStore: h.keyStore, time: h.clock.t, ...options });
+}

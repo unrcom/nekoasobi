@@ -43,6 +43,8 @@ export type AccountService = {
   deleteAccount(appleReauth?: boolean): Promise<AccountOperation>;
   checkOnOpen(): Promise<void>;
   checkOnForeground(): Promise<void>;
+  /** 通信が戻ったとき（pending の作り直し。BR2.4）。計画の約束の表にない追加（Step 18） */
+  onNetworkRestored(): Promise<void>;
   /** 「この端末で消した」の知らせ。少なくとも 1 回届く（SD7）。AppState は何度呼ばれても同じ結果にする */
   onDeviceDeleted(listener: () => void | Promise<void>): () => void;
   /** C-A3 */

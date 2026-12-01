@@ -47,9 +47,16 @@ export type DiscardReason =
   | 'expired_hold'
   | 'owner_closed';
 
+/**
+ * 今の持ち主（AccountService が、状態が変わるたびに教える。SD11）。
+ * `accepting: false`：記録を受けない（`gone`（other_device・inactive）・`goneReason` のない not_started）→ saveRecord は `discarded`（書かない）。
+ * `accepting: true` で `userId` がない：持ち主なしで置く（pending・merged・session_lost。S0 で戻せば送れる）
+ */
+export type OwnerState = { userId?: string; accepting: boolean };
+
 /** AccountService が RecordSync に頼むこと（単位の中の約束。`functional-spec.md` の 2 章） */
 export type RecordSyncOwnerPort = {
-  currentOwner(userId: string | undefined): void;
+  currentOwner(owner: OwnerState): void;
   assignOwner(userId: string): Promise<void>;
   /** 持ち主を空にする（捨てない）。`except` の持ち主の記録は空にしない（SD8） */
   clearOwner(options?: { except?: string }): Promise<void>;
