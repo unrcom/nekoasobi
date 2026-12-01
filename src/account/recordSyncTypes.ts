@@ -72,6 +72,11 @@ export type RecordSyncOwnerPort = {
   onAccountGone(listener: (userId: string | undefined) => void): () => void;
   /** v0.2 の `nekoui.pending.v1` を捨てる（BR11.5） */
   discardLegacy(): Promise<{ ok: boolean }>;
+  /**
+   * 飼い主の承認のある回復（`acknowledgeLoss('records')`）：読めなかった前のディスクの記録を失い、記録のキーを空から始めて、メモリにある分を書く。
+   * 書けなければ `ok: false`（印は残る。`blocked` のまま）
+   */
+  acknowledgeLoss(): Promise<{ ok: boolean }>;
 };
 
 export type RecordSync = RecordSyncForPlay &

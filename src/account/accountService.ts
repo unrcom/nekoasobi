@@ -17,12 +17,13 @@
  * 時計・乱数・通信・保存・ログは、渡されたものだけを使う。投げない（操作は結果で返す）。
  */
 import type { PaddedStore } from '../settings/paddedStore';
-import type { AccountService, AccountView } from './accountTypes';
+import type { AccountService, AccountView, AcknowledgeResult, StorageHealth } from './accountTypes';
 import { createKeyedSlot } from './keyedStore';
 import type { AccountLogPort } from './logPort';
 import type { AuthPort, ClockPort, IdPort, OpsPort, ProviderCredential, ProvidersPort, SessionProvider } from './ports';
 import { createOpsClient, isLinked } from './opsClient';
-import { ACCOUNT_KEY, INACTIVE_PERIOD_MS, RECREATE_AFTER_MS } from './policy';
+import { ACCOUNT_KEY, INACTIVE_PERIOD_MS, PENDING_KEY_V2, RECREATE_AFTER_MS, SESSION_KEY, UPGRADE_KEY } from './policy';
+import { asConfirmedDeleteNote, holdExpired, isSubject } from './unverifiedNote';
 import { mapAuth, mapOps } from './replyMapper';
 import type { Mapped, OpsName, OpsReply } from './replyMapper';
 import type { RecordSyncOwnerPort, OwnerState } from './recordSyncTypes';
@@ -39,6 +40,7 @@ import type {
   LoginRestore,
   OperationNote,
   Provider,
+  StorageKind,
 } from './types';
 
 export type AccountServiceDeps = {
@@ -56,13 +58,15 @@ export type AccountServiceDeps = {
   platform: 'ios' | 'android';
 };
 
-/** この版（Step 20）で出す口。確かめられないメモの決め・承認のある回復（`acknowledgeLoss`・`storageHealth`）は、Step 22 で足して、`AccountService` 全体にする */
+/** `AccountService`（`accountTypes.ts`）の全部の口 ＋ 組み立て・テスト用の 2 つ */
 export type AccountCore = Pick<
   AccountService,
   | 'state'
   | 'subscribe'
   | 'reread'
   | 'availableProviders'
+  | 'storageHealth'
+  | 'acknowledgeLoss'
   | 'start'
   | 'link'
   | 'restoreFromWelcome'
@@ -79,6 +83,15 @@ export type AccountCore = Pick<
   /** 走っている操作・確かめ・状態の書き込みが、すべて終わるまで待つ（テスト・組み立て用） */
   settled(): Promise<void>;
 };
+
+/** 保存の種類（`StorageKind`）と、印の付く保存のキー（GR14-a。U7 には、種類の名前だけを見せる） */
+const KIND_KEYS: Readonly<Record<StorageKind, string>> = {
+  state: ACCOUNT_KEY,
+  session: SESSION_KEY,
+  records: PENDING_KEY_V2,
+  upgrade: UPGRADE_KEY,
+};
+const isStorageKind = (kind: unknown): kind is StorageKind => typeof kind === 'string' && Object.prototype.hasOwnProperty.call(KIND_KEYS, kind);
 
 const PHASES: readonly AccountPhase[] = ['not_started', 'pending', 'anonymous', 'linked', 'gone'];
 const GONE_REASONS: readonly GoneReason[] = ['other_device', 'inactive', 'merged', 'session_lost'];
@@ -239,6 +252,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     const cur = st();
     if (cur.phase !== 'pending') return;
     if (!ignoreRetryAfter && cur.retryAfter !== undefined && clock.now() < cur.retryAfter) return;
+    // ログインの値の置き場が読めない間は、新しい匿名のアカウントを作らない（作っても、端末が持てるか分からない。SD1・NFR5.10）
+    const stored = await sessionStorage.read();
+    if (stored.status === 'unavailable') {
+      log.emitWhileFailing('session_unavailable', 'recreate', { reason: 'recreate' });
+      return;
+    }
     const result = await signIn();
     if (result.type === 'ok') await becomeAnonymous(result.userId);
     else if (result.type === 'rate_limited') {
@@ -388,6 +407,14 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     }
     const prev = st();
     if (prev.phase === 'gone' && !cleanupPending) return;
+    const held = prev.unverifiedNote;
+    if (held && canWrite() && isSubject(held, prev.userId)) {
+      // 確かめられないメモのアカウント自身が「ない」と分かった（SD8 の (a)）：「消せた」の印を書いて、後片付けを続ける。メモは手順 6 で消える
+      const confirmed = asConfirmedDeleteNote(held, launchId);
+      await commit((cur) => ({ ...cur, operationNote: confirmed }));
+      await finishDeleteCleanup(confirmed);
+      return;
+    }
     const reason: GoneReason = prev.phase === 'linked' ? 'other_device' : 'inactive';
     if (!canWrite()) {
       // 状態を読めない起動：何も書かず、何も消さない。メモリだけ gone にして、片付けは次の機会に回す（`cleanupPending`）
@@ -510,7 +537,21 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     } else {
       publish(); // アドレスが変わったかもしれない
     }
+    // SD8 の (b)：確かめられないメモのアカウント自身の、使えるセッションをもう一度得た。アカウントはあるとみて、メモを消し、置いていた記録を送る
+    const held = st().unverifiedNote;
+    if (held && isSubject(held, links.userId)) {
+      await commit((c) => ({ ...c, unverifiedNote: undefined }));
+      void records.flushOwned();
+    }
     return true;
+  };
+
+  /** SD8 の (c)：置いていた記録を手放す期間（2 年）が過ぎたら、`fromUserId` の記録だけを捨てて、メモを消す。新しいアカウントの記録は残る */
+  const expireHeldRecords = async (): Promise<void> => {
+    const held = st().unverifiedNote;
+    if (!held || !canWrite() || !holdExpired(held, clock.now())) return;
+    await records.discardOwner(held.fromUserId, 'expired_hold');
+    await commit((cur) => ({ ...cur, unverifiedNote: undefined }));
   };
 
   /** 保存の状態が空（または壊れている・読めない）で、セッションがあるとき：状態を、セッションから作る（NFR5.10 の (2)） */
@@ -523,6 +564,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     if (cleanupPending) return; // 状態を読めない起動で gone：読めるまで、何も決めない
     const decided = await decideNote(); // 決めてよいメモは、BR8.3・BR9.1 より先に（BR6.9）
     if (decided !== 'none') return; // メモで決めた、または確かめられない（メモを残して、次の機会に）
+    await expireHeldRecords(); // 確かめられないメモの 2 年（SD8 の (c)）
     const read = await sessionStorage.read();
     if (read.status === 'unavailable') {
       log.emitWhileFailing('session_unavailable', 'reconcile', { reason: 'reconcile' });
@@ -786,6 +828,65 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
     loginRestore: (): LoginRestore => sessionStorage.loginRestore(),
 
+    /** C-A3：読めなかった印の付いた種類だけ（種類の名前で。保存のキーの文字ではない）。`nulls` は、保存した印の null の数 */
+    storageHealth(): StorageHealth {
+      const marks = padded.health();
+      const kinds: StorageHealth['kinds'] = [];
+      for (const kind of Object.keys(KIND_KEYS) as StorageKind[]) {
+        const mark = marks.find((m) => m.key === KIND_KEYS[kind]);
+        if (mark) kinds.push({ kind, nulls: mark.nulls });
+      }
+      return { kinds };
+    },
+
+    /**
+     * C-A4：飼い主の承認のある回復。種類ごとの表のとおり（計画の「`acknowledgeLoss(kind)` の種類ごとの表」）。
+     * 存在しない種類は、投げずに `unknown_kind`。印のない種類は `not_marked`。**承認なしに、回数・日数で印が消えることはない**（これだけが出口）。
+     * 書けなければ `failed`（印が残る）
+     */
+    async acknowledgeLoss(kind): Promise<AcknowledgeResult> {
+      if (!isStorageKind(kind)) return { ok: false, reason: 'unknown_kind' };
+      if (!padded.health().some((m) => m.key === KIND_KEYS[kind])) return { ok: false, reason: 'not_marked' };
+      if (running) return { ok: false, reason: 'failed' }; // 操作が走っている間は、保存の印に触れない
+      try {
+        if (kind === 'records') {
+          const result = await records.acknowledgeLoss();
+          return result.ok ? { ok: true, kind } : { ok: false, reason: 'failed' };
+        }
+        if (kind === 'upgrade') {
+          // 引き継ぎの印を失う：印がないものとして、次の起動で LegacyUpgrade が走る
+          const ack = await padded.acknowledge(UPGRADE_KEY);
+          if (ack.status !== 'ok') return { ok: false, reason: 'failed' };
+          const removed = await padded.remove(UPGRADE_KEY);
+          return removed.status === 'ok' ? { ok: true, kind } : { ok: false, reason: 'failed' };
+        }
+        if (kind === 'state') {
+          // 途中の操作のメモと、確かめられないメモを失う：状態を空から始め、セッションがあれば Auth から作る。`cleanupPending` も終わる
+          const reset = await slot.reset({ phase: 'not_started' });
+          if (reset.status !== 'ok') return { ok: false, reason: 'failed' }; // 印が残る。`readStatus` は `unreadable` のまま
+          loadState = 'ok';
+          cleanupPending = false;
+          email = undefined;
+          publish();
+          await track(reconcile('open'));
+          return { ok: true, kind };
+        }
+        // session：匿名のアカウントに戻る道（ログインの値と鍵）を失う。BR1.5：匿名は pending（新しい匿名へ）・つないだは session_lost（S0 で入り直し）
+        const ack = await padded.acknowledge(SESSION_KEY);
+        if (ack.status !== 'ok') return { ok: false, reason: 'failed' };
+        const cleared = await sessionStorage.allowClear(() => sessionStorage.clear('acknowledged'));
+        if (!cleared.ok) return { ok: false, reason: 'failed' };
+        if (canWrite()) {
+          if (st().phase === 'pending') await track(recreate(true));
+          else await track(enterLoginLost());
+        }
+        return { ok: true, kind };
+      } catch (e) {
+        log.emit('operation_failed', { reason: 'acknowledge_failed', kind, cause: e instanceof Error ? e.name : typeof e });
+        return { ok: false, reason: 'failed' };
+      }
+    },
+
     async start() {
       if (running) {
         if (running.kind === 'start') return running.promise; // 2 度押しは 1 つにまとめる（BR1.3）
@@ -852,6 +953,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
           if (mapped.type !== 'ok') return fail('restore_welcome', await errorOf(mapped)); // not_linked（確かめたあとに消された、など）も同じ
           if (!signed.userId || signed.sessionSaved === false) return fail('restore_welcome', 'server_error'); // 端末が持てない形：linked にしない
           const userId = signed.userId;
+          // SD8 の (b)：確かめられない「消している」メモのアカウントと同じアカウントに入り直した。メモを消し、置いていた記録を送り、「消すのが済んでいなかった」を返す
+          const resumed = base.unverifiedNote !== undefined && isSubject(base.unverifiedNote, userId);
           const committed = await commit(
             (cur) => ({
               ...cur,
@@ -861,16 +964,16 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
               goneReason: undefined,
               retryAfter: undefined,
               lastServerContactAt: clock.now(),
+              ...(resumed ? { unverifiedNote: undefined } : {}),
             }),
             { phase: base.phase, userId: base.userId },
           );
           if (committed === 'stale') return fail('restore_welcome', 'server_error');
-          // TODO(Step 22)：確かめられない「消している」メモの (b)（同じアカウントに入り直した）で、メモを消して置いていた記録を送る。結果に「消すのが済んでいなかった」を入れる
-          await records.assignOwner(userId); // 持ち主のない記録に持ち主を入れて送る（BR5.4）
+          await records.assignOwner(userId); // 持ち主のない記録に持ち主を入れて送る（BR5.4）。置いていた記録は、持ち主が userId なので、そのまま送られる
           void records.flushOwned();
           await readLinks();
           await registerAppleBestEffort(credential); // BR5.3
-          return succeed('restore_welcome');
+          return succeed('restore_welcome', resumed ? 'unfinished_delete' : undefined);
         });
       });
     },

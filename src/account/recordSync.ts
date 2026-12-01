@@ -421,6 +421,22 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
       log.emit('operation_failed', { reason: 'discard_refused', kind: reason }); // 捨ててよい道は 4 つだけ（NFR5.3）
     },
 
+    async acknowledgeLoss() {
+      await ensureLoaded();
+      const keep = loadState === 'ok' ? slot.get() : volatile; // メモリにある分は残す。ディスクにあった（読めなかった）分は失う
+      const result = await slot.reset(keep); // 印のあるキーにも書ける。書けたら印が外れる
+      if (result.status !== 'ok') return { ok: false }; // 印が残る。`blocked` のまま
+      const wasVolatile = volatile.map((r) => r.clientId);
+      volatile = [];
+      loadState = 'ok';
+      for (const id of wasVolatile) if (states.get(id) === 'unsaved') states.set(id, 'kept');
+      const pendingDiscards = deferred;
+      deferred = [];
+      for (const run of pendingDiscards) await run();
+      emit();
+      return { ok: true };
+    },
+
     async discardOwner(userId, reason) {
       await ensureLoaded();
       if (reason !== 'expired_hold') {

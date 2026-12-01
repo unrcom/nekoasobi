@@ -10,7 +10,7 @@ import { createProviders } from '../../src/account/providers';
 import type { AppleWindow, GoogleWindow } from '../../src/account/providers';
 import { ACCOUNT_KEY, PENDING_KEY_V2 } from '../../src/account/policy';
 import type { Provider } from '../../src/account/types';
-import { NOW, SECRET_AUTH_CODE, SECRET_ID_TOKEN, USER_A, USER_B, createAccountHarness, reopen } from '../helpers/account/accountHarness';
+import { DAY, NOW, SECRET_AUTH_CODE, SECRET_ID_TOKEN, USER_A, USER_B, createAccountHarness, reopen } from '../helpers/account/accountHarness';
 import type { AccountHarness } from '../helpers/account/accountHarness';
 import { record } from '../helpers/account/recordHarness';
 
@@ -214,7 +214,7 @@ describe('U6 UT-15 消すの後片付けの止めた形（SD7）', () => {
       phase: 'anonymous',
       userId: USER_A,
       lastServerContactAt: NOW,
-      ...(unverified ? { unverifiedNote: { fromUserId: 'held-user', startedAt: 1, accountKind: 'anonymous' as const } } : {}),
+      ...(unverified ? { unverifiedNote: { fromUserId: 'held-user', startedAt: NOW - DAY, accountKind: 'anonymous' as const } } : {}),
     });
     await open(h);
     await keep(h, 'r1', 'r2');
@@ -310,7 +310,7 @@ describe('U6 UT-15 消すの後片付けの止めた形（SD7）', () => {
       phase: 'anonymous',
       userId: USER_A,
       lastServerContactAt: NOW,
-      operationNote: { kind: 'delete', state: 'running', startedAt: 1, fromUserId: USER_A, launchId: 'older-launch' },
+      operationNote: { kind: 'delete', state: 'running', startedAt: NOW - DAY, fromUserId: USER_A, launchId: 'older-launch' },
     });
     await seed.session.allowClear(async () => {
       await seed.session.clear('test');
@@ -384,7 +384,7 @@ describe('U6 UT-16 決めてよいメモがある間は、新しいメモを書�
       phase: 'anonymous',
       userId: USER_A,
       lastServerContactAt: NOW,
-      unverifiedNote: { fromUserId: 'held-user', startedAt: 1, accountKind: 'anonymous' },
+      unverifiedNote: { fromUserId: 'held-user', startedAt: NOW - DAY, accountKind: 'anonymous' },
     });
     await open(h);
     h.auth.linkedProvider = 'google';
