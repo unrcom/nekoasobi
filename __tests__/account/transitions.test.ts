@@ -1,9 +1,10 @@
 /**
  * U6 状態の移り方（BR1.2。UT-45）：phase が変わる書き込みは、4.1 の表（`functional-spec.md`）と照らす。
  * 表にない移り方は、状態を書かず、警告を 1 つ記録する（作りの誤り。NFR11.3）。状態を書く場所は `writeState` の 1 か所（BR1.1）。
- * 1. 表そのもの：5 つの phase の 25 通りの組が、表のとおりか（表の行は、`policy.ts` を写さず、4.1 から書いた）。
- * 2. 本物の道：保存が「つないだ（linked）」で、Auth が「つながっていない」と返す（BR1.4 の読み直しが anonymous を書こうとする）。表にない linked → anonymous。
- * 3. 書く場所が 1 か所：`accountService.ts` の `slot.mutate`・`slot.reset` は、`writeState` の中だけ。
+ * 1. 表そのもの：5 つの phase の 25 通りの組が、表のとおりか（表の行は、`policy.ts` を写さず、4.1 から書いた＋Step 32 で足した 2 行）。
+ * 2. コードの表に足した 2 行（Step 32。BR1.4）：linked → anonymous・pending → linked は、Auth の答えのとおりに書かれ、警告が出ない。
+ * 3. 表にない移り方（Step 31）：消す手順（記録を捨てる・ログインを消す）の前に表で見て、だめなら何も消さずに止め、警告を 1 つ。
+ * 4. 書く場所が 1 か所：`accountService.ts` の `slot.mutate`・`slot.reset` は、`writeState` の中だけ。
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -31,6 +32,9 @@ const TABLE: Array<[AccountPhase, AccountPhase]> = [
   ['anonymous', 'gone'], // 消されていた
   ['linked', 'not_started'], // この端末で消した・ログインの情報が使えない
   ['linked', 'gone'], // 消されていた
+  // ここから 2 行は、4.1（凍結）にない。コードの表に足した（BR1.4：Auth のつながりの答えに従う。本人の決め (b)：メッセージ 3cc98850）
+  ['linked', 'anonymous'], // Auth が「つながっていない」と返した
+  ['pending', 'linked'], // 作り直しが済んだセッションが、つないだ相手を持っていた
 ];
 
 const invalidLines = (h: AccountHarness) => h.lines.filter((l) => l.includes('invalid_transition'));
@@ -41,7 +45,7 @@ async function open(h: AccountHarness) {
 }
 
 describe('U6 UT-45 状態の移り方（BR1.2）', () => {
-  it('U6-UT-45: 5 つの phase の 25 通りの組が、4.1 の表のとおり（同じ phase は許す。表にない 7 通りは許さない）', () => {
+  it('U6-UT-45: 5 つの phase の 25 通りの組が、表のとおり（同じ phase は許す。4.1 の 13 行＋足した 2 行。表にない 5 通りは許さない）', () => {
     let allowed = 0;
     for (const from of PHASES) {
       for (const to of PHASES) {
@@ -50,36 +54,16 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
         if (isAllowedPhaseChange(from, to)) allowed++;
       }
     }
-    expect(allowed).toBe(5 + TABLE.length); // 同じ 5 通り＋表の 13 通り（空の入力で通らないように、数も見る）
-    expect(PHASES.length * PHASES.length - allowed).toBe(7);
+    expect(allowed).toBe(5 + TABLE.length); // 同じ 5 通り＋表の 15 通り（空の入力で通らないように、数も見る）
+    expect(TABLE).toHaveLength(15);
+    expect(PHASES.length * PHASES.length - allowed).toBe(5);
+    // 表にない 5 通り（どれも、書かれない）
+    for (const [from, to] of [['not_started', 'gone'], ['pending', 'not_started'], ['pending', 'gone'], ['linked', 'pending'], ['gone', 'not_started']] as const) {
+      expect(isAllowedPhaseChange(from, to)).toBe(false);
+    }
   });
 
-  it('U6-UT-45: 表にない移り方（linked → anonymous）は、状態を変えず、警告を 1 つ記録する。メモリも保存も、つないだまま', async () => {
-    const h = createAccountHarness();
-    await h.putSession();
-    await h.putState({ phase: 'linked', userId: USER_A, linkedProvider: 'apple' });
-    h.auth.linksResult = () => ({ reply: { type: 'ok' }, userId: USER_A, provider: undefined }); // Auth は「つながっていない」と返す
-    await open(h);
-
-    expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_A, linkedProvider: 'apple' }); // 変わっていない
-    expect(JSON.parse(h.storage.disk.file(ACCOUNT_KEY) as string)).toMatchObject({ phase: 'linked', userId: USER_A, linkedProvider: 'apple' });
-    expect(invalidLines(h)).toEqual(['[account] invalid_transition phase=linked>anonymous']); // ちょうど 1 つ。項目は、移り方の名前だけ
-    expect(h.views.every((v) => v.phase === 'linked')).toBe(true); // 知らせにも、anonymous は出ていない
-  });
-
-  it('U6-UT-45: 頼まれるたびに警告が 1 つ（2 回目の確かめで 2 つ）。表にある移り方は、警告なしで書ける', async () => {
-    const h = createAccountHarness();
-    await h.putSession();
-    await h.putState({ phase: 'linked', userId: USER_A, linkedProvider: 'apple' });
-    h.auth.linksResult = () => ({ reply: { type: 'ok' }, userId: USER_A, provider: undefined });
-    await open(h);
-    expect(invalidLines(h)).toHaveLength(1);
-    await h.account.checkOnForeground();
-    await h.account.settled();
-    expect(invalidLines(h)).toHaveLength(2);
-    expect(h.account.state().phase).toBe('linked');
-
-    // 表にある移り方（not_started → anonymous。「はじめる」）は書けて、警告は出ない
+  it('U6-UT-45: 表にある移り方は、警告なしで書ける（not_started → anonymous。「はじめる」）', async () => {
     const ok = createAccountHarness();
     await open(ok);
     expect(await ok.account.start()).toMatchObject({ kind: 'start', status: 'succeeded' });
@@ -88,7 +72,7 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
     expect(invalidLines(ok)).toEqual([]);
   });
 
-  describe('消す手順の前に、表で見る（Step 31）：表にない移り方のとき、記録もログインも消えず、警告が 1 つ', () => {
+  describe('消す手順の前の守り（Step 31）と、コードの表に足した 2 行（Step 32。BR1.4・本人の決め (b)）', () => {
     const goneReply = { type: 'json' as const, status: 200, body: { ok: false, error: { kind: 'account_gone' } } };
     const fresh = { type: 'fresh' as const, accessToken: 't', userId: USER_A, expiresAt: 0 };
     const pendingLines = (h: AccountHarness) => invalidLines(h).map((l) => l.replace('[account] invalid_transition phase=', ''));
@@ -105,19 +89,114 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
     }
     const diskRecords = (h: AccountHarness) => JSON.parse(h.storage.disk.file(PENDING_KEY_V2) as string) as unknown[];
 
-    it('U6-UT-45: gone へ移る道（enterGone）：pending → gone は表にない。記録もログインも消さず、警告は pending>gone の 1 つ', async () => {
+    const EMAIL = 'relay@example.com';
+
+    it('U6-UT-45: linked → anonymous（BR1.4）：保存はつないだ・Auth は「つながっていない」→ 状態は Auth の答えのとおり anonymous。つないだ相手もアドレスも消え、警告は出ない', async () => {
+      const h = createAccountHarness();
+      await h.putSession();
+      await h.putState({ phase: 'linked', userId: USER_A, linkedProvider: 'apple' });
+      h.auth.linkedProvider = 'apple';
+      h.auth.linkedEmail = EMAIL;
+      await open(h);
+      expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_A, linkedProvider: 'apple', linkedEmail: EMAIL }); // 初め：つないでいる
+
+      h.auth.linkedProvider = undefined; // Auth が「つながっていない」と返す
+      h.auth.linkedEmail = undefined;
+      await h.account.checkOnForeground();
+      await h.account.settled();
+
+      const now = h.account.state();
+      expect(now).toMatchObject({ phase: 'anonymous', userId: USER_A });
+      expect(now.linkedProvider).toBeUndefined(); // つないだ相手が消えた
+      expect(now.linkedEmail).toBeUndefined(); // アドレスが消えた
+      const saved = JSON.parse(h.storage.disk.file(ACCOUNT_KEY) as string);
+      expect(saved).toMatchObject({ phase: 'anonymous', userId: USER_A });
+      expect(saved.linkedProvider).toBeUndefined();
+      expect(JSON.stringify(saved)).not.toContain(EMAIL); // 保存にアドレスはない（SD6）
+      expect(h.views[h.views.length - 1].linkedEmail).toBeUndefined();
+      expect(invalidLines(h)).toEqual([]);
+    });
+
+    it('U6-UT-45: pending → linked（BR1.4）：保存は pending・セッションあり・Auth は「つないだ」→ 状態は Auth の答えのとおり linked（相手とアドレスも）。警告は出ない', async () => {
       const seed = await pendingWithRecord();
       const h = reopen(seed);
-      await h.putSession(); // 保存の状態は pending なのに、セッションがある（作り直しが済んで、状態を書く前に閉じた形）
-      h.auth.linkedProvider = 'apple'; // Auth は「つないだ」と返す：pending → linked も表にない（ここでは書かれない）
-      let n = 0;
-      h.gate.ensureFresh = async () => (++n === 1 ? fresh : { type: 'gone' }); // 1 回目：つながりを読む。2 回目：「アカウントがない」
+      await h.putSession(); // 作り直しが済んだのに、状態を書く前に閉じた形（BR1.5 の (3)）
+      h.auth.linkedProvider = 'google';
+      h.auth.linkedEmail = EMAIL;
       await open(h);
 
-      expect(h.account.state().phase).toBe('pending'); // gone になっていない
-      expect(diskRecords(h)).toHaveLength(1); // 記録は、捨てていない
-      expect((await h.session.read()).status).toBe('session'); // ログインは、消していない
-      expect(pendingLines(h)).toEqual(['pending>linked', 'pending>gone']); // 断られた移り方ごとに 1 つ。gone のほうは、消す手順の前に出た
+      expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_A, linkedProvider: 'google', linkedEmail: EMAIL });
+      expect(JSON.parse(h.storage.disk.file(ACCOUNT_KEY) as string)).toMatchObject({ phase: 'linked', userId: USER_A, linkedProvider: 'google' });
+      expect(invalidLines(h)).toEqual([]);
+    });
+
+    describe('足した 2 つの道のあとも、消す手順の前の守りが邪魔をしない（表で見て、通る）', () => {
+      /** 送れていない記録が 1 件ある、つないだ（または匿名の）端末 */
+      async function withRecord(phase: 'linked' | 'anonymous') {
+        const seed = createAccountHarness();
+        await seed.putSession();
+        await seed.putState({ phase, userId: USER_A, ...(phase === 'linked' ? { linkedProvider: 'apple' as const } : {}) });
+        if (phase === 'linked') seed.auth.linkedProvider = 'apple';
+        seed.table.onInsert = () => ({ type: 'no_reply' });
+        await open(seed);
+        expect((await seed.records.saveRecord(record('r1'))).outcome).toBe('kept');
+        return seed;
+      }
+
+      it.each([
+        ['linked → anonymous のあと、消されていた（anonymous → gone。enterGone）', 'unlink'],
+        ['pending → linked のあと、消されていた（linked → gone。enterGone）', 'pending'],
+      ] as const)('U6-UT-45: %s：記録を捨て、ログインを消し、gone になる。警告なし', async (_name, how) => {
+        let h: AccountHarness;
+        if (how === 'unlink') {
+          const seed = await withRecord('linked');
+          h = reopen(seed);
+          h.auth.linkedProvider = undefined; // Auth は「つながっていない」
+        } else {
+          const seed = await pendingWithRecord();
+          h = reopen(seed);
+          await h.putSession();
+          h.auth.linkedProvider = 'apple';
+        }
+        h.ops.reply = (op) => (op === 'report_activity' ? goneReply : { type: 'json', status: 200, body: { ok: true, data: {} } });
+        await open(h);
+
+        expect(h.account.state()).toMatchObject({ phase: 'gone' });
+        expect(h.account.state().goneReason).toBe(how === 'unlink' ? 'inactive' : 'other_device'); // 匿名なら inactive・つないだなら other_device
+        expect(diskRecords(h)).toEqual([]); // 記録を捨てた（BR8.3）
+        expect((await h.session.read()).status).toBe('none'); // ログインを消した
+        expect(invalidLines(h)).toEqual([]);
+      });
+
+      it.each([
+        ['linked → anonymous のあと、この端末で消した（anonymous → not_started。finishDeleteCleanup）', 'unlink'],
+        ['pending → linked のあと、この端末で消した（linked → not_started。finishDeleteCleanup）', 'pending'],
+      ] as const)('U6-UT-45: %s：記録を捨て、ログインを消し、「この端末で消した」を知らせる。警告なし', async (_name, how) => {
+        let h: AccountHarness;
+        if (how === 'unlink') {
+          const seed = await withRecord('linked');
+          h = reopen(seed);
+          h.auth.linkedProvider = undefined;
+        } else {
+          const seed = await pendingWithRecord();
+          h = reopen(seed);
+          await h.putSession();
+          h.auth.linkedProvider = 'apple';
+        }
+        await open(h);
+        expect(h.account.state().phase).toBe(how === 'unlink' ? 'anonymous' : 'linked');
+        let notified = 0;
+        h.account.onDeviceDeleted(() => {
+          notified++;
+        });
+        expect(await h.account.deleteAccount()).toEqual({ kind: 'delete', status: 'succeeded' });
+
+        expect(h.account.state()).toMatchObject({ phase: 'not_started' });
+        expect(diskRecords(h)).toEqual([]);
+        expect((await h.session.read()).status).toBe('none');
+        expect(notified).toBe(1);
+        expect(invalidLines(h)).toEqual([]);
+      });
     });
 
     it('U6-UT-45: 読み直し（reread）の後片付け：保存の状態が pending だと gone へ移れない。記録もログインも消さず、cleanupPending はそのまま', async () => {
@@ -144,6 +223,12 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
       expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1); // 記録は、捨てていない
       expect((await second.session.read()).status).toBe('session'); // ログインは、消していない
       expect(pendingLines(second)).toEqual(['pending>gone']);
+
+      // 頼まれるたびに警告が 1 つ（もう 1 回読み直すと、もう 1 つ。消えるものはない）
+      await second.account.reread();
+      await second.account.settled();
+      expect(pendingLines(second)).toEqual(['pending>gone', 'pending>gone']);
+      expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1);
     });
 
     it('U6-UT-45: 「消せた」の印のあるメモの後片付け（finishDeleteCleanup）：gone → not_started は表にない。記録もログインも消さず、「この端末で消した」も知らせない', async () => {
