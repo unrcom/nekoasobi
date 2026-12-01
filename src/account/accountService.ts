@@ -683,6 +683,11 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     }
     if (signed.type === 'cancelled') return fail(kind, 'cancelled');
     if (signed.type === 'failed') return fail(kind, signed.kind);
+    // Apple は、いつも nonce を付ける（本人の決め 2026-12-01。Google だけ付けない）。窓口が nonce なしの Apple のしるしを返したら、何も送らずに止める
+    if (signed.credential.provider === 'apple' && !signed.credential.nonce) {
+      log.emit('operation_failed', { kind, reason: 'apple_without_nonce' });
+      return fail(kind, 'server_error');
+    }
     let credential: ProviderCredential | undefined = signed.credential;
     signed = undefined;
     try {
@@ -880,6 +885,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
         if (early) return early;
         const base = st();
         const allSent = await records.flushOwned(); // BR6.1：1 件でも送れなければ止める
+        while (inflight.size > 0) await Promise.all([...inflight]); // 送って「アカウントがない」と分かった知らせ（BR3.8）の処理が終わるのを待つ
         const afterFlush = st();
         if (afterFlush.phase !== 'anonymous' || afterFlush.userId !== base.userId) return fail('restore_merge', 'account_gone'); // 送って「アカウントがない」と分かった
         if (!allSent) return fail('restore_merge', 'network');

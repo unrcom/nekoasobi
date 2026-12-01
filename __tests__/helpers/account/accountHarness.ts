@@ -54,6 +54,9 @@ export type FakeAuth = AuthPort & {
   idTokenSignInResult?: () => Promise<AnonymousSignInResult> | AnonymousSignInResult;
   idTokenUserId: string;
   linkResult?: () => Promise<{ reply: AuthReply }> | { reply: AuthReply };
+  /** Auth のつながりが返す、つないだ相手とアドレス（既定：つながっていない＝匿名） */
+  linkedProvider?: Provider;
+  linkedEmail?: string;
 };
 
 export type FakeProviders = ProvidersPort & {
@@ -157,7 +160,11 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
     linksResult: async () => {
       const read = await session.read();
       if (read.status !== 'session') return { reply: { type: 'no_reply' } };
-      return { reply: { type: 'ok' }, userId: (JSON.parse(read.value) as { user: { id: string } }).user.id };
+      return {
+        reply: { type: 'ok' },
+        userId: (JSON.parse(read.value) as { user: { id: string } }).user.id,
+        ...(auth.linkedProvider ? { provider: auth.linkedProvider, email: auth.linkedEmail } : {}),
+      };
     },
     idTokenCalls: [],
     idTokenUserId: USER_B,
@@ -248,9 +255,14 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
   };
 }
 
-/** 保存を起こし直して、同じ鍵置き場で、新しい AccountService（起動し直し）を作る */
+/**
+ * 保存を起こし直して、新しい AccountService（起動し直し）を作る。**この時点の保存と鍵置き場を写し取る**（元のハーネスが、そのあと保存や鍵を変えても、写しは変わらない。
+ * 「途中で止めて開き直す」を、止めたい場所で写し取って作るため）
+ */
 export function reopen(h: AccountHarness, configure?: (storage: IosLikeStorage) => void, options: Omit<HarnessOptions, 'storage' | 'keyStore'> = {}): AccountHarness {
   const storage = h.storage.restart();
   configure?.(storage);
-  return createAccountHarness({ storage, keyStore: h.keyStore, time: h.clock.t, ...options });
+  const keyStore = createFakeKeyStore();
+  for (const [key, value] of h.keyStore.values) keyStore.values.set(key, value);
+  return createAccountHarness({ storage, keyStore, time: h.clock.t, ...options });
 }
