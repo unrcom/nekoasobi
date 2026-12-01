@@ -99,7 +99,7 @@ describe('U6 UT-26 ソースの決まり（src/account/）', () => {
       'replyMapper.ts': ['./types'],
       'unverifiedNote.ts': ['./policy', './types'],
       'utf8.ts': [],
-      'policy.ts': ['../settings/constants'],
+      'policy.ts': ['../settings/constants', './types'], // './types' は型だけ（phase の名前。BR1.2 の移り方の表）
     };
     for (const [name, allowed] of Object.entries(pure)) {
       const file = FILES.find((f) => f.name === name);

@@ -1,6 +1,7 @@
 /**
  * U6 AccountService の状態の部分（LC1 の前半。Step 18。SD1・SD2・SD5・SD6・BR1.1〜BR1.6・BR2.x・BR8.x・BR9.x・BR10.x）。
- * 状態（DeviceAccount）を書くのは、ここの `commit` の列だけ（BR1.1）。メモリの状態が正で、書けなくても戻さない（SD5）。
+ * 状態（DeviceAccount）を書くのは、ここの `writeState`（`commit` はその上の薄い包み）の 1 か所だけ（BR1.1）。phase の移り方は、そこで 4.1 の表と照らす（BR1.2）。
+ * メモリの状態が正で、書けなくても戻さない（SD5）。
  *
  * この版にあるもの：`state`・`subscribe`（すべての知らせに `readStatus`・`cleanupPending`。C-A1・C-A5）・`reread`（C-A2）・`availableProviders`・
  * `start`（はじめる）・`checkOnOpen`・`checkOnForeground`・`onNetworkRestored`・`loginRestore`（C-A7）と、RecordSync に渡す `sessionProvider`。
@@ -22,7 +23,8 @@ import { createKeyedSlot } from './keyedStore';
 import type { AccountLogPort } from './logPort';
 import type { AuthPort, ClockPort, IdPort, OpsPort, ProviderCredential, ProvidersPort, SessionProvider } from './ports';
 import { createOpsClient, isLinked } from './opsClient';
-import { ACCOUNT_KEY, INACTIVE_PERIOD_MS, PENDING_KEY_V2, RECREATE_AFTER_MS, SESSION_KEY, UPGRADE_KEY } from './policy';
+import { ACCOUNT_KEY, INACTIVE_PERIOD_MS, PENDING_KEY_V2, RECREATE_AFTER_MS, SESSION_KEY, UPGRADE_KEY, isAllowedPhaseChange } from './policy';
+import type { SlotWriteResult } from './keyedStore';
 import { asConfirmedDeleteNote, holdExpired, isSubject } from './unverifiedNote';
 import { mapAuth, mapOps } from './replyMapper';
 import type { Mapped, OpsName, OpsReply } from './replyMapper';
@@ -121,6 +123,8 @@ type SignIn = { type: 'ok'; userId: string } | { type: 'rate_limited' } | { type
 
 /** 決めてよいメモの答え：`none`（メモなし・または決めずに続けてよい）・`decided`（メモで状態を決めた）・`unknown`（確かめられない。メモを残して次の機会に） */
 type NoteDecision = 'none' | 'decided' | 'unknown';
+/** 書く前に確かめる期待（受けたときに、メモリの写しに対して確かめる） */
+type StateExpect = { phase: AccountPhase; userId?: string; guard?: (current: DeviceAccount) => boolean };
 
 const fail = (kind: AccountOperationKind, error: AccountErrorKind): AccountOperation => ({ kind, status: 'failed', error: { kind: error } });
 const succeed = (kind: AccountOperationKind, notice?: AccountNotice): AccountOperation => ({
@@ -181,19 +185,50 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     }
   };
 
-  /** 状態の書き込み（BR1.1。1 本の列）。メモリの状態が正：書けなくても戻さない。期待は、受けたときに確かめる */
-  const commit = async (
-    change: (current: DeviceAccount) => DeviceAccount,
-    expect?: { phase: AccountPhase; userId?: string; guard?: (current: DeviceAccount) => boolean },
-  ): Promise<'ok' | 'stale' | 'unsaved'> => {
+  /**
+   * 状態を書く**唯一の場所**（BR1.1・BR1.2）。ここ以外で `slot.mutate`・`slot.reset` を呼ばない（UT-45 が見張る）。
+   * - `change`：phase が変わるとき、4.1 の表（`isAllowedPhaseChange`）と照らす。ない移り方は、**状態を書かず**、警告を 1 つ記録する（`invalid_transition`。NFR11.3）
+   * - `recover`：承認のある回復（`acknowledgeLoss('state')`）。読めなかった状態を捨てて、空（not_started）から始める。書く前の状態は読めていないので、
+   *   表の「今の状態」が決まらない。表の外に置く名前つきの例外はこれだけ（このあと `reconcile` が、Auth から本当の状態を作る）
+   */
+  const writeState = async (
+    write: { kind: 'change'; change: (current: DeviceAccount) => DeviceAccount; expect?: StateExpect } | { kind: 'recover' },
+  ): Promise<{ result: SlotWriteResult; invalid: boolean }> => {
+    if (write.kind === 'recover') return { result: await slot.reset({ phase: 'not_started' }), invalid: false };
+    const { change, expect } = write;
+    let invalid: { from: AccountPhase; to: AccountPhase } | undefined;
     const pending = slot.mutate((cur) => {
       if (expect && (cur.phase !== expect.phase || cur.userId !== expect.userId || (expect.guard && !expect.guard(cur)))) {
         return { rejected: 'stale' };
       }
-      return { next: change(cur) };
+      const next = change(cur);
+      if (!isAllowedPhaseChange(cur.phase, next.phase)) {
+        invalid = { from: cur.phase, to: next.phase };
+        return { rejected: 'stale' }; // 書かない
+      }
+      return { next };
     });
     publish();
     const result = await pending;
+    if (invalid) log.emit('invalid_transition', { phase: `${invalid.from}>${invalid.to}` });
+    return { result, invalid: invalid !== undefined };
+  };
+
+  /**
+   * 消す手順（記録を捨てる・ログインを消す）の**前に**、4.1 の表で「その phase へ移ってよいか」を見る（BR1.2）。
+   * だめなら、何も消さず、警告を 1 つ出して false を返す（呼び元は、そこで止める）。BR8.3 の順（記録を捨てる → gone を書く）は変えない。
+   * `writeState` が書く前に表と照らすのは、そのまま（二重の守り。ここで止めれば、`writeState` までは進まないので、警告は 1 つ）
+   */
+  const mayMoveTo = (to: AccountPhase): boolean => {
+    const from = st().phase;
+    if (isAllowedPhaseChange(from, to)) return true;
+    log.emit('invalid_transition', { phase: `${from}>${to}` });
+    return false;
+  };
+
+  /** 状態の書き込み（BR1.1。1 本の列）。メモリの状態が正：書けなくても戻さない。期待は、受けたときに確かめる。表にない移り方は `stale`（何も書かない） */
+  const commit = async (change: (current: DeviceAccount) => DeviceAccount, expect?: StateExpect): Promise<'ok' | 'stale' | 'unsaved'> => {
+    const { result } = await writeState({ kind: 'change', change, expect });
     if (result.status === 'rejected' && result.reason === 'stale') return 'stale';
     return result.status === 'ok' ? 'ok' : 'unsaved';
   };
@@ -301,6 +336,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
    * 状態を読めない・書けない起動でも、メモリの写しが正なので続ける（書けなかった分は、状態の書き直し（`flush`）が書く）。
    */
   const finishDeleteCleanup = async (note: OperationNote): Promise<void> => {
+    if (!mayMoveTo('not_started')) return; // 表にない移り方：何も消さずに止める（BR1.2）
     if (note.serverConfirmed !== true) {
       await commit((cur) => (cur.operationNote ? { ...cur, operationNote: { ...cur.operationNote, serverConfirmed: true } } : cur)); // 1
     }
@@ -322,6 +358,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
   /** まとめは済んだとみる（BR6.8）：not_started・merged。記録は捨てず、持ち主を空にする（S0 で戻したら送る）。ログインを消す */
   const enterMerged = async (): Promise<void> => {
+    if (!mayMoveTo('not_started')) return; // 表にない移り方：何も消さずに止める（BR1.2）
     await records.clearOwner(st().unverifiedNote ? { except: st().unverifiedNote?.fromUserId } : undefined);
     await commit((cur) => ({
       ...cur,
@@ -424,6 +461,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       log.emitOnce('cleanup_pending', 'gone');
       return;
     }
+    if (!mayMoveTo('gone')) return; // 表にない移り方：記録もログインも消さずに止める（BR1.2）。このあと BR8.3 の順は、そのまま
     await records.discardExcept(prev.unverifiedNote?.fromUserId, 'account_gone');
     await commit((cur) => ({
       ...cur,
@@ -813,6 +851,10 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       if (wasCleanup && read.status === 'ok') {
         // 読めた：BR8.3 の順で全部行う（記録を捨てる → gone を書く → ログインを消す）。保存の中のメモは、残す
         const stored = st();
+        if (!mayMoveTo('gone')) {
+          publish(); // 表にない移り方：何も消さずに止める（BR1.2）。cleanupPending は、そのまま（次の reread で、また照らす）
+          return;
+        }
         await records.discardExcept(stored.unverifiedNote?.fromUserId, 'account_gone');
         cleanupPending = false;
         await commit(() => ({ ...stored, phase: 'gone', goneReason: goneBefore.goneReason, userId: undefined, linkedProvider: undefined, retryAfter: undefined }));
@@ -882,7 +924,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
         }
         if (kind === 'state') {
           // 途中の操作のメモと、確かめられないメモを失う：状態を空から始め、セッションがあれば Auth から作る。`cleanupPending` も終わる
-          const reset = await slot.reset({ phase: 'not_started' });
+          const { result: reset } = await writeState({ kind: 'recover' });
           if (reset.status !== 'ok') return { ok: false, reason: 'failed' }; // 印が残る。`readStatus` は `unreadable` のまま
           loadState = 'ok';
           cleanupPending = false;

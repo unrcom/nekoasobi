@@ -55,7 +55,8 @@ export type AccountLogEvent =
   | 'upgrade_step_failed'
   | 'random_failed'
   | 'unexpected_reply'
-  | 'cleanup_pending';
+  | 'cleanup_pending'
+  | 'invalid_transition';
 
 export type AccountLogSink = (line: string) => void;
 

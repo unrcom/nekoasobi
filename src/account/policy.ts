@@ -3,6 +3,7 @@
  * 純粋な部品：保存・時計・乱数・通信・ログに触れず、ほかの部品を呼ばない。
  */
 import { PAD_MIN_LENGTH } from '../settings/constants';
+import type { AccountPhase } from './types';
 
 /** 1 回の頼みを打ち切る時間（SD10。TS5） */
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -54,3 +55,19 @@ export const SESSION_KEY = 'nekoui.session.v1';
 export const SESSION_CIPHER_KEY = 'nekoui.session.key.v1';
 /** v0.2 の送れていない記録（LegacyUpgrade が片付ける） */
 export const LEGACY_PENDING_KEY_V1 = 'nekoui.pending.v1';
+
+/**
+ * 状態（phase）の移り方（BR1.2。`functional-spec.md` の 4.1 の表と図）。phase が変わる組だけをここに書く（同じ phase のままの書きかえは、いつも許す）。
+ * ここにない組は、AccountService が状態を書かず、警告を 1 つ記録する（作りの誤り）。表を変えるときは、この 1 か所と 4.1 の表をそろえる
+ */
+const PHASE_CHANGES: Readonly<Record<AccountPhase, readonly AccountPhase[]>> = {
+  not_started: ['anonymous', 'pending', 'linked'],
+  pending: ['anonymous'],
+  anonymous: ['linked', 'not_started', 'pending', 'gone'],
+  linked: ['not_started', 'gone'],
+  gone: ['anonymous', 'pending', 'linked'],
+};
+
+export function isAllowedPhaseChange(from: AccountPhase, to: AccountPhase): boolean {
+  return from === to || PHASE_CHANGES[from].includes(to);
+}
