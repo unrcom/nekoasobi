@@ -40,16 +40,20 @@ const userReply = (userId: string, provider?: 'google' | 'apple') =>
       : [],
   });
 
-type ServerState = { opsReply: (body: { op: string }) => unknown; idUser: string; linkedProvider?: 'google' | 'apple' };
+type ServerState = { opsReply: (body: { op: string }) => unknown; idUser: string; linkedProvider?: 'google' | 'apple'; rows: unknown[] };
 
 function build(options: { config?: { url: string; anonKey: string } } = {}) {
-  const state: ServerState = { opsReply: () => ({ ok: true, data: {} }), idUser: 'user-b' };
+  const state: ServerState = { opsReply: () => ({ ok: true, data: {} }), idUser: 'user-b', rows: [] };
   const net = createFakeNet((req: RecordedRequest) => {
     if (req.url.includes('/auth/v1/signup')) return sessionReply('user-anon');
     if (req.url.includes('/auth/v1/token') && req.url.includes('grant_type=id_token')) return sessionReply(state.idUser);
     if (req.url.includes('/auth/v1/user')) return userReply(state.idUser, state.linkedProvider);
     if (req.url.includes('/functions/v1/account-ops')) return json(200, state.opsReply(JSON.parse(req.body ?? '{}')));
-    if (req.url.includes('/rest/v1/records')) return new Response(null, { status: 201 });
+    if (req.url.includes('/rest/v1/records')) {
+      if (req.method === 'GET') return json(200, state.rows);
+      if (req.method === 'PATCH') return new Response(null, { status: 204, headers: { 'content-range': '*/1' } });
+      return new Response(null, { status: 201 });
+    }
     return json(404, {});
   });
   const storage = createIosLikeStorage();
@@ -223,6 +227,57 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
       else expect(call.headers.authorization).toMatch(/^Bearer ACCESS-/);
     }
     expect(calls.filter((c) => JSON.parse(c.body ?? '{}').op === 'check_linked')).toHaveLength(2);
+  });
+
+  it('U6-ASM-10: つなぐ（Google）：本物の `linkIdentity` が、アクセスの鍵を付け、ID のしるしを、つなぐ印（link_identity）つきで送る。nonce は付けない。つないだら linked', async () => {
+    const { system, net, state } = build();
+    await system.account.start();
+    await system.account.settled();
+    state.idUser = 'user-anon';
+    state.linkedProvider = 'google';
+    expect(await system.account.link('google')).toEqual({ kind: 'link', status: 'succeeded' });
+    const call = net.requests.filter((r) => r.url.includes('grant_type=id_token')).pop();
+    expect(call?.headers.authorization).toBe('Bearer ACCESS-user-anon-token');
+    const body = JSON.parse(call?.body ?? '{}');
+    expect(body).toMatchObject({ provider: 'google', id_token: 'GOOGLE-ID-TOKEN', link_identity: true });
+    expect(body.nonce).toBeUndefined();
+    expect(system.account.state()).toMatchObject({ phase: 'linked', userId: 'user-anon', linkedProvider: 'google' });
+  });
+
+  it('U6-ASM-11: 記録の一覧：記録の表を、新しい順（同じ時刻は clientId の大きい順）に、1 ページずつ読む。画面の記録の形にする（前の版の行は isLegacyRecord）。user_id を求めない', async () => {
+    const { system, net, state } = build();
+    await system.account.start();
+    await system.account.settled();
+    state.rows = [
+      { id: 's1', client_id: 'c-b', played_at: '2026-02-01T00:00:00Z', duration_ms: 5000, cat_duration_ms: 1000, human_duration_ms: 2000, tap_count: 3, hit_counts: { a: 1 }, capped_at_minutes: null, elapsed_ms: 6000, camera_used: true, memo: 'hi' },
+      { id: 's2', client_id: 'c-a', played_at: '2026-01-01T00:00:00Z', duration_ms: 3000, cat_duration_ms: null, human_duration_ms: null, tap_count: null, hit_counts: null, capped_at_minutes: null, elapsed_ms: null, camera_used: null, memo: null },
+    ];
+    const listed = await system.records.listRecords();
+    expect(listed.ok).toBe(true);
+    if (!listed.ok) throw new Error('expected ok');
+    expect(listed.records.map((r) => [r.record.clientId, r.record.isLegacyRecord, r.record.memo])).toEqual([
+      ['c-b', false, 'hi'],
+      ['c-a', true, null],
+    ]);
+    const request = net.requests.filter((r) => r.url.includes('/rest/v1/records') && r.method === 'GET').pop();
+    const url = decodeURIComponent(request?.url ?? '');
+    expect(url).toContain('order=played_at.desc,client_id.desc');
+    expect(url).toMatch(/limit=1000/);
+    expect(url).toMatch(/offset=0/);
+    expect(url).not.toContain('user_id');
+    expect(request?.headers.authorization).toBe('Bearer ACCESS-user-anon-token');
+  });
+
+  it('U6-ASM-12: メモの書きかえ：clientId の行だけを、メモの値で更新し、書きかわった行の数を受ける（0 行でも、まちがいにしない）', async () => {
+    const { system, net } = build();
+    await system.account.start();
+    await system.account.settled();
+    const result = await system.records.updateMemo('c1', 'hello');
+    expect(result).toEqual({ ok: true });
+    const request = net.requests.filter((r) => r.method === 'PATCH').pop();
+    expect(decodeURIComponent(request?.url ?? '')).toContain('client_id=eq.c1');
+    expect(JSON.parse(request?.body ?? '{}')).toEqual({ memo: 'hello' });
+    expect(request?.headers.prefer).toContain('count=exact');
   });
 
   it('U6-ASM-08: 接続先が https でなければ、組み立てが投げる（クライアントを作らない。NFR3.1）', () => {
