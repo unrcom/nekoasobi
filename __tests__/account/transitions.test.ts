@@ -89,6 +89,65 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
     }
     const diskRecords = (h: AccountHarness) => JSON.parse(h.storage.disk.file(PENDING_KEY_V2) as string) as unknown[];
 
+    /**
+     * `enterGone` の「止める」側（Step 33）。`enterGone` が not_started で呼ばれる本物の道は、ない（Step 32 のあと）ので、偽の保存に、表の外になる状態を先に置いて始める：
+     * 保存は not_started・セッションあり・記録 1 件（持ち主は USER_A）。記録の持ち主の知らせだけ、偽で与える（本物の `publish` は、not_started に `userId` を付けない）。
+     * 記録を送って「アカウントがない」と言われる（BR3.8）→ `onAccountGone` → `enterGone`。
+     */
+    async function notStartedWithOwnedRecord() {
+      const seed = createAccountHarness();
+      await seed.putSession();
+      await seed.putState({ phase: 'anonymous', userId: USER_A });
+      seed.table.onInsert = () => ({ type: 'no_reply' }); // 送れない形：記録は端末に残る
+      seed.gate.next = fresh;
+      await open(seed);
+      expect((await seed.records.saveRecord(record('r1'))).outcome).toBe('kept'); // 持ち主は USER_A
+      const h = reopen(seed);
+      await h.putState({ phase: 'not_started' }); // 表の外になる状態を、先に置く（not_started → gone は表にない）
+      h.table.onInsert = () => ({ type: 'result', status: 409, code: '23503' }); // 送ると「アカウントがない」
+      h.gate.next = fresh;
+      await h.account.initForUpgrade(); // 状態を読むだけ（確かめも、ログインの片付けもしない）
+      h.records.currentOwner({ userId: USER_A, accepting: true }); // 偽の持ち主の知らせ
+      return h;
+    }
+
+    it('U6-UT-45: enterGone の「止める」側：保存が not_started のとき、記録を送って「アカウントがない」と言われても、gone へ移らない。記録もログインも消さず、警告は not_started>gone の 1 つ', async () => {
+      const h = await notStartedWithOwnedRecord();
+      expect(h.account.state().phase).toBe('not_started'); // 始めの状態
+      expect(diskRecords(h)).toHaveLength(1);
+
+      await h.records.retry(); // 送る → 「アカウントがない」→ onAccountGone → enterGone
+      await h.account.settled();
+
+      expect(h.account.state().phase).toBe('not_started'); // gone になっていない
+      expect(diskRecords(h)).toHaveLength(1); // 記録は、捨てていない
+      expect((await h.session.read()).status).toBe('session'); // ログインは、消していない
+      expect(pendingLines(h)).toEqual(['not_started>gone']); // 消す手順の前に、1 つ
+      expect(JSON.parse(h.storage.disk.file(ACCOUNT_KEY) as string)).toMatchObject({ phase: 'not_started' });
+    });
+
+    it('U6-UT-45: enterGone の「止める」側の対照：保存が anonymous なら、同じ流れで gone になり、記録を捨て、ログインを消す（警告なし）', async () => {
+      const seed = createAccountHarness();
+      await seed.putSession();
+      await seed.putState({ phase: 'anonymous', userId: USER_A });
+      seed.table.onInsert = () => ({ type: 'no_reply' });
+      seed.gate.next = fresh;
+      await open(seed);
+      await seed.records.saveRecord(record('r1'));
+      const h = reopen(seed);
+      h.table.onInsert = () => ({ type: 'result', status: 409, code: '23503' });
+      h.gate.next = fresh;
+      await h.account.initForUpgrade();
+      h.records.currentOwner({ userId: USER_A, accepting: true });
+      await h.records.retry();
+      await h.account.settled();
+
+      expect(h.account.state()).toMatchObject({ phase: 'gone', goneReason: 'inactive' });
+      expect(diskRecords(h)).toEqual([]);
+      expect((await h.session.read()).status).toBe('none');
+      expect(invalidLines(h)).toEqual([]);
+    });
+
     const EMAIL = 'relay@example.com';
 
     it('U6-UT-45: linked → anonymous（BR1.4）：保存はつないだ・Auth は「つながっていない」→ 状態は Auth の答えのとおり anonymous。つないだ相手もアドレスも消え、警告は出ない', async () => {
