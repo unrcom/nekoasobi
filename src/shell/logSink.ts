@@ -23,7 +23,15 @@ export type LogEvent =
   | 'request_dropped'
   | 'state_unreadable'
   | 'play_outside_home'
-  | 'slider_callback_threw';
+  | 'slider_callback_threw'
+  // U8（遊び）の出来事。fields に clientId・記録の中身は入れない（SD6）
+  | 'save_threw'
+  | 'unknown_save_outcome'
+  | 'look_time_clamped'
+  | 'unknown_look_value'
+  | 'stale_result_ignored'
+  | 'orientation_lock_failed'
+  | 'camera_permission_request_failed';
 
 /**
  * 付けてよい項目。名前は決まっていて、値は文字・数・真偽だけ。
@@ -61,6 +69,13 @@ const ONCE: Readonly<Record<LogEvent, 'pair' | 'each'>> = {
   state_unreadable: 'pair',
   play_outside_home: 'pair',
   slider_callback_threw: 'pair',
+  save_threw: 'each', // saveRecord が投げた：起きるたびに 1 つ（まちがいの名前だけ。SD6）
+  unknown_save_outcome: 'pair',
+  look_time_clamped: 'pair', // 遊び 1 回につき 1 回（U8 が遊びの始めに clear する。SD8）
+  unknown_look_value: 'pair',
+  stale_result_ignored: 'pair', // 前の遊びの遅い返事（SD9）
+  orientation_lock_failed: 'pair',
+  camera_permission_request_failed: 'pair',
 };
 
 const MAX_VALUE_LENGTH = 40;

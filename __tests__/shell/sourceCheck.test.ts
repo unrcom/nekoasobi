@@ -234,3 +234,84 @@ describe('UT-13: (g)（src/shell の分）上限の数の定数がない（NFR4.
     expect(messages).not.toMatch(/\b(300|350)\b/);
   });
 });
+
+/**
+ * U8 の分（Step 16。`U8-UT-16:`・`U8-UT-17:`・`U8-PT-13:`）。U8 が作った・直した、遊び・結果・案内のファイルを調べる。
+ * コメントは調べない。読んだファイルの一覧が空でなく、`app/play.tsx` を含むことも確かめる。
+ */
+describe('U8 のソースを調べる', () => {
+  const APP_ROOT = join(__dirname, '..', '..');
+  const U8_FILES = [
+    'app/play.tsx',
+    'app/result.tsx',
+    'app/guide.tsx',
+    'src/state/resultStore.ts',
+    'src/ui/PlayField.tsx',
+    'src/ui/SaveStatus.tsx',
+    ...readdirSync(join(APP_ROOT, 'src', 'play')).filter((f) => /\.tsx?$/.test(f)).map((f) => `src/play/${f}`),
+  ];
+  const u8Code = (file: string) =>
+    readFileSync(join(APP_ROOT, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+  it('U8-UT-16: 読んだファイルの一覧が空でなく、app/play.tsx と src/play の 6 つ以上を含む', () => {
+    expect(U8_FILES.length).toBeGreaterThanOrEqual(12);
+    expect(U8_FILES).toContain('app/play.tsx');
+    for (const name of ['buildRecord.ts', 'saveKind.ts', 'PauseWatcher.tsx', 'PlayLookBridge.tsx', 'askingNow.ts', 'clampObservedAt.ts']) {
+      expect(U8_FILES).toContain(`src/play/${name}`);
+    }
+    for (const file of U8_FILES) expect(u8Code(file).length).toBeGreaterThan(50);
+  });
+
+  it('U8-UT-16: 通信・映像・端末のファイルに触れる道の文字がない（NFR1.1・NFR3.1・NFR3.6）', () => {
+    const banned = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /@supabase\/supabase-js/, /react-native-vision-camera/, /expo-camera/, /expo-file-system/, /expo-media-library/];
+    for (const file of U8_FILES) {
+      for (const pattern of banned) expect({ file, pattern: String(pattern), hit: pattern.test(u8Code(file)) }).toMatchObject({ hit: false });
+    }
+  });
+
+  it('U8-UT-16: saveRecord( は app/play.tsx の 1 行だけ。app/result.tsx に 0。PendingStatus が 0', () => {
+    const hits = U8_FILES.map((file) => ({ file, n: (u8Code(file).match(/\bsaveRecord\s*\(/g) ?? []).length })).filter((h) => h.n > 0);
+    expect(hits).toEqual([{ file: 'app/play.tsx', n: 1 }]);
+    expect(u8Code('app/result.tsx')).not.toMatch(/saveRecord/);
+    for (const file of U8_FILES) expect({ file, hit: /PendingStatus/.test(u8Code(file)) }).toMatchObject({ hit: false });
+  });
+
+  it('U8-UT-16: console. は U8 のファイルにない（FpsMeter.tsx だけが持つ。Q-G：LogSink を通す）', () => {
+    for (const file of U8_FILES) expect({ file, hit: /\bconsole\./.test(u8Code(file)) }).toMatchObject({ hit: false });
+    expect(/\bconsole\./.test(readFileSync(join(APP_ROOT, 'src/prey/FpsMeter.tsx'), 'utf8'))).toBe(true);
+  });
+
+  it('U8-UT-17: 記録の値を組み立てる所に userId・鍵・見分けの値の名前がなく、キーは WF5 の表のものだけ（`...x` で写さない）', () => {
+    const source = u8Code('src/play/buildRecord.ts');
+    expect(source).not.toMatch(/userId|accessToken|observation|observedAt/i);
+    expect(source).not.toMatch(/\.\.\.\s*(outcome|input|result|record)\b/);
+    const keys = [...source.matchAll(/^\s{4}(\w+)[:,]/gm)].map((m) => m[1]);
+    expect(keys.sort()).toEqual(
+      ['cameraUsed', 'catDurationMs', 'clientId', 'durationMs', 'elapsedMs', 'hitCounts', 'humanDurationMs', 'playedAt', 'tapCount'].sort(),
+    );
+    expect(source).toMatch(/cappedAtMinutes/);
+  });
+
+  it('U8-PT-13: MEASURE_CONDITION の宣言は `= null;`。使う所は measureCondition.ts の定義と、PlayField.tsx の読む行だけ（Q1 = A）', () => {
+    const declaration = readFileSync(join(APP_ROOT, 'src/prey/measureCondition.ts'), 'utf8').match(/export const MEASURE_CONDITION[^\n]*/)?.[0] ?? '';
+    expect(declaration).toMatch(/=\s*null;\s*$/);
+    const users = ['app', 'src']
+      .flatMap((dir) => {
+        const found: string[] = [];
+        const walk = (d: string) => {
+          for (const entry of readdirSync(join(APP_ROOT, d), { withFileTypes: true })) {
+            const rel = `${d}/${entry.name}`;
+            if (entry.isDirectory()) walk(rel);
+            else if (/\.tsx?$/.test(entry.name)) found.push(rel);
+          }
+        };
+        walk(dir);
+        return found;
+      })
+      .filter((file) => /\bMEASURE_CONDITION\b/.test(u8Code(file)))
+      .sort();
+    expect(users).toEqual(['src/prey/measureCondition.ts', 'src/ui/PlayField.tsx']);
+    const lines = u8Code('src/ui/PlayField.tsx').split('\n').filter((line) => /MEASURE_CONDITION/.test(line));
+    expect(lines.filter((line) => !/^import /.test(line.trim()))).toHaveLength(1);
+  });
+});

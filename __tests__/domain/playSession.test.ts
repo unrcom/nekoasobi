@@ -1,374 +1,622 @@
+/**
+ * PlaySession（U8。`src/domain/playSession.ts`）：機能の仕様 2.1・WF2〜WF5・WF7・8 章の表（U8-FT-01〜U8-FT-11）・SD4（U8-UT-14）・
+ * PD4（U8-PT-03・U8-PT-04）。純粋な関数なので、時刻は引数で渡す（偽のタイマーも要らない）。
+ *
+ * 前の版（v0.2）のテストのうち、**消したもの**と**置きかえた先**（`code-summary.md` の 3.5 にも書いた）：
+ *  - 「30 秒触らないと終わる」「29 秒で触れば続く」「触られないまま 30 秒で終わる」「選んだ秒数（idleSeconds）」「idle の秒数が正でないと投げる」
+ *    → 触らない時間では終わらない（FR7.5）ので消した。置きかえ：U8-FT-01（見分けていないときの終わり方）・U8-FT-02（見分けているとき）
+ *  - 「途切れの長さ（lookGraceSeconds）を選べる」系（表のテスト 3 本）→ 途切れは 5 秒で選べない（FR7.3）ので消した。置きかえ：U8-FT-04（5 秒の途切れ）
+ *  - 「別の対象が戻っても前の対象に入れる」→ FR7.4 のとおり入れない（D10）ので、U8-FT-04 の逆の向きに書きかえた
+ *  - 「maxDuration」の名前 → `playCap`。「idle」→ 消えた。`cameraEnabled`・`remainingIdleMs`・`maxDurationMs`・`idleAnchorAt` → 消えた
+ *  - 残したもの（新しい名前に合わせて）：飼い主メニューの動き・上限ちょうどで終わる・上限なしの 120 分・記録の値・`elapsedMs`
+ */
 import {
   catTouch,
   catWatchedMs,
   closeMenu,
   elapsedMs,
+  endByBackground,
   endByOwner,
+  GAP_MS,
   humanWatchedMs,
   MENU_AUTO_CLOSE_MS,
   menuSecondsLeft,
+  noteCameraStatus,
+  NO_CAMERA_LIMIT_MS,
   observeLook,
   openMenu,
   outcomeOf,
   playedMs,
-  remainingIdleMs,
+  shiftAfterPause,
   startSession,
   tick,
   type LookObservation,
+  type PlayPrefs,
   type PlaySession,
 } from '../../src/domain/playSession';
 
 const S = 1000;
+const MIN = 60 * S;
 const T0 = 1_000_000;
 
-/** 時刻 from から to まで、1秒ごとに tick する。 */
-function runUntil(s: PlaySession, from: number, to: number): PlaySession {
-  let state = s;
-  for (let now = from; now <= to && state.phase !== 'ended'; now += S) state = tick(state, now);
-  return state;
-}
+const PREFS: PlayPrefs = { playCapMinutes: 5, absentEndSeconds: 30 };
+const begin = (over: Partial<PlayPrefs> = {}): PlaySession => startSession(T0, { ...PREFS, ...over });
+const look = (cat: LookObservation['cat'], human: LookObservation['human'] = 'absent'): LookObservation => ({ cat, human });
+const seen = (s: PlaySession, at: number, cat: LookObservation['cat'], human: LookObservation['human'] = 'absent') => observeLook(s, at, look(cat, human));
 
-describe('played time (FR5.1)', () => {
-  it('counts only from the first to the last cat touch, but records the start-to-end elapsed time (FR4.1 ループバック2)', () => {
-    // 遊び画面が始まって10秒後に最初に触り、その5分後に最後に触り、30秒後に自動で終わった
-    // （上限の既定5分と重なってしまうため、ここでは明示的に「上限なし」にする）
-    let s = startSession(T0, 30, { maxDurationMinutes: null });
-    s = catTouch(s, T0 + 10 * S);
-    for (let t = T0 + 20 * S; t <= T0 + 310 * S; t += 10 * S) s = catTouch(tick(s, t), t);
-    s = runUntil(s, T0 + 311 * S, T0 + 400 * S);
-
-    expect(s.phase).toBe('ended');
-    expect(s.endedAt).toBe(T0 + 340 * S);
-    // 触った時間（最初〜最後のタッチ）は 300 秒のまま
-    expect(playedMs(s)).toBe(300 * S);
-    // ループバック2：記録・表示の大きい数字は、始めてから終わるまでの実時間（340 秒）にそろえる。
-    // カメラを使っていないので cameraUsed: false、内訳（cat/human）は入れない（FR3.3）
-    expect(outcomeOf(s)).toEqual({
-      recorded: true,
-      playedAt: new Date(T0 + 10 * S).toISOString(),
-      durationMs: 340 * S,
-      cameraUsed: false,
+describe('startSession', () => {
+  it('U8-FT-01: 初めの状態：waiting・見分けていない・カメラは not_used・上限と absentEnd を受け取る', () => {
+    const s = begin();
+    expect(s).toMatchObject({
+      phase: 'waiting',
+      startedAt: T0,
+      playCapMs: 5 * MIN,
+      absentEndMs: 30 * S,
+      lookMode: 'not_detecting',
+      notDetectingSince: T0,
+      absenceAnchorAt: T0,
+      cameraMode: 'not_used',
+      noDetectAfterLimit: false,
+      endedAt: null,
+      endReason: null,
     });
+    expect(startSession(T0, { playCapMinutes: null, absentEndSeconds: 30 }).playCapMs).toBeNull();
+  });
+
+  it('U8-FT-01: 上限が正の数でも null（上限なし）でもなければ投げる。absentEnd が正でなければ投げる', () => {
+    expect(() => begin({ playCapMinutes: 0 })).toThrow(RangeError);
+    expect(() => begin({ playCapMinutes: -1 })).toThrow(RangeError);
+    expect(() => begin({ playCapMinutes: Number.NaN })).toThrow(RangeError);
+    expect(() => begin({ absentEndSeconds: 0 })).toThrow(RangeError);
+    expect(() => begin({ absentEndSeconds: Number.POSITIVE_INFINITY })).toThrow(RangeError);
+    expect(() => begin({ playCapMinutes: null })).not.toThrow();
   });
 });
 
-describe('auto end (FR4.1, FR4.3, FR4.4)', () => {
-  it('ends 30 s after the last touch, but continues if touched at 29 s (FR4.1)', () => {
-    let s = catTouch(startSession(T0, 30), T0 + S);
-    s = tick(s, T0 + 30 * S); // 最後に触ってから29秒
-    expect(s.phase).toBe('playing');
-    s = catTouch(s, T0 + 30 * S);
-    expect(tick(s, T0 + 59 * S).phase).toBe('playing');
-    const ended = tick(s, T0 + 60 * S);
-    expect(ended.phase).toBe('ended');
-    expect(ended.endReason).toBe('idle');
+describe('U8-FT-01: 見分けていないときの終わり方（WF2。画面に触らない時間では終わらない。FR7.5）', () => {
+  it('U8-FT-01: 上限 5 分：5 分ちょうどの tick で終わる（playCap）。4 分 59 秒では終わらない', () => {
+    const s = begin();
+    expect(tick(s, T0 + 5 * MIN - S).phase).toBe('waiting');
+    const ended = tick(s, T0 + 5 * MIN);
+    expect(ended).toMatchObject({ phase: 'ended', endReason: 'playCap', endedAt: T0 + 5 * MIN });
   });
 
-  it('ends an untouched session 30 s after start and does not record it (FR4.4)', () => {
-    const s = startSession(T0, 30);
-    expect(tick(s, T0 + 29 * S).phase).toBe('waiting');
-    const ended = tick(s, T0 + 30 * S);
-    expect(ended.phase).toBe('ended');
-    expect(outcomeOf(ended)).toEqual({ recorded: false });
+  it('U8-FT-01: 触らなくても・30 秒たっても終わらない（上限まで続く）。触っても上限で終わる', () => {
+    let s = begin();
+    for (let t = T0; t < T0 + 5 * MIN; t += 10 * S) s = tick(s, t);
+    expect(s.phase).toBe('waiting'); // 一度も触らなくても、上限の前に終わらない
+    s = catTouch(s, T0 + 10 * S);
+    expect(tick(s, T0 + 4 * MIN).phase).toBe('playing'); // 最後に触ってから何分たっても、画面に触らない時間では終わらない
+    expect(tick(s, T0 + 5 * MIN).endReason).toBe('playCap');
   });
 
-  it('uses the configured number of seconds (FR4.2)', () => {
-    const s = catTouch(startSession(T0, 120), T0);
-    expect(tick(s, T0 + 119 * S).phase).toBe('playing');
-    expect(tick(s, T0 + 120 * S).phase).toBe('ended');
+  it('U8-FT-01: 上限なし：120 分ちょうどで終わる（noCameraLimit）。119 分 59 秒では終わらない', () => {
+    const s = begin({ playCapMinutes: null });
+    expect(tick(s, T0 + 120 * MIN - S).phase).toBe('waiting');
+    expect(tick(s, T0 + 120 * MIN)).toMatchObject({ phase: 'ended', endReason: 'noCameraLimit', endedAt: T0 + NO_CAMERA_LIMIT_MS });
   });
 
-  it('has no upper time limit while the cat keeps touching, when the cap is set to "unlimited" (FR4.3, FR2.3)', () => {
-    // v0.1 では上限が存在しなかった。v0.2 では、飼い主が「上限なし」を選んだときだけこの動きになる
-    let s = startSession(T0, 30, { maxDurationMinutes: null });
-    const threeHours = 3 * 60 * 60 * S;
-    for (let t = T0; t <= T0 + threeHours; t += 20 * S) s = catTouch(tick(s, t), t);
-    expect(s.phase).toBe('playing');
-    expect(playedMs(s)).toBe(threeHours);
+  it('U8-FT-01: 指が画面に触れたままなら、上限を過ぎても終わらない。離した次の tick で終わる', () => {
+    const s = begin();
+    expect(tick(s, T0 + 6 * MIN, true).phase).toBe('waiting');
+    expect(tick(s, T0 + 6 * MIN + 250, false).endReason).toBe('playCap');
   });
 
-  it('does not end while a finger is still on the screen', () => {
-    const s = catTouch(startSession(T0, 30), T0);
-    expect(tick(s, T0 + 45 * S, true).phase).toBe('playing');
-  });
-
-  it('rejects a non-positive idle time', () => {
-    expect(() => startSession(T0, 0)).toThrow(RangeError);
-  });
-
-  it('rejects a non-positive duration cap, but accepts null ("unlimited")', () => {
-    expect(() => startSession(T0, 30, { maxDurationMinutes: 0 })).toThrow(RangeError);
-    expect(() => startSession(T0, 30, { maxDurationMinutes: -1 })).toThrow(RangeError);
-    expect(startSession(T0, 30, { maxDurationMinutes: null }).maxDurationMs).toBeNull();
+  it('U8-FT-01: 触らない時間の項目（idleMs・idleAnchorAt・remainingIdleMs）は、もうない', () => {
+    const s = begin() as Record<string, unknown>;
+    expect(s).not.toHaveProperty('idleMs');
+    expect(s).not.toHaveProperty('idleAnchorAt');
+    expect(s).not.toHaveProperty('lookGraceMs');
+    expect(s).not.toHaveProperty('cameraEnabled');
   });
 });
 
-describe('owner menu (FR3.2, FR4.5)', () => {
-  it('keeps the end of played time at the last cat touch when the owner draws α later (FR4.5)', () => {
-    let s = catTouch(startSession(T0, 30), T0);
-    s = catTouch(s, T0 + 60 * S);
-    s = openMenu(tick(s, T0 + 80 * S), T0 + 80 * S); // 最後に触ってから20秒後に「α」
-    expect(s.phase).toBe('menu');
-    expect(playedMs(s)).toBe(60 * S);
-    expect(s.lastTouchAt).toBe(T0 + 60 * S);
+describe('U8-FT-02: 見分けているときの終わり方（WF2・WF3。いなくなってから absentEnd）', () => {
+  it('U8-FT-02: 誰もいないまま absentEnd（30 秒）がたつと、その tick の時刻で終わる（absent）', () => {
+    let s = seen(begin(), T0 + 10 * S, 'absent');
+    expect(s.lookMode).toBe('detecting');
+    expect(tick(s, T0 + 39 * S).phase).not.toBe('ended');
+    s = tick(s, T0 + 40 * S);
+    expect(s).toMatchObject({ phase: 'ended', endReason: 'absent', endedAt: T0 + 40 * S });
   });
 
-  it('never auto-ends while the menu is open, and restarts the countdown when it closes (FR4.5)', () => {
-    let s = catTouch(startSession(T0, 30), T0);
-    s = openMenu(s, T0 + 25 * S);
-    // 最後のタッチから30秒（T0+30s）を過ぎても、メニューを開いている間は終わらない
-    for (let t = T0 + 26 * S; t <= T0 + 34 * S; t += S) s = tick(s, t);
-    expect(s.phase).toBe('menu');
-    expect(remainingIdleMs(s, T0 + 34 * S)).toBeNull();
-
-    s = closeMenu(s, T0 + 34 * S);
+  it('U8-FT-02: ネコが見ている・映っている間、人間が映っているだけの間は、いなくなってからの数えが戻る（終わらない）', () => {
+    let s = begin({ playCapMinutes: null }); // 上限（5 分）で終わらないように、上限なしにする（見分けている間は時間では終わらない）
+    for (let t = T0; t <= T0 + 120 * S; t += 10 * S) s = tick(seen(s, t, 'looking'), t);
     expect(s.phase).toBe('playing');
-    expect(tick(s, T0 + 63 * S).phase).toBe('playing');
-    expect(tick(s, T0 + 64 * S).phase).toBe('ended');
+    for (let t = T0 + 130 * S; t <= T0 + 250 * S; t += 10 * S) s = tick(seen(s, t, 'absent', 'visible'), t); // 人間が映っているだけ
+    expect(s.phase).toBe('playing');
+    for (let t = T0 + 260 * S; t <= T0 + 360 * S; t += 10 * S) s = tick(seen(s, t, 'visible'), t); // ネコが映っているだけ
+    expect(s.phase).toBe('playing');
   });
 
-  it('counts cat touches behind the menu without resetting the 10 s auto-close (FR4.5)', () => {
-    let s = openMenu(startSession(T0, 30), T0 + 5 * S); // まだ触られていない
-    s = catTouch(s, T0 + 8 * S); // メニューの後ろで最初のタッチ
-    s = catTouch(s, T0 + 12 * S);
-    expect(s.phase).toBe('menu');
-    expect(playedMs(s)).toBe(4 * S);
-    expect(menuSecondsLeft(s, T0 + 12 * S)).toBe(3);
-
-    s = tick(s, T0 + 5 * S + MENU_AUTO_CLOSE_MS);
-    expect(s.phase).toBe('playing'); // 触られていたので遊び中に戻る
-    expect(s.idleAnchorAt).toBe(T0 + 15 * S);
+  it('U8-FT-02: 上限なしでも、いなくなって absentEnd がたてば absent で終わる（時間では終わらない）', () => {
+    let s = begin({ playCapMinutes: null });
+    s = seen(s, T0, 'looking');
+    s = tick(s, T0 + 3 * 60 * MIN, true); // 3 時間たっても、見分けている間は時間では終わらない（指が触れたまま。数えない）
+    expect(s.phase).toBe('playing');
+    s = seen(s, T0 + 3 * 60 * MIN, 'absent');
+    expect(tick(s, T0 + 3 * 60 * MIN + 30 * S)).toMatchObject({ endReason: 'absent' });
   });
 
-  it('returns to waiting when the menu closes before any cat touch', () => {
-    const s = tick(openMenu(startSession(T0, 30), T0 + S), T0 + S + MENU_AUTO_CLOSE_MS);
-    expect(s.phase).toBe('waiting');
-  });
+  it('U8-FT-02: ネコが触ったら、いなくなってからの数えも戻る（今と同じ）。メニューを閉じたときも、閉じた時刻から数え直す', () => {
+    let s = seen(begin(), T0, 'absent');
+    s = catTouch(s, T0 + 20 * S);
+    expect(tick(s, T0 + 49 * S).phase).toBe('playing');
+    expect(tick(s, T0 + 50 * S).endReason).toBe('absent');
 
-  it('ends the session when the owner chooses to end (FR3.2)', () => {
-    const touched = endByOwner(openMenu(catTouch(startSession(T0, 30), T0), T0 + S), T0 + 2 * S);
-    expect(touched).toMatchObject({ phase: 'ended', endReason: 'owner' });
-    expect(outcomeOf(touched).recorded).toBe(true);
-
-    const untouched = endByOwner(openMenu(startSession(T0, 30), T0 + S), T0 + 2 * S);
-    expect(outcomeOf(untouched)).toEqual({ recorded: false });
-  });
-
-  it('ignores touches and menu actions after the session ended', () => {
-    const ended = tick(startSession(T0, 30), T0 + 30 * S);
-    expect(catTouch(ended, T0 + 31 * S)).toBe(ended);
-    expect(openMenu(ended, T0 + 31 * S)).toBe(ended);
+    let m = seen(begin(), T0, 'absent');
+    m = openMenu(m, T0 + 5 * S);
+    for (let t = T0 + 6 * S; t <= T0 + 14 * S; t += S) m = tick(m, t); // 10 秒のあいだは終わらない
+    m = closeMenu(m, T0 + 14 * S);
+    expect(m.absenceAnchorAt).toBe(T0 + 14 * S);
+    expect(tick(m, T0 + 43 * S).phase).not.toBe('ended');
+    expect(tick(m, T0 + 44 * S).endReason).toBe('absent');
   });
 });
 
-describe('camera-driven play (FR2, FR4.1〜FR4.5, FR4.7)', () => {
-  const look = (cat: LookObservation['cat'], human: LookObservation['human']): LookObservation => ({ cat, human });
+describe('U8-FT-03: 上限なしで、見分けなしになったとき（R-04・D6）', () => {
+  it('U8-FT-03: カメラで 60 分遊び、見分けなしになっても、まだ 120 分ではないので続く。遊び始めから 120 分で終わる（noDetectAfterLimit は偽）', () => {
+    let s = begin({ playCapMinutes: null });
+    s = seen(s, T0, 'looking');
+    s = seen(s, T0 + 60 * MIN, 'looking');
+    s = observeLook(s, T0 + 60 * MIN + 5 * S, null); // 5 秒の見分けなしの知らせ
+    expect(s).toMatchObject({ lookMode: 'not_detecting', notDetectingSince: T0 + 60 * MIN, noDetectAfterLimit: false });
+    expect(tick(s, T0 + 61 * MIN).phase).toBe('playing');
+    const ended = tick(s, T0 + 120 * MIN);
+    expect(ended).toMatchObject({ endReason: 'noCameraLimit', endedAt: T0 + 120 * MIN, noDetectAfterLimit: false });
+  });
 
-  it('does not end while the cat or the human is looking/visible, and keeps counting idle while absent (FR2.1, FR2.2)', () => {
-    let s = startSession(T0, 30, { cameraEnabled: true });
-    // ネコが「見ている」間は、30秒を超えても終わらない
-    for (let t = T0; t <= T0 + 60 * S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
+  it('U8-FT-03: カメラで 130 分遊んでから見分けなし：次の tick ですぐ終わる。遊んだ時間は 130 分・noDetectAfterLimit は真', () => {
+    let s = begin({ playCapMinutes: null });
+    s = seen(s, T0, 'looking');
+    s = seen(s, T0 + 130 * MIN, 'looking');
+    s = observeLook(s, T0 + 130 * MIN + 5 * S, null);
+    expect(s.noDetectAfterLimit).toBe(true);
+    const ended = tick(s, T0 + 130 * MIN + 6 * S);
+    expect(ended).toMatchObject({ endReason: 'noCameraLimit', endedAt: T0 + 130 * MIN });
+    expect(elapsedMs(ended)).toBe(130 * MIN);
+    expect(catWatchedMs(ended)).toBe(130 * MIN);
+    expect(outcomeOf(ended)).toMatchObject({ recorded: true, cappedAtMinutes: 120 });
+  });
+
+  it('U8-FT-03: 見分けなしのあとに結果がまた来ると、detecting に戻り、いなくなってからの数えはその時刻から（noDetectAfterLimit も偽に戻る）', () => {
+    let s = begin({ playCapMinutes: null });
+    s = seen(s, T0, 'looking');
+    s = seen(s, T0 + 130 * MIN, 'looking');
+    s = observeLook(s, T0 + 130 * MIN + 5 * S, null);
+    s = seen(s, T0 + 130 * MIN + 8 * S, 'absent');
+    expect(s).toMatchObject({ lookMode: 'detecting', absenceAnchorAt: T0 + 130 * MIN + 8 * S, noDetectAfterLimit: false });
+    expect(tick(s, T0 + 130 * MIN + 30 * S).phase).toBe('playing'); // 見分けなしの間は、いなくなってから に数えない
+    expect(tick(s, T0 + 130 * MIN + 38 * S).endReason).toBe('absent');
+  });
+
+  it('U8-FT-03: 上限（分）が決まっているときは、見分けなしになっても noDetectAfterLimit は偽のまま', () => {
+    let s = begin({ playCapMinutes: 200 });
+    s = seen(s, T0, 'looking');
+    s = seen(s, T0 + 130 * MIN, 'looking');
+    s = observeLook(s, T0 + 130 * MIN + 5 * S, null);
+    expect(s.noDetectAfterLimit).toBe(false);
+    expect(tick(s, T0 + 140 * MIN).phase).toBe('playing');
+  });
+});
+
+describe('U8-FT-04: 5 秒の途切れ（FR7.4。選べない。D7・D10）', () => {
+  it('U8-FT-04: GAP_MS は 5000', () => {
+    expect(GAP_MS).toBe(5000);
+  });
+
+  // ネコが 10 秒見て、映っているだけに外れ、gapMs 後にまた見た。20 秒後に飼い主が終える
+  const catGap = (gapMs: number) => {
+    let s = seen(begin(), T0, 'looking');
+    s = seen(s, T0 + 10 * S, 'visible');
+    s = seen(s, T0 + 10 * S + gapMs, 'looking');
+    return endByOwner(s, T0 + 10 * S + gapMs + 5 * S);
+  };
+
+  it('U8-FT-04: 4.5 秒で戻ると 4.5 秒もネコの時間に入る（10 + 4.5 + 続き 5）', () => {
+    expect(catWatchedMs(catGap(4500))).toBe(10 * S + 4500 + 5 * S);
+  });
+
+  it('U8-FT-04: ちょうど 5.0 秒で戻っても入る（D7）', () => {
+    expect(catWatchedMs(catGap(5000))).toBe(10 * S + 5000 + 5 * S);
+  });
+
+  it('U8-FT-04: 5.5 秒で戻ると、その間は入らない（10 + 続き 5）', () => {
+    expect(catWatchedMs(catGap(5500))).toBe(10 * S + 5 * S);
+  });
+
+  it('U8-FT-04: 別の対象が戻ったときは入れない（ネコが外れて 3 秒後に人間が見た。3 秒はどちらにも入れず、人間はそこから数える）', () => {
+    let s = seen(begin(), T0, 'looking');
+    s = seen(s, T0 + 10 * S, 'visible'); // ネコが外れる（保留）
+    s = seen(s, T0 + 13 * S, 'absent', 'looking'); // 人間が見た
+    s = endByOwner(s, T0 + 20 * S);
+    expect(catWatchedMs(s)).toBe(10 * S);
+    expect(humanWatchedMs(s)).toBe(7 * S);
+  });
+
+  it('U8-FT-04: 人間が外れて、ネコが戻ったときも、人間の途切れはネコに入れない', () => {
+    let s = seen(begin(), T0, 'absent', 'looking');
+    s = seen(s, T0 + 10 * S, 'absent', 'visible'); // 人間が外れる
+    s = seen(s, T0 + 12 * S, 'looking'); // ネコが見た
+    s = endByOwner(s, T0 + 20 * S);
+    expect(humanWatchedMs(s)).toBe(10 * S);
+    expect(catWatchedMs(s)).toBe(8 * S);
+  });
+
+  it('U8-FT-04: 途切れの間にメニューを開く・見分けなしになる・遊びが終わる、と入れない', () => {
+    // メニュー：開いたとき保留を捨てる。閉じたあとに戻っても入らない
+    let m = seen(begin(), T0, 'looking');
+    m = seen(m, T0 + 10 * S, 'visible');
+    m = openMenu(m, T0 + 11 * S);
+    expect(m.pendingGap).toBeNull();
+    m = closeMenu(m, T0 + 12 * S);
+    m = seen(m, T0 + 13 * S, 'looking');
+    expect(catWatchedMs(endByOwner(m, T0 + 20 * S))).toBe(10 * S + 7 * S);
+
+    // 見分けなし：保留を捨てる
+    let n = seen(begin(), T0, 'looking');
+    n = seen(n, T0 + 10 * S, 'visible');
+    n = observeLook(n, T0 + 15 * S, null);
+    expect(n.pendingGap).toBeNull();
+
+    // 戻らないまま終わる：最後の途切れは入れない
+    let e = seen(begin(), T0, 'looking');
+    e = seen(e, T0 + 10 * S, 'visible');
+    e = endByOwner(e, T0 + 14 * S);
+    expect(catWatchedMs(e)).toBe(10 * S);
+  });
+
+  it('U8-FT-04: 何も数えていないところから対象なしになっても、保留は作らない。ネコと人間が両方見ているときはネコだけ', () => {
+    let s = seen(begin(), T0, 'visible');
+    expect(s.pendingGap).toBeNull();
+    s = seen(s, T0 + S, 'looking', 'looking');
+    s = endByOwner(s, T0 + 11 * S);
+    expect(catWatchedMs(s)).toBe(10 * S);
+    expect(humanWatchedMs(s)).toBe(0);
+  });
+});
+
+describe('U8-FT-05: 終わる時刻（WF2。tick が遅れても、終わるはずだった時刻）', () => {
+  it('U8-FT-05: tick が 5 分 40 秒まで遅れても、endedAt は遊び始め ＋ 上限。大きい数字も上限ちょうど', () => {
+    const ended = tick(catTouch(begin(), T0 + 5 * S), T0 + 5 * MIN + 40 * S);
+    expect(ended.endedAt).toBe(T0 + 5 * MIN);
+    expect(outcomeOf(ended)).toMatchObject({ recorded: true, durationMs: 5 * MIN, cappedAtMinutes: 5 });
+  });
+
+  it('U8-FT-05: tick が 3 時間止まっても（上限なし・見分けていない）、終わる時刻は 120 分', () => {
+    const ended = tick(catTouch(begin({ playCapMinutes: null }), T0 + S), T0 + 3 * 60 * MIN);
+    expect(ended).toMatchObject({ endReason: 'noCameraLimit', endedAt: T0 + 120 * MIN });
+    expect(outcomeOf(ended)).toMatchObject({ durationMs: 120 * MIN, cappedAtMinutes: 120 });
+  });
+
+  it('U8-FT-05: 数えていた対象は endedAt で打ち切る（endedAt より後の時間は、ネコの時間に入らない）', () => {
+    let s = seen(begin(), T0 + 4 * MIN, 'looking'); // 4 分に見始め、ずっと見ている
+    s = tick(s, T0 + 5 * MIN + 30 * S); // 5 分 30 秒の tick で終わる（終わる時刻は 5 分）
+    expect(s.endedAt).toBe(T0 + 5 * MIN);
+    expect(catWatchedMs(s)).toBe(1 * MIN);
+  });
+
+  it('U8-FT-05: メニューを開いたまま上限を過ぎると、メニューを閉じたときに終わる。終わる時刻は遊び始め ＋ 上限（10 秒の自動の閉じ方でも）', () => {
+    let s = openMenu(begin(), T0 + 4 * MIN + 55 * S);
+    expect(tick(s, T0 + 5 * MIN + 2 * S).phase).toBe('menu'); // メニューの間は、tick で終わらない
+    const closed = closeMenu(s, T0 + 5 * MIN + 3 * S);
+    expect(closed).toMatchObject({ phase: 'ended', endReason: 'playCap', endedAt: T0 + 5 * MIN });
+    // 10 秒の自動で閉じる：閉じる時刻は「開いた時刻 ＋ 10 秒」
+    s = tick(s, T0 + 4 * MIN + 55 * S + MENU_AUTO_CLOSE_MS);
+    expect(s).toMatchObject({ phase: 'ended', endReason: 'playCap', endedAt: T0 + 5 * MIN });
+    // 上限なし・見分けていない：120 分を過ぎてメニューを閉じても、noCameraLimit・終わる時刻は 120 分
+    const u = closeMenu(openMenu(begin({ playCapMinutes: null }), T0 + 119 * MIN + 55 * S), T0 + 121 * MIN);
+    expect(u).toMatchObject({ endReason: 'noCameraLimit', endedAt: T0 + 120 * MIN });
+  });
+
+  it('U8-FT-05: absent は、その tick の時刻で終わる（今と同じ）。「遊びを終える」は押した時刻', () => {
+    const a = tick(seen(begin(), T0, 'absent'), T0 + 31 * S);
+    expect(a.endedAt).toBe(T0 + 31 * S);
+    expect(endByOwner(begin(), T0 + 9 * S)).toMatchObject({ endReason: 'owner', endedAt: T0 + 9 * S });
+  });
+});
+
+describe('U8-FT-06: 見分けなしの打ち切り（WF3）', () => {
+  it('U8-FT-06: 最後の結果が 60 秒、知らせが 65 秒：ネコの時間は 60 秒（知らせが来るまでの 5 秒は入らない）', () => {
+    let s = seen(begin(), T0, 'looking');
+    s = seen(s, T0 + 60 * S, 'looking');
+    s = observeLook(s, T0 + 65 * S, null);
+    expect(catWatchedMs(endByOwner(s, T0 + 70 * S))).toBe(60 * S);
+    expect(s.activeWatch).toBeNull();
+  });
+
+  it('U8-FT-06: 途切れの保留中の見分けなし：保留を捨て、最後の結果の時刻（外れた時刻）までの時間だけ残る', () => {
+    let s = seen(begin(), T0, 'looking');
+    s = seen(s, T0 + 30 * S, 'visible'); // 外れる（保留）。最後の結果は 30 秒
+    s = observeLook(s, T0 + 35 * S, null);
+    expect(s.pendingGap).toBeNull();
+    s = seen(s, T0 + 36 * S, 'looking'); // 戻っても、見分けなしの間は入らない
+    expect(catWatchedMs(endByOwner(s, T0 + 40 * S))).toBe(30 * S + 4 * S);
+  });
+
+  it('U8-FT-06: 見分けていないとき（not_detecting）の見分けなしは、何もしない（同じ値を返す）。終わっているときも', () => {
+    const s = begin();
+    expect(observeLook(s, T0 + S, null)).toBe(s);
+    const ended = endByOwner(s, T0 + S);
+    expect(observeLook(ended, T0 + 2 * S, look('looking'))).toBe(ended);
+    expect(observeLook(ended, T0 + 2 * S, null)).toBe(ended);
+  });
+});
+
+describe('U8-FT-07: アプリが後ろに回った（WF7。endByBackground）', () => {
+  it('U8-FT-07: 遊び中に後ろに回ると、その時刻で終わる（background）。数えていた対象はその時刻で打ち切る', () => {
+    let s = seen(catTouch(begin(), T0 + S), T0 + 2 * S, 'looking');
+    s = endByBackground(s, T0 + 20 * S);
+    expect(s).toMatchObject({ phase: 'ended', endReason: 'background', endedAt: T0 + 20 * S });
+    expect(catWatchedMs(s)).toBe(18 * S);
+    expect(outcomeOf(s)).toMatchObject({ recorded: true, durationMs: 20 * S });
+  });
+
+  it('U8-FT-07: 後ろに回る前に上限の時刻を過ぎていたら、上限のわけで終わる（終わる時刻は遊び始め ＋ 上限）。上限なし・見分けなしは 120 分のわけ', () => {
+    expect(endByBackground(catTouch(begin(), T0), T0 + 6 * MIN)).toMatchObject({ endReason: 'playCap', endedAt: T0 + 5 * MIN });
+    expect(endByBackground(begin({ playCapMinutes: null }), T0 + 125 * MIN)).toMatchObject({ endReason: 'noCameraLimit', endedAt: T0 + 120 * MIN });
+    // 上限なしで見分けている間は、時間の終わりがない：background
+    const detecting = seen(begin({ playCapMinutes: null }), T0, 'looking');
+    expect(endByBackground(detecting, T0 + 125 * MIN)).toMatchObject({ endReason: 'background', endedAt: T0 + 125 * MIN });
+  });
+
+  it('U8-FT-07: メニューを開いたままでも、後ろに回ればその時刻で終わる。終わったあとは何もしない（同じ値）', () => {
+    const m = openMenu(catTouch(begin(), T0), T0 + 5 * S);
+    const ended = endByBackground(m, T0 + 8 * S);
+    expect(ended).toMatchObject({ endReason: 'background', endedAt: T0 + 8 * S, menuOpenedAt: null });
+    expect(endByBackground(ended, T0 + 30 * S)).toBe(ended);
+  });
+});
+
+describe('U8-FT-09: Android のネコ（D1。映っている・見ているかは分からない）', () => {
+  it('U8-FT-09: visible_unknown はネコの時間に入れ、遊びを続ける（いなくなってからの数えが戻る）', () => {
+    let s = seen(begin(), T0, 'visible_unknown');
+    for (let t = T0 + 10 * S; t <= T0 + 100 * S; t += 10 * S) s = tick(seen(s, t, 'visible_unknown'), t);
     expect(s.phase).toBe('playing');
-    // 誰もいなくなってから idleMs（30秒）たつと終わる（FR2.2）
-    s = observeLook(s, T0 + 70 * S, null);
-    s = tick(s, T0 + 70 * S);
-    const ended = tick(s, T0 + 100 * S);
-    expect(ended.phase).toBe('ended');
-    expect(ended.endReason).toBe('idle');
+    expect(catWatchedMs(endByOwner(s, T0 + 100 * S))).toBe(100 * S);
   });
 
-  it.each([
-    {
-      name: 'example 1: cat looking 0-10s, gap 10-40s (within grace), human looking 40-50s, then ends',
-      run: (s: PlaySession) => {
-        s = observeLook(s, T0, look('looking', 'absent'));
-        s = observeLook(s, T0 + 10 * S, look('absent', 'absent'));
-        s = observeLook(s, T0 + 40 * S, look('absent', 'looking'));
-        s = observeLook(s, T0 + 50 * S, null);
-        return endByOwner(s, T0 + 50 * S);
-      },
-      catMs: 40 * S,
-      humanMs: 10 * S,
-    },
-    {
-      name: 'example 2: gap interrupted by opening the menu drops that gap',
-      run: (s: PlaySession) => {
-        s = observeLook(s, T0, look('looking', 'absent'));
-        s = observeLook(s, T0 + 10 * S, look('absent', 'absent'));
-        s = openMenu(s, T0 + 15 * S);
-        s = closeMenu(s, T0 + 25 * S);
-        s = observeLook(s, T0 + 25 * S, look('looking', 'absent'));
-        return endByOwner(s, T0 + 35 * S);
-      },
-      catMs: 20 * S,
-      humanMs: 0,
-    },
-    {
-      name: 'example 3: a gap longer than the grace period is not included',
-      run: (s: PlaySession) => {
-        s = observeLook(s, T0, look('looking', 'absent'));
-        s = observeLook(s, T0 + 10 * S, look('absent', 'absent'));
-        s = observeLook(s, T0 + 100 * S, look('looking', 'absent'));
-        return endByOwner(s, T0 + 110 * S);
-      },
-      catMs: 20 * S,
-      humanMs: 0,
-    },
-    {
-      name: 'example 4: the final gap before the session ends is not counted',
-      run: (s: PlaySession) => {
-        s = observeLook(s, T0, look('looking', 'absent'));
-        s = observeLook(s, T0 + 10 * S, null); // 見分けなし → 誰もいなくなって終わる
-        return tick(s, T0 + 40 * S);
-      },
-      catMs: 10 * S,
-      humanMs: 0,
-    },
-  ])('$name', ({ run, catMs, humanMs }) => {
-    let s = startSession(T0, 30, { cameraEnabled: true, lookGraceSeconds: 60 });
-    s = run(s);
-    expect(s.phase).toBe('ended');
-    expect(catWatchedMs(s)).toBe(catMs);
-    expect(humanWatchedMs(s)).toBe(humanMs);
-  });
-
-  it('records a zero-duration session if the cat touched it at least once, even without any camera time (FR4.7, example 5)', () => {
-    let s = startSession(T0, 30, { cameraEnabled: true });
-    // カメラは使えるが、ネコ・人間とも映らなかった（見分けの結果は得られている＝カメラは使われた）
-    s = observeLook(s, T0, look('absent', 'absent'));
-    s = catTouch(s, T0);
-    s = catTouch(s, T0 + S);
-    s = catTouch(s, T0 + 2 * S);
-    const ended = tick(s, T0 + 32 * S);
-    const outcome = outcomeOf(ended);
-    expect(outcome).toMatchObject({ recorded: true, catDurationMs: 0, humanDurationMs: 0 });
-  });
-
-  it('does not record a session with no touch and no camera time at all (FR4.7, example 6)', () => {
-    const s = tick(startSession(T0, 30, { cameraEnabled: true }), T0 + 30 * S);
-    expect(outcomeOf(s)).toEqual({ recorded: false });
-  });
-
-  it('counts the whole watched time, including a visible-only gap within the grace period (example 7)', () => {
-    let s = startSession(T0, 30, { cameraEnabled: true, lookGraceSeconds: 60 });
-    s = observeLook(s, T0, look('looking', 'absent'));
-    s = observeLook(s, T0 + 10 * S, look('visible', 'absent'));
-    s = observeLook(s, T0 + 40 * S, look('looking', 'absent'));
-    s = endByOwner(s, T0 + 50 * S);
-    expect(catWatchedMs(s)).toBe(50 * S);
-  });
-
-  it('counts only the cat when both the cat and the human are looking at the same time (FR4.2)', () => {
-    let s = startSession(T0, 30, { cameraEnabled: true });
-    s = observeLook(s, T0, look('looking', 'looking'));
+  it('U8-FT-09: ネコが visible_unknown で人間が見ているときも、ネコの時間に入れる（ネコが先）', () => {
+    let s = seen(begin(), T0, 'visible_unknown', 'looking');
     s = endByOwner(s, T0 + 10 * S);
     expect(catWatchedMs(s)).toBe(10 * S);
     expect(humanWatchedMs(s)).toBe(0);
   });
 
-  it('ends exactly at the configured cap (30 min here), and defers to when the menu closes if it is open at that time (FR2.3)', () => {
-    const CAP_MS = 30 * 60_000;
-    // ネコが見続けている間、定期的に observeLook が呼ばれる想定（アイドル終了は起きない）
-    let s = startSession(T0, 30, { cameraEnabled: true, maxDurationMinutes: 30 });
-    for (let t = T0; t <= T0 + CAP_MS - S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
-    expect(s.phase).toBe('playing');
-    const ended = tick(observeLook(s, T0 + CAP_MS, look('looking', 'absent')), T0 + CAP_MS);
-    expect(ended.phase).toBe('ended');
-    expect(ended.endReason).toBe('maxDuration');
-    expect(outcomeOf(ended)).toMatchObject({ cappedAtMinutes: 30 });
-
-    // メニューを開いたまま上限になったら、閉じた時点で終わる
-    let withMenu = startSession(T0, 30, { cameraEnabled: true, maxDurationMinutes: 30 });
-    for (let t = T0; t <= T0 + CAP_MS - S; t += 10 * S) withMenu = tick(observeLook(withMenu, t, look('looking', 'absent')), t);
-    withMenu = openMenu(withMenu, T0 + CAP_MS - S);
-    const stillInMenuPastLimit = tick(withMenu, T0 + CAP_MS + 5 * S);
-    expect(stillInMenuPastLimit.phase).toBe('menu'); // tick は menu 分岐が先なので、ここでは終わらない
-    const closed = closeMenu(stillInMenuPastLimit, T0 + CAP_MS + 5 * S);
-    expect(closed.phase).toBe('ended');
-    expect(closed.endReason).toBe('maxDuration');
-  });
-
-  it('applies the configured cap even without the camera (ループバック1：以前は上限がなかった動きの変更)', () => {
-    // カメラを使わない遊び（cameraEnabled 既定の false）でも、設定の上限（ここでは2分）で終わる
-    let s = startSession(T0, 9999, { maxDurationMinutes: 2 });
-    s = catTouch(s, T0);
-    s = tick(s, T0 + 60 * S);
-    expect(s.phase).toBe('playing'); // まだ上限前
-    const ended = tick(s, T0 + 120 * S);
-    expect(ended.phase).toBe('ended');
-    expect(ended.endReason).toBe('maxDuration');
-    expect(outcomeOf(ended)).toMatchObject({ cappedAtMinutes: 2 });
-  });
-
-  it('never ends on its own when the cap is "unlimited" (null), at the 120-minute boundary (FR2.3)', () => {
-    // 「上限なし」（null）は、いくら経っても maxDuration では終わらない。指を触れたままにして、
-    // idle（自動で終わるまで）で終わらないようにし、上限だけを確かめる
-    let s = startSession(T0, 30, { maxDurationMinutes: null });
-    s = catTouch(s, T0);
-    const past120Minutes = 121 * 60 * S;
-    s = tick(s, T0 + past120Minutes, true);
-    expect(s.phase).toBe('playing');
-    expect(s.maxDurationMs).toBeNull();
+  it('U8-FT-09: visible_unknown から visible に変わると途切れの保留に入り、5 秒以内に戻れば入る', () => {
+    let s = seen(begin(), T0, 'visible_unknown');
+    s = seen(s, T0 + 10 * S, 'visible');
+    s = seen(s, T0 + 13 * S, 'visible_unknown');
+    expect(catWatchedMs(endByOwner(s, T0 + 20 * S))).toBe(20 * S);
   });
 });
 
-describe('start-to-end elapsed time in the outcome (FR4.1, FR9.1, ループバック2)', () => {
-  const look = (cat: LookObservation['cat'], human: LookObservation['human']): LookObservation => ({ cat, human });
-
-  it('records the start-to-end elapsed time and the cat/human breakdown for a camera session', () => {
-    // 開始から 50 秒後に飼い主が終える。ネコ 40 秒・人間 10 秒（内訳）。大きい数字は開始→終了の 50 秒
-    let s = startSession(T0, 30, { cameraEnabled: true, lookGraceSeconds: 60 });
-    s = observeLook(s, T0, look('looking', 'absent'));
-    s = observeLook(s, T0 + 40 * S, look('absent', 'looking'));
-    s = endByOwner(s, T0 + 50 * S);
-    const outcome = outcomeOf(s);
-    expect(outcome).toEqual({
-      recorded: true,
-      playedAt: new Date(T0).toISOString(),
-      durationMs: 50 * S, // 始めてから終わるまで
-      cameraUsed: true,
-      catDurationMs: 40 * S,
-      humanDurationMs: 10 * S,
-    });
+describe('U8-FT-10: カメラの扱い（cameraMode。WF4・D4）', () => {
+  it('U8-FT-10: 結果を受けると used。許可を断られると denied・部品がないと unsupported（結果を受けていないとき）', () => {
+    expect(begin().cameraMode).toBe('not_used');
+    expect(seen(begin(), T0, 'absent').cameraMode).toBe('used');
+    expect(noteCameraStatus(begin(), 'denied').cameraMode).toBe('denied');
+    expect(noteCameraStatus(begin(), 'unsupported').cameraMode).toBe('unsupported');
   });
 
-  it('reports elapsed exactly equal to the cap when the session ends at the duration limit (camera on)', () => {
-    const CAP_MS = 60_000; // 1 分
-    let s = startSession(T0, 30, { cameraEnabled: true, maxDurationMinutes: 1 });
-    for (let t = T0; t <= T0 + CAP_MS - S; t += 10 * S) s = tick(observeLook(s, t, look('looking', 'absent')), t);
-    const ended = tick(observeLook(s, T0 + CAP_MS, look('looking', 'absent')), T0 + CAP_MS);
-    expect(ended.endReason).toBe('maxDuration');
-    const outcome = outcomeOf(ended);
-    // 大きい数字（durationMs）は上限ちょうど（60 秒）。cappedAtMinutes も入る
-    expect(outcome).toMatchObject({ recorded: true, durationMs: CAP_MS, cameraUsed: true, cappedAtMinutes: 1 });
+  it('U8-FT-10: used のあとに denied が来ても used のまま。denied のあとに結果が来たら used', () => {
+    const used = seen(begin(), T0, 'looking');
+    expect(noteCameraStatus(used, 'denied')).toBe(used);
+    const denied = noteCameraStatus(begin(), 'denied');
+    expect(seen(denied, T0 + S, 'looking').cameraMode).toBe('used');
   });
 
-  it('reports elapsed exactly equal to the cap for a camera-off session, with cameraUsed false', () => {
-    const CAP_MS = 3 * 60_000; // 3 分
-    let s = startSession(T0, 9999, { maxDurationMinutes: 3 });
-    s = catTouch(s, T0 + 5 * S); // 開始 5 秒後に最初のタッチ
-    const ended = tick(s, T0 + CAP_MS);
-    expect(ended.endReason).toBe('maxDuration');
-    const outcome = outcomeOf(ended);
-    // 大きい数字は開始→終了＝上限ちょうど（180 秒）。カメラなしなので内訳は入れず cameraUsed: false
-    expect(outcome).toEqual({
+  it('U8-FT-10: 同じ値を渡しても・終わったあとでも、同じ値を返す。checking の間は見分けなしのまま（not_detecting）', () => {
+    const denied = noteCameraStatus(begin(), 'denied');
+    expect(noteCameraStatus(denied, 'denied')).toBe(denied);
+    const ended = endByOwner(begin(), T0 + S);
+    expect(noteCameraStatus(ended, 'unsupported')).toBe(ended);
+    expect(begin().lookMode).toBe('not_detecting');
+  });
+
+  it('U8-FT-10: カメラが使えない遊び（denied）は、触らなければ記録しない・触れば記録（カメラなしの値）', () => {
+    const noTouch = tick(noteCameraStatus(begin(), 'denied'), T0 + 5 * MIN);
+    expect(outcomeOf(noTouch)).toEqual({ recorded: false });
+    const touched = tick(catTouch(noteCameraStatus(begin(), 'unsupported'), T0 + 10 * S), T0 + 5 * MIN);
+    expect(outcomeOf(touched)).toMatchObject({ recorded: true, cameraUsed: false, catDurationMs: 0, humanDurationMs: 0, durationMs: 5 * MIN });
+  });
+});
+
+describe('U8-FT-11: 記録にするか・記録の値（WF5）', () => {
+  it('U8-FT-11: 触った遊び：playedAt は最初に触った時刻・durationMs = elapsedMs = endedAt − startedAt（最後のタッチではない）', () => {
+    let s = catTouch(begin({ playCapMinutes: null }), T0 + 10 * S);
+    s = catTouch(s, T0 + 60 * S);
+    s = endByOwner(s, T0 + 100 * S);
+    expect(playedMs(s)).toBe(50 * S);
+    expect(elapsedMs(s)).toBe(100 * S);
+    expect(outcomeOf(s)).toEqual({
       recorded: true,
-      playedAt: new Date(T0 + 5 * S).toISOString(),
-      durationMs: CAP_MS,
+      playedAt: new Date(T0 + 10 * S).toISOString(),
+      durationMs: 100 * S,
       cameraUsed: false,
-      cappedAtMinutes: 3,
+      catDurationMs: 0,
+      humanDurationMs: 0,
+      cappedAtMinutes: undefined,
     });
   });
 
-  it('does not record a camera-off session that was never touched, even though elapsed > 0 (FR4.7)', () => {
-    // カメラなしで一度も触らずに終わった遊びは、elapsed が 0 より大きくても記録しない
-    const s = tick(startSession(T0, 30), T0 + 30 * S);
+  it('U8-FT-11: カメラを使っていない遊びで、一度も触っていなければ記録しない（elapsed が 0 より大きくても）', () => {
+    const s = tick(begin(), T0 + 5 * MIN);
     expect(elapsedMs(s)).toBeGreaterThan(0);
     expect(outcomeOf(s)).toEqual({ recorded: false });
   });
 
-  it('elapsedMs is 0 before the session ends', () => {
-    const s = catTouch(startSession(T0, 30), T0 + 5 * S);
+  it('U8-FT-11: カメラを使った遊び：触っていなくても、ネコか人間の時間が 0 より大きければ記録する。両方 0 で触らなければ記録しない', () => {
+    const watched = endByOwner(seen(begin(), T0, 'looking'), T0 + 10 * S);
+    expect(outcomeOf(watched)).toMatchObject({ recorded: true, cameraUsed: true, catDurationMs: 10 * S, humanDurationMs: 0, durationMs: 10 * S });
+    const humanOnly = endByOwner(seen(begin(), T0, 'absent', 'looking'), T0 + 10 * S);
+    expect(outcomeOf(humanOnly)).toMatchObject({ recorded: true, catDurationMs: 0, humanDurationMs: 10 * S });
+    const nothing = tick(seen(begin(), T0, 'absent'), T0 + 31 * S);
+    expect(outcomeOf(nothing)).toEqual({ recorded: false });
+  });
+
+  it('U8-FT-11: 触った遊びなら、見ていた時間が 0 でも記録する（FR4.7）。playedAt は最初に触った時刻', () => {
+    let s = seen(begin(), T0, 'absent');
+    s = catTouch(catTouch(s, T0 + 2 * S), T0 + 3 * S);
+    const ended = tick(s, T0 + 40 * S);
+    expect(outcomeOf(ended)).toMatchObject({ recorded: true, playedAt: new Date(T0 + 2 * S).toISOString(), catDurationMs: 0, humanDurationMs: 0 });
+  });
+
+  it('U8-FT-11: cappedAtMinutes：playCap は上限の分・noCameraLimit は 120・ほか（owner・absent・background）はなし', () => {
+    const cap = tick(catTouch(begin({ playCapMinutes: 3 }), T0), T0 + 3 * MIN);
+    expect(outcomeOf(cap)).toMatchObject({ durationMs: 3 * MIN, cappedAtMinutes: 3 });
+    const noCap = tick(catTouch(begin({ playCapMinutes: null }), T0), T0 + 121 * MIN);
+    expect(outcomeOf(noCap)).toMatchObject({ durationMs: 120 * MIN, cappedAtMinutes: 120 });
+    const owner = endByOwner(catTouch(begin(), T0), T0 + S);
+    expect((outcomeOf(owner) as { cappedAtMinutes?: number }).cappedAtMinutes).toBeUndefined();
+    const absent = tick(seen(catTouch(begin(), T0), T0, 'absent'), T0 + 31 * S);
+    expect((outcomeOf(absent) as { cappedAtMinutes?: number }).cappedAtMinutes).toBeUndefined();
+  });
+
+  it('U8-FT-11: 上限で終わったカメラの遊び：大きい数字は上限ちょうど。まだ終わっていなければ elapsedMs は 0', () => {
+    let s = begin({ playCapMinutes: 1 });
+    for (let t = T0; t <= T0 + MIN - S; t += 10 * S) s = tick(seen(s, t, 'looking'), t);
     expect(elapsedMs(s)).toBe(0);
+    const ended = tick(seen(s, T0 + MIN, 'looking'), T0 + MIN);
+    expect(ended.endReason).toBe('playCap');
+    expect(outcomeOf(ended)).toMatchObject({ recorded: true, durationMs: MIN, cameraUsed: true, cappedAtMinutes: 1 });
+  });
+});
+
+describe('飼い主メニュー（FR3.2・FR4.5）', () => {
+  it('U8-FT-02: 最後に触ってから時間がたって「α」を描いても、遊んだ時間は最後のタッチまで。メニューを開いている間は終わらない', () => {
+    let s = catTouch(begin(), T0);
+    s = catTouch(s, T0 + 60 * S);
+    s = openMenu(tick(s, T0 + 80 * S), T0 + 80 * S);
+    expect(s.phase).toBe('menu');
+    expect(playedMs(s)).toBe(60 * S);
+    expect(s.lastTouchAt).toBe(T0 + 60 * S);
+    for (let t = T0 + 81 * S; t <= T0 + 85 * S; t += S) s = tick(s, t);
+    expect(s.phase).toBe('menu');
+  });
+
+  it('U8-FT-02: メニューの後ろのタッチは遊んだ時間に数えるが、10 秒の自動の閉じ方は戻さない。閉じると、触っていれば遊び中に戻る', () => {
+    let s = openMenu(begin(), T0 + 5 * S); // まだ触られていない
+    s = catTouch(s, T0 + 8 * S);
+    s = catTouch(s, T0 + 12 * S);
+    expect(s.phase).toBe('menu');
+    expect(playedMs(s)).toBe(4 * S);
+    expect(menuSecondsLeft(s, T0 + 12 * S)).toBe(3);
+    s = tick(s, T0 + 5 * S + MENU_AUTO_CLOSE_MS);
+    expect(s.phase).toBe('playing');
+    expect(s.absenceAnchorAt).toBe(T0 + 15 * S);
+  });
+
+  it('U8-FT-02: 触らずにメニューが閉じたら waiting に戻る', () => {
+    const s = tick(openMenu(begin(), T0 + S), T0 + S + MENU_AUTO_CLOSE_MS);
+    expect(s.phase).toBe('waiting');
+  });
+
+  it('U8-FT-02: 飼い主が終えると owner。触っていれば記録・触っていなければ（カメラなし）記録しない', () => {
+    const touched = endByOwner(openMenu(catTouch(begin(), T0), T0 + S), T0 + 2 * S);
+    expect(touched).toMatchObject({ phase: 'ended', endReason: 'owner' });
+    expect(outcomeOf(touched).recorded).toBe(true);
+    const untouched = endByOwner(openMenu(begin(), T0 + S), T0 + 2 * S);
+    expect(outcomeOf(untouched)).toEqual({ recorded: false });
+  });
+
+  it('U8-FT-02: 終わったあとのタッチ・メニューの操作・終える・tick は、何もしない（同じ値）', () => {
+    const ended = endByOwner(begin(), T0 + S);
+    expect(catTouch(ended, T0 + 2 * S)).toBe(ended);
+    expect(openMenu(ended, T0 + 2 * S)).toBe(ended);
+    expect(closeMenu(ended, T0 + 2 * S)).toBe(ended);
+    expect(endByOwner(ended, T0 + 3 * S)).toBe(ended);
+    expect(tick(ended, T0 + 9 * MIN)).toBe(ended);
+    expect(menuSecondsLeft(ended, T0 + 2 * S)).toBe(0);
+  });
+});
+
+describe('U8-UT-14: shiftAfterPause（SD4。後ろにいた長さぶん、起点の時刻をずらす）', () => {
+  /** 遊び中（ネコを見ていて、途切れの保留もある）の状態を作る */
+  const rich = (): PlaySession => {
+    let s = begin({ playCapMinutes: null });
+    s = catTouch(s, T0 + 2 * S);
+    s = seen(s, T0 + 3 * S, 'looking');
+    s = seen(s, T0 + 9 * S, 'visible'); // 外れる（保留）
+    s = seen(s, T0 + 10 * S, 'absent', 'looking'); // 人間が見る（別の対象）
+    return s;
+  };
+
+  it('U8-UT-14: 起点の時刻（startedAt・notDetectingSince・absenceAnchorAt）が deltaMs ぶん後ろへ。firstTouchAt・lastTouchAt・lastObservedAt は変わらない', () => {
+    const s = rich();
+    const shifted = shiftAfterPause(s, 50 * S);
+    expect(shifted.startedAt).toBe(s.startedAt + 50 * S);
+    expect(shifted.notDetectingSince).toBe(s.notDetectingSince + 50 * S);
+    expect(shifted.absenceAnchorAt).toBe(s.absenceAnchorAt + 50 * S);
+    expect(shifted.firstTouchAt).toBe(s.firstTouchAt);
+    expect(shifted.lastTouchAt).toBe(s.lastTouchAt);
+    expect(shifted.lastObservedAt).toBe(s.lastObservedAt);
+  });
+
+  it('U8-UT-14: 数えている対象の始めの時刻・途切れの保留の時刻・メニューを開いた時刻（開いているとき）も、ずれる', () => {
+    let s = seen(begin(), T0, 'looking');
+    s = seen(s, T0 + 4 * S, 'visible'); // 外れる：保留 lostAt = T0+4s
+    expect(s.pendingGap).toEqual({ owner: 'cat', lostAt: T0 + 4 * S });
+    const a = shiftAfterPause(s, 30 * S);
+    expect(a.pendingGap).toEqual({ owner: 'cat', lostAt: T0 + 34 * S });
+    const b = shiftAfterPause(seen(begin(), T0, 'looking'), 30 * S);
+    expect(b.activeWatch).toEqual({ subject: 'cat', since: T0 + 30 * S });
+    const m = shiftAfterPause(openMenu(begin(), T0 + 5 * S), 30 * S);
+    expect(m.menuOpenedAt).toBe(T0 + 35 * S);
+    expect(shiftAfterPause(begin(), 30 * S).menuOpenedAt).toBeNull();
+  });
+
+  it('U8-UT-14: 終わっているとき・deltaMs が 0 以下・数でないときは、同じ値を返す', () => {
+    const ended = endByOwner(begin(), T0 + S);
+    expect(shiftAfterPause(ended, 10 * S)).toBe(ended);
+    const s = begin();
+    expect(shiftAfterPause(s, 0)).toBe(s);
+    expect(shiftAfterPause(s, -5 * S)).toBe(s);
+    expect(shiftAfterPause(s, Number.NaN)).toBe(s);
+    expect(shiftAfterPause(s, Number.POSITIVE_INFINITY)).toBe(s);
+  });
+
+  it('U8-UT-14: ずらしたあとも durationMs = endedAt − startedAt。上限 1 分で、20 秒遊び、ホームに 50 秒、戻って続ける（上限は 60 秒のまま）', () => {
+    let s = begin({ playCapMinutes: 1 });
+    s = catTouch(s, T0 + 5 * S);
+    s = tick(s, T0 + 20 * S); // 20 秒遊んで、ここで後ろに回る（pausedAt = T0 + 20 秒）
+    s = shiftAfterPause(s, 50 * S); // 70 秒に前に戻った
+    expect(tick(s, T0 + 70 * S).phase).toBe('playing');
+    expect(tick(s, T0 + 109 * S).phase).toBe('playing'); // ずらさなければ、とうに上限（60 秒）を過ぎている
+    const ended = tick(s, T0 + 110 * S);
+    expect(ended).toMatchObject({ endReason: 'playCap', endedAt: T0 + 110 * S });
+    expect(elapsedMs(ended)).toBe(60 * S); // 上限どおり。実際の始めからは 110 秒
+    expect(outcomeOf(ended)).toMatchObject({ durationMs: 60 * S, cappedAtMinutes: 1 });
+  });
+
+  it('U8-UT-14: 後ろにいた時間（30 分）は、ネコの時間にも durationMs にも入らない（見ていた対象も、ずれたぶん始めがあとになる）', () => {
+    let s = begin({ playCapMinutes: null });
+    s = seen(s, T0, 'looking');
+    s = shiftAfterPause(s, 30 * MIN); // 30 分後に戻った（見ていた対象の始めも 30 分後ろへ）
+    s = endByOwner(s, T0 + 30 * MIN + 10 * S);
+    expect(catWatchedMs(s)).toBe(10 * S);
+    expect(elapsedMs(s)).toBe(10 * S);
+  });
+});
+
+describe('U8-PT-03・U8-PT-04: 状態に配列を持たない（PD4）', () => {
+  it('U8-PT-03: 120 分ぶんの tick と 1 秒ごとの observeLook を回しても、状態の項目の数が最初と同じで、配列の値が 0', () => {
+    let s = begin({ playCapMinutes: null });
+    const keys = Object.keys(s).sort();
+    for (let t = T0; t < T0 + 120 * MIN; t += S) {
+      const cat = (Math.floor((t - T0) / S) % 7 === 0 ? 'visible' : 'looking') as LookObservation['cat'];
+      s = tick(seen(s, t, cat), t, true);
+      if (Math.floor((t - T0) / (10 * S)) % 50 === 0) s = catTouch(s, t);
+    }
+    expect(Object.keys(s).sort()).toEqual(keys);
+    expect(Object.values(s).filter((v) => Array.isArray(v))).toHaveLength(0);
+    expect(s.phase).not.toBe('ended');
+  });
+
+  it('U8-PT-04: 型の確かめ：PlaySession に配列の型の項目がない（配列の項目を足すと tsc が落ちる）', () => {
+    type ArrayKeys = { [K in keyof PlaySession]: PlaySession[K] extends readonly unknown[] ? K : never }[keyof PlaySession];
+    const noArrays: [ArrayKeys] extends [never] ? true : false = true;
+    expect(noArrays).toBe(true);
   });
 });

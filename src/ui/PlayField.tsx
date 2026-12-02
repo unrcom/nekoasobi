@@ -11,21 +11,19 @@
  */
 import { Canvas, createPicture, Picture, type SkPicture } from '@shopify/react-native-skia';
 import React, { useCallback, useEffect, useRef } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useFrameCallback, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import type { Point, StrokeEnd } from '../domain/alphaGesture';
-import { countOf, totalOf, type PreyCounts } from '../prey/mix';
 import type { Background } from '../settings';
 import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
 import { drawWorld } from '../prey/engine/drawWorld';
 import { createWorld, pointWorld, setBoredMultiplier, stepWorld, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
-import type { Field, SoundCue, TouchResult, World } from '../prey/types';
+import type { Field, PreySpawnSpec, SoundCue, TouchResult, World } from '../prey/types';
 import { MEASURE_CONDITION, measureLine, measureSpecs } from '../prey/measureCondition';
-import { specsOfCounts } from './playSpecs';
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
 import { useToySounds } from './useToySounds';
@@ -33,8 +31,11 @@ import { useToySounds } from './useToySounds';
 type Props = {
   background: Background;
   soundOn: boolean;
-  /** 遊び画面に出す獲物の種類ごとの数（設定の値。FR5.1） */
-  preyCounts?: PreyCounts;
+  /**
+   * 遊びを始めたときに世界へ渡す、獲物の出し方の並び（`toPlayInput` の並び。FR4.2・FR5.1）。**世界は、画面が出たときの 1 回だけ作る**
+   * （PD2。あとで値が変わっても作り直さない・渡す側は、始めたときの値を渡し続ける）
+   */
+  preyItems: readonly PreySpawnSpec[];
   onStrokeEnd: (stroke: StrokeEnd) => void;
   onActiveCountChange?: (count: number) => void;
   /** ヒット（当たり範囲内への1タッチ）があったとき、当たった種類（複数可）を渡す（FR5.2・FR5.3）。 */
@@ -75,18 +76,10 @@ export function makeMoveGate(watches: boolean, gapMs: number = MOVE_SEND_GAP_MS)
 
 const EMPTY_PICTURE: SkPicture = createPicture(() => undefined);
 
-/** 数を渡されなかったとき（獲物が 0 匹の世界）。遊びの画面は、いつも数を渡す */
-const NO_PREY: PreyCounts = Object.freeze({});
-
-/** 種類ごとの数を、中身で比べるための文字列にする（一覧の順番に数を並べる。同じ数なら同じ文字列） */
-function preyCountsKey(counts: PreyCounts): string {
-  return PREY_KINDS.map((kind) => countOf(counts, kind.id)).join(',');
-}
-
-export function PlayField({
+export const PlayField = React.memo(function PlayField({
   background,
   soundOn,
-  preyCounts = NO_PREY,
+  preyItems,
   onStrokeEnd,
   onActiveCountChange,
   onHit,
@@ -113,22 +106,21 @@ export function PlayField({
     backgroundValue.value = background;
   }, [backgroundValue, background]);
 
-  // 獲物の世界は、遊び画面を開いたとき（と、種類ごとの数が変わったとき）に作る。画面の大きさは作った時点のもの
-  // 数の中身で比べる（同じ数の新しい値が来ても作り直さない）
-  const countsKey = preyCountsKey(preyCounts);
-  const countsRef = useRef(preyCounts);
-  countsRef.current = preyCounts;
-  const preyTotal = totalOf(preyCounts);
+  // 獲物の世界は、遊び画面を開いたときの 1 回だけ作る（PD2。画面の大きさ・出し方は、作った時点のもの）。
+  // 滑らかさの測り（B4。NFR2.5・U2-LD6）：確かめ用の表示がオンで、測りの条件が入っているときだけ、その条件を渡す。ふだんは null で、設定のとおり。
+  // 測りの条件の文は、画面に出す（Release ではログの行が見えない）。showDebug は、この世界を作るときの値だけを使う
+  const preyItemsAtStart = useRef(preyItems);
   const sizeAtStart = useRef({ width, height, isTablet });
+  const measureSpecsAtStart = useRef<PreySpawnSpec[] | null>(showDebug && MEASURE_CONDITION !== null ? measureSpecs(MEASURE_CONDITION) : null);
+  const preyTotal = (measureSpecsAtStart.current ?? preyItemsAtStart.current).reduce((sum, item) => sum + item.count, 0);
+  const worldMade = useRef(false);
   useEffect(() => {
+    if (worldMade.current) return; // 1 回だけ（`world` の入れ物が作り直されても、世界は作り直さない）
+    worldMade.current = true;
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;
-    // 滑らかさの測り（B4。NFR2.5・U2-LD6）：確かめ用の表示がオンで、測りの条件が入っているときだけ、その条件を渡す。ふだんは null で、設定のとおり
-    // showDebug は、この世界を作るときの値だけを使う（依存の並びには入れない。確かめ用の表示は、ホーム画面で切り替えてから遊びを始める。U8 が作りかえるときに見直す）
-    const condition = showDebug ? MEASURE_CONDITION : null;
-    const specs = condition !== null ? measureSpecs(condition) : specsOfCounts(countsRef.current);
-    if (condition !== null) console.log(measureLine(specs)); // 世界が受け取った値を 1 回だけ出す
-    world.value = createWorld({ specs, field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
-  }, [world, countsKey]);
+    const specs = measureSpecsAtStart.current ?? preyItemsAtStart.current;
+    world.value = createWorld({ specs: [...specs], field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
+  }, [world]);
 
   // ネコが「映っている」だけの継続時間（FR6.1・FR6.2）。catVisibleOnly が渡されない
   // （undefined＝「見ているか」が分からない端末）間は、常に倍率なしのまま（FR6.2）
@@ -222,6 +214,16 @@ export function PlayField({
         </Canvas>
       </View>
       {showDebug ? <FpsMeter preyCount={preyTotal} /> : null}
+      {measureSpecsAtStart.current !== null ? (
+        <View pointerEvents="none" style={styles.measure} testID="play-measure-line">
+          <Text style={styles.measureText}>{measureLine(measureSpecsAtStart.current)}</Text>
+        </View>
+      ) : null}
     </TouchSurface>
   );
-}
+});
+
+const styles = StyleSheet.create({
+  measure: { position: 'absolute', bottom: 8, left: 8, padding: 6, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 4 },
+  measureText: { color: '#fff', fontSize: 12 },
+});

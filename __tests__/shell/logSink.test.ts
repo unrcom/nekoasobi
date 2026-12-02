@@ -110,6 +110,55 @@ describe('UT-16: ログの出し口', () => {
   });
 });
 
+describe('U8-UT-05: U8 の出来事（SD6。7 つ）', () => {
+  const EVENTS = [
+    'save_threw',
+    'unknown_save_outcome',
+    'look_time_clamped',
+    'unknown_look_value',
+    'stale_result_ignored',
+    'orientation_lock_failed',
+    'camera_permission_request_failed',
+  ] as const;
+
+  it('U8-UT-05: 7 つとも [app] と名前で始まる文で出る。値は決まった名前の項目だけ（clientId・記録の中身は、型でも入らない）', () => {
+    const c = collector();
+    const sink = createLogSink(c.out);
+    for (const event of EVENTS) sink.report(event, { place: 'play', kind: 'Error' });
+    expect(c.lines).toEqual(EVENTS.map((e) => `[app] ${e} place=play kind=Error`));
+    // 決めた名前の外の項目（clientId など）を型の外から渡しても、出ない
+    const c2 = collector();
+    createLogSink(c2.out).report('save_threw', { place: 'play', clientId: 'secret-id', memo: 'secret-memo' } as never);
+    expect(c2.lines).toEqual(['[app] save_threw place=play']);
+    expect(c2.lines.join()).not.toMatch(/secret/);
+  });
+
+  it('U8-UT-05: save_threw は起きるたびに出る。ほかの 6 つは、同じ組なら 1 回だけ（clear で、また出る）', () => {
+    const c = collector();
+    const sink = createLogSink(c.out);
+    sink.report('save_threw', { kind: 'Error' });
+    sink.report('save_threw', { kind: 'Error' });
+    expect(c.lines).toHaveLength(2);
+    for (const event of EVENTS.filter((e) => e !== 'save_threw')) {
+      const d = collector();
+      const s = createLogSink(d.out);
+      s.report(event, { place: 'play' });
+      s.report(event, { place: 'play' });
+      expect(d.lines).toHaveLength(1);
+      s.clear(event);
+      s.report(event, { place: 'play' });
+      expect(d.lines).toHaveLength(2);
+    }
+  });
+
+  it('U8-UT-05: 出し口が投げても、7 つとも report は投げない', () => {
+    const sink = createLogSink(() => {
+      throw new Error('out-threw');
+    });
+    for (const event of EVENTS) expect(() => sink.report(event, { place: 'play' })).not.toThrow();
+  });
+});
+
 describe('UT-16: ソースを調べる（src/shell）', () => {
   const DIR = join(__dirname, '..', '..', 'src', 'shell');
   const FILES = readdirSync(DIR).filter((f) => /\.tsx?$/.test(f));

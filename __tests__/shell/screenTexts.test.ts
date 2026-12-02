@@ -69,7 +69,10 @@ describe('読めなかった画面の文', () => {
 
   it('どの文にも、保存のキーの文字（nekoui.）・アドレス・数字の上限がない。「認める」の言葉も、もう使わない', () => {
     const all = [
-      ...Object.values(SCREEN_TEXT),
+      // 数字を持つのは、遊びの上限の行（U8 の S5。保存の上限ではない）だけ
+      ...Object.entries(SCREEN_TEXT)
+        .filter(([key]) => key !== 'noCameraLimitReached')
+        .map(([, text]) => text),
       ...KINDS.map((k) => LOSS_TEXT[k].text),
       LOSS_BUTTON_TEXT.M51,
       LOSS_BUTTON_TEXT.M52,

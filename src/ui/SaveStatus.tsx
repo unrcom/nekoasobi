@@ -5,15 +5,21 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { SCREEN_TEXT } from '../shell/screenTexts';
 import { colors, fontSize, spacing } from './theme';
 
-export type SaveStatusKind = 'saved' | 'pending' | 'failed' | 'retrying';
+/**
+ * discarded：記録を送れず捨てた（M31 だけ。再試行の案内は出さない・読まない）／unsaved：端末に書けていない（M62。再試行の案内は出さない）
+ */
+export type SaveStatusKind = 'saved' | 'pending' | 'failed' | 'retrying' | 'discarded' | 'unsaved';
 
 export const SAVE_STATUS_TEXT: Record<SaveStatusKind, string> = {
   saved: '記録しました',
   pending: '保存待ち（通信が戻ったら自動で送ります）',
   failed: '保存できていない記録があります',
   retrying: '送信中…',
+  discarded: SCREEN_TEXT.M31,
+  unsaved: SCREEN_TEXT.M62,
 };
 
 type Props = {
@@ -26,8 +32,8 @@ type Props = {
 };
 
 export function SaveStatus({ status, tone = 'home', failedDetail, testID = 'save-status' }: Props) {
-  const isFailed = status === 'failed';
-  const text = isFailed && failedDetail ? `${SAVE_STATUS_TEXT.failed}。${failedDetail}` : SAVE_STATUS_TEXT[status];
+  const isFailed = status === 'failed' || status === 'unsaved';
+  const text = status === 'failed' && failedDetail ? `${SAVE_STATUS_TEXT.failed}。${failedDetail}` : SAVE_STATUS_TEXT[status];
   const textColor = tone === 'result' ? colors.resultText : isFailed ? colors.error : colors.text;
   return (
     <View style={styles.row} accessibilityLiveRegion="polite" accessible testID={testID} accessibilityLabel={text}>

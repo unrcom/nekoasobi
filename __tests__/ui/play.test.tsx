@@ -5,8 +5,7 @@ import React from 'react';
 
 import PlayScreen from '../../app/play';
 import * as preyWorld from '../../src/prey/engine/world';
-import { defaults } from '../../src/settings';
-import { specsOfCounts } from '../../src/ui/playSpecs';
+import { defaults, toPlayInput } from '../../src/settings';
 import { clearLatestResult, getLatestResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
@@ -41,21 +40,19 @@ describe('S3 遊び画面', () => {
     expect(screen.queryAllByText(/.+/).map((el) => el.props.testID)).toEqual(['play-sr-heading']);
   });
 
-  it('puts out as many prey of each kind as the settings say (FR5.1, FR5.2)', async () => {
-    // U3 の設定の形（✓の種類と数）で渡す。✓のない種類は 0 匹として世界に渡る（B7 の仮のつなぎ。`playSettingsOf`）
+  it('U8-FT-12: puts out the prey that are checked, as many of each kind as the settings say, in the order of toPlayInput (FR4.2, FR5.1, FR5.2)', async () => {
+    // U3 の設定の形（✓の種類と数）で渡す。✓のない種類は世界に渡さない（`toPlayInput` の並び）
     const preyCounts = { string: 1, tail: 1, teaser: 1, mouse: 2, bird: 0 };
     const base = defaults(TEST_CATALOG);
     const harness = makeHarness();
-    harness.settings.setRead({
-      status: 'ok',
-      settings: {
-        ...base,
-        preySetups: base.preySetups.map((s) => ({ ...s, selected: (preyCounts as Record<string, number>)[s.kindId] > 0, count: (preyCounts as Record<string, number>)[s.kindId] || 1 })),
-      },
-    });
+    const settings = {
+      ...base,
+      preySetups: base.preySetups.map((s) => ({ ...s, selected: (preyCounts as Record<string, number>)[s.kindId] > 0, count: (preyCounts as Record<string, number>)[s.kindId] || 1 })),
+    };
+    harness.settings.setRead({ status: 'ok', settings });
     const createWorld = jest.spyOn(preyWorld, 'createWorld');
     await renderWithApp(<PlayScreen />, harness);
-    expect(createWorld).toHaveBeenLastCalledWith(expect.objectContaining({ specs: specsOfCounts(preyCounts), isTablet: true }));
+    expect(createWorld).toHaveBeenLastCalledWith(expect.objectContaining({ specs: toPlayInput(settings).items, isTablet: true }));
     const agents = createWorld.mock.results[createWorld.mock.results.length - 1].value.agents as { kind: string }[];
     expect(agents.map((a) => a.kind)).toEqual(['string', 'tail', 'teaser', 'mouse', 'mouse']);
   });
@@ -89,13 +86,15 @@ describe('S3 遊び画面', () => {
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 
-  it('ends an untouched session after 30 seconds and does not record it (FR4.4)', async () => {
+  it('U8-FT-01: 触らなくても、30 秒・1 分では終わらない（画面に触らない時間では終わらない。FR7.5）。上限（5 分）で終わり、触っていないので記録しない', async () => {
     jest.useFakeTimers();
     await renderWithApp(<PlayScreen />, makeHarness());
 
-    await advance(29_000);
+    await advance(30_250);
     expect(mockRouter.replace).not.toHaveBeenCalled();
-    await advance(1_250);
+    await advance(30_000);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await advance(240_000);
     expect(mockRouter.replace).toHaveBeenCalledWith('/result');
     expect(getLatestResult()).toMatchObject({ recorded: false });
   });

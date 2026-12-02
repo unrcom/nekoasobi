@@ -1,5 +1,5 @@
 /**
- * 歩く骨組み（結合の見本）。遊びの画面が渡す出し方（playSpecs）→ 世界を作る → 進める（呼び戻しなし）→ 触る → 描く、が
+ * 歩く骨組み（結合の見本）。出し方（`helpers/preySpecs.ts`）→ 世界を作る → 進める（呼び戻しなし）→ 触る → 描く、が
  * 今の 5 種類で、通しで動くこと。画面（PlayField.tsx）は、これと同じ呼び方をしている。
  */
 import { innermostState } from '../../src/prey/behaviors/modifiers';
@@ -8,8 +8,8 @@ import { drawWorld } from '../../src/prey/engine/drawWorld';
 import { createWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { PREY_COLORS, PREY_RENDERERS } from '../../src/prey/kinds';
 import type { World } from '../../src/prey/types';
-import { specsOfCounts } from '../../src/ui/playSpecs';
 import { evenly } from '../helpers/preyCounts';
+import { specsOfCounts } from '../helpers/preySpecs';
 
 const tablet = { width: 1024, height: 768 };
 const STEP_MS = 16;

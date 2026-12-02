@@ -78,6 +78,10 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
       : undefined;
 
   const reasonLine = goneReasonLine(account.account.goneReason);
+  // カメラの説明は OS で分ける（H9。Android は「ネコが見ているか」を見分けない。iOS は今のまま）
+  const android = ports.platform === 'android';
+  const cameraLead = android ? WELCOME_TEXT.cameraLeadAndroid : WELCOME_TEXT.cameraLead;
+  const cameraItems = android ? WELCOME_TEXT.cameraItemsAndroid : WELCOME_TEXT.cameraItems;
   const hasApple = account.providers.includes('apple');
 
   return (
@@ -94,8 +98,8 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
         {account.showLegacyNotice ? <NoticeBanner text={WELCOME_TEXT.M12} testID="welcome-M12" /> : null}
 
         <View style={styles.block}>
-          <Text style={styles.body}>{WELCOME_TEXT.cameraLead}</Text>
-          {WELCOME_TEXT.cameraItems.map((item) => (
+          <Text style={styles.body}>{cameraLead}</Text>
+          {cameraItems.map((item) => (
             <Text key={item} style={styles.item}>
               {item}
             </Text>

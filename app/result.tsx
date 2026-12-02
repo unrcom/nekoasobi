@@ -1,10 +1,13 @@
 /**
- * S5 遊びの結果（FR3.3, FR3.4, FR4.1〜FR4.7, FR9.1, NFR1）
+ * S5 遊びの結果（U8 の LC6。FR3.3, FR3.4, FR4.1〜FR4.7, FR9.1, FR10.5, FR13.2, NFR1）
  * - 暗めの画面に、遊んだ時間と保存状態。一度も触られなかったら「今回は遊びませんでした」
- * - カメラの許可を断られて記録できなかったときは、「誰もいなかった」（見分けなし）と
- *   区別できる文と、設定から許可し直せる案内を出す（FR3.3・FR3.4）
- * - 遊びの長さの上限（FR2.3）に達して終わったときは、「上限（○分）まで遊んだ」と表示する
- *   （ネコ・人間の時間は見分けた時間のまま変えない。ループバック1）
+ * - **`saveRecord` は呼ばない**（遊びの終わりに PlayFlow が 1 回だけ呼んでいる。SD1）。S5 は、結果の置き場（`resultStore`）の返事と、
+ *   U6 の `recordState`・`subscribe` を読んで、保存の文を決める（`saveKindOf`。SD2・SD3）。付け直しても、saveRecord は増えない
+ * - カメラの許可を断られて記録できなかったときは、「誰もいなかった」（見分けなし）と区別できる文と、設定から許可し直せる案内を出す（FR3.3・FR3.4）。
+ *   見分けの部品がない端末（unsupported）は、許可の案内を出さず、M28（FR13.2）
+ * - 上限（FR2.3）に達して終わったときは、「上限（○分）まで遊んだ」。上限なしでカメラを使わず 120 分で終わったときは「120 分まで遊んだ」、
+ *   120 分を過ぎてから見分けなしになったときは M21（D6）
+ * - 保存の文が捨てた（discarded）になったら M31 だけ。端末に置けていない（unsaved）は M62（再試行の案内は、どちらも出さない）
  * - ボタンは置かない。「α」を描いたときだけホームに戻る。それ以外の触り方では何も起きない
  */
 import { useRouter } from 'expo-router';
@@ -12,46 +15,49 @@ import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, BackHandler, StyleSheet, Text, View } from 'react-native';
 
+import type { RecordState } from '../src/account/recordSyncTypes';
 import type { StrokeEnd } from '../src/domain/alphaGesture';
 import { displayDurationMs, formatDuration, formatDurationSpoken } from '../src/domain/records';
-import type { RecordState } from '../src/account/recordSyncTypes';
-import type { SaveOutcome } from '../src/account/types';
+import { saveKindOf, type SaveKind } from '../src/play/saveKind';
+import { SCREEN_TEXT } from '../src/shell/screenTexts';
+import { SETTINGS_TEXT } from '../src/shell/settingsTexts';
 import { usePlay, usePorts } from '../src/state/AppStateProvider';
-import { clearLatestResult, getLatestResult } from '../src/state/resultStore';
+import { clearLatestResult, getLatestResult, subscribeResult } from '../src/state/resultStore';
 import { SaveStatus, type SaveStatusKind } from '../src/ui/SaveStatus';
 import { colors, fontSize, spacing } from '../src/ui/theme';
 import { TouchSurface } from '../src/ui/TouchSurface';
 import { useHideNavigationBar } from '../src/ui/useHideNavigationBar';
 
-/**
- * U6 の保存の結果・記録の様子を、今の結果画面の表示に直す（B7 の仮のつなぎ。NFR10.4 の (2)。U8 が置きかえる）。
- * 端末にも置けなかった（`failed`・`unsaved`）記録は「保存できていない」と同じに出す。捨てられた（`discarded`。アカウントがなくなった）
- * 記録と、覚えていない（`unknown`）記録は、何も出さない（U8 が文を決める）。
- */
-function statusOfOutcome(outcome: SaveOutcome): SaveStatusKind | null {
-  switch (outcome) {
+/** 保存の文の種類を、画面の部品の種類に直す（none は何も出さない） */
+function statusOfKind(kind: SaveKind): SaveStatusKind | null {
+  switch (kind) {
     case 'sent':
       return 'saved';
     case 'kept':
       return 'pending';
     case 'failed':
       return 'failed';
-    default:
+    case 'discarded':
+      return 'discarded';
+    case 'unsaved':
+      return 'unsaved';
+    case 'none':
       return null;
   }
 }
-function statusOfState(state: RecordState): SaveStatusKind | null {
-  switch (state) {
-    case 'sent':
-      return 'saved';
-    case 'kept':
-      return 'pending';
-    case 'failed':
-    case 'unsaved':
-      return 'failed';
-    default:
-      return null;
+
+/**
+ * 上限の行（記録にした遊びだけ）。playCap は「上限（○分）まで遊んだ」。noCameraLimit は、120 分ちょうどで終わったら「120 分まで遊んだ」、
+ * 120 分を過ぎてから見分けなしになったら M21（D6）。ほかの終わり方（owner・absent・background）は出さない。
+ * 終わり方の入っていない結果（前の形）は、`cappedAtMinutes` があれば上限の行を出す。
+ */
+function capLineOf(result: ReturnType<typeof getLatestResult>): string | null {
+  if (!result?.recorded) return null;
+  if (result.endReason === 'noCameraLimit') {
+    return result.noDetectAfterLimit ? SETTINGS_TEXT.M21 : SCREEN_TEXT.noCameraLimitReached;
   }
+  if (result.endReason !== undefined && result.endReason !== 'playCap') return null;
+  return result.record.cappedAtMinutes !== undefined ? `上限（${result.record.cappedAtMinutes}分）まで遊んだ` : null;
 }
 
 export default function ResultScreen() {
@@ -59,7 +65,9 @@ export default function ResultScreen() {
   const { records } = usePorts();
   const { leavePlay } = usePlay();
   const [result] = useState(() => getLatestResult());
-  const [status, setStatus] = useState<SaveStatusKind | null>(null);
+  const clientId = result?.recorded ? result.record.clientId : null;
+  const [kind, setKind] = useState<SaveKind>('none');
+  const kindRef = useRef<SaveKind>('none');
   const leaving = useRef(false);
   useHideNavigationBar();
 
@@ -68,33 +76,45 @@ export default function ResultScreen() {
     return () => sub.remove();
   }, []);
 
-  // 1回の遊びを1件として保存する（U6 の `saveRecord`。持ち主はアカウントの側が決める。同じ記録は二度送らない）。
-  // 様子の変わりは、この記録のものだけを受ける
+  // 保存の文（SD2）：結果の置き場の返事の変わり目と U6 の知らせを、**先に**受け始め、そのあとで今の状態を 1 回読む。知らせのたびに読み直す。
+  // 離れたあとの知らせは受けない（外す。画面を書きかえず、落ちず、警告も出さない）
   useEffect(() => {
-    if (!result?.recorded) return undefined;
-    const { record } = result;
+    if (clientId === null) return undefined;
     let active = true;
-    const unsubscribe = records.subscribe((event) => {
-      if (event.clientId !== record.clientId || event.state === undefined) return;
-      const next = statusOfState(event.state);
-      if (active && next !== null) setStatus(next);
+    const recompute = () => {
+      if (!active || leaving.current) return;
+      const current = getLatestResult();
+      const stored = current?.recorded && current.record.clientId === clientId ? current.save : undefined;
+      let state: RecordState = 'unknown';
+      try {
+        state = records.recordState(clientId);
+      } catch {
+        // 読めなければ、覚えていないのと同じ（返事を使う）
+      }
+      const next = saveKindOf(kindRef.current, stored, state);
+      if (next === kindRef.current) return;
+      kindRef.current = next;
+      setKind(next);
+    };
+    const unsubscribeResult = subscribeResult(recompute);
+    const unsubscribeRecords = records.subscribe((event) => {
+      if (event.clientId !== undefined && event.clientId !== clientId) return;
+      recompute();
     });
-    records
-      .saveRecord(record)
-      .then((saved) => active && setStatus(statusOfOutcome(saved.outcome)))
-      .catch(() => active && setStatus('failed')); // `saveRecord` は投げない約束（C-B3）。投げても、遊びの流れは止めない
+    recompute();
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribeResult();
+      unsubscribeRecords();
     };
-  }, [result, records]);
+  }, [clientId, records]);
 
   function handleStroke(stroke: StrokeEnd) {
     if (!stroke.isAlpha || leaving.current) return;
     leaving.current = true;
     AccessibilityInfo.announceForAccessibility('ホームに戻ります');
     clearLatestResult();
-    // B7 の仮のつなぎ（NFR10.4 の (1)）：遊び中をやめる。遊び中にアカウントがなくなっていれば、ここで S0 に移る
+    // LC6・WF6：結果から離れるとき、U7 の本物の `leavePlay` で遊び中をやめる。遊び中にアカウントがなくなっていれば、ここで S0 に移る
     void leavePlay();
     router.replace('/');
   }
@@ -106,8 +126,11 @@ export default function ResultScreen() {
   const cameraUsed = result?.recorded ? result.record.cameraUsed === true : false;
   const catDurationMs = result?.recorded ? result.record.catDurationMs : undefined;
   const humanDurationMs = result?.recorded ? result.record.humanDurationMs : undefined;
-  // 上限（FR2.3）に達して終わったときだけ入る。ネコ・人間の時間（内訳）はそのまま、表示だけ加える
-  const cappedAtMinutes = result?.recorded ? result.record.cappedAtMinutes : undefined;
+  // 見分けの部品がない端末（FR13.2）：許可を断られたのとは別の文（M28）にする
+  const unsupported = result?.cameraMode === 'unsupported';
+  // 上限の行（FR2.3・D6）：ネコ・人間の時間（内訳）はそのまま、表示だけ加える
+  const capLine = capLineOf(result);
+  const status = statusOfKind(kind);
 
   return (
     <TouchSurface style={styles.root} onStrokeEnd={handleStroke} testID="result-screen">
@@ -118,7 +141,7 @@ export default function ResultScreen() {
           遊びが終わりました
         </Text>
         {result && !result.recorded ? (
-          result.cameraPermissionDenied ? (
+          result.cameraPermissionDenied || result.cameraMode === 'denied' ? (
             <>
               {/* FR3.3：「誰もいなかった」（見分けなし）と区別できる文にする */}
               <Text style={styles.message} testID="result-camera-denied">
@@ -139,7 +162,11 @@ export default function ResultScreen() {
             <Text style={styles.time} accessibilityLabel={`遊んだ時間 ${formatDurationSpoken(played)}`} testID="result-time">
               {formatDuration(played)}
             </Text>
-            {cameraUsed ? (
+            {unsupported ? (
+              <Text style={styles.splitText} testID="result-camera-unsupported">
+                {SCREEN_TEXT.M28}
+              </Text>
+            ) : cameraUsed ? (
               <View style={styles.splitRow} testID="result-split-duration">
                 <Text
                   style={styles.splitText}
@@ -161,9 +188,9 @@ export default function ResultScreen() {
                 カメラを使わなかったので、ネコと人間は分けていません
               </Text>
             )}
-            {cappedAtMinutes !== undefined ? (
+            {capLine !== null ? (
               <Text style={styles.hint} testID="result-capped">
-                上限（{cappedAtMinutes}分）まで遊んだ
+                {capLine}
               </Text>
             ) : null}
             {status ? (

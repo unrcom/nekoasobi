@@ -75,6 +75,35 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
     expect(screen.getByTestId('welcome-heading')).toBeTruthy();
   });
 
+  it('U8-UT-22: Android のカメラの説明（H9）：「ネコが映っているか」「ネコも人もいないか（…）」。「見ているか」「目をそらしているか」は出ない。iOS は今のまま', async () => {
+    const android = createRig({ platform: 'android' });
+    const first = await mount(android, {}, ['google']);
+    expect(screen.getByText('カメラの利用を許可すると、次のことを見分けます。')).toBeTruthy();
+    expect(screen.getByText('・ネコが映っているか')).toBeTruthy();
+    expect(screen.getByText('・ネコも人もいないか（いない時間が続くと、遊びを終えます）')).toBeTruthy();
+    expect(screen.queryByText('・ネコが画面を見ているか')).toBeNull();
+    expect(screen.queryByText('・ネコが目をそらしているか（飽きてきたか）')).toBeNull();
+    expect(screen.queryByText(WELCOME_TEXT.cameraLead)).toBeNull();
+    // Android でも、許可しないときの文とプライバシーの文は同じ
+    expect(screen.getByText('カメラの利用を許可しない場合は、決めた時間遊んで終わります。')).toBeTruthy();
+    expect(screen.getByText('カメラの映像は保存せず、外にも送りません。')).toBeTruthy();
+    await first.unmount();
+
+    const ios = createRig({ platform: 'ios' });
+    await mount(ios);
+    expect(screen.getByText(WELCOME_TEXT.cameraLead)).toBeTruthy();
+    expect(screen.getByText('・ネコが画面を見ているか')).toBeTruthy();
+    expect(screen.getByText('・ネコが目をそらしているか（飽きてきたか）')).toBeTruthy();
+    expect(screen.getByText('・ネコがいないか')).toBeTruthy();
+    expect(screen.queryByText('・ネコが映っているか')).toBeNull();
+  });
+
+  it('U8-UT-23: M54 の文は、本人の決めたとおり（「つないでも進まないときは、アプリを終了して、開き直してください。」を含む）', () => {
+    expect(WELCOME_TEXT.M54).toBe(
+      '前に使っていたアカウントの処理が、途中で止まっています。終わるまで、新しくはじめられません。インターネットにつなぐと、自動で進みます。つないでも進まないときは、アプリを終了して、開き直してください。ふだんの遊びには、インターネットは要りません。',
+    );
+  });
+
   it('わけの 1 行：other_device→M26・inactive→M27・merged→M35・session_lost→M36。なし・知らない値は 1 つも出ない', async () => {
     const cases: [string, string][] = [
       ['other_device', WELCOME_TEXT.M26],

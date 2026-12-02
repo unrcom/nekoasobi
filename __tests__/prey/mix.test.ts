@@ -1,6 +1,6 @@
 /**
  * `src/prey/mix.ts` の `countOf`・`totalOf`（と、使う側が頼る `splitEvenly`・`toPreyCounts` の形）。
- * Step 24 で、古い `mix.test.ts` を消したとき、`countOf`・`totalOf` を確かめるテストがなくなった。使う側（`PlayField.tsx`・`playSpecs.ts`）が残るので、
+ * Step 24 で、古い `mix.test.ts` を消したとき、`countOf`・`totalOf` を確かめるテストがなくなった。使う側（テストの助け）が残るので、
  * 作り直した（本人の決め：メッセージ ac8aa73f）。`lineUpPrey` の分は `lineUp.test.ts`。
  */
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
@@ -49,7 +49,7 @@ describe('totalOf：種類ごとの数の合計（一覧にある種類だけを
   });
 });
 
-describe('splitEvenly・toPreyCounts：前の版の合計を種類ごとの数に直す（FR5.4。`playSpecs`・テストの助けが頼る形）', () => {
+describe('splitEvenly・toPreyCounts：前の版の合計を種類ごとの数に直す（FR5.4。テストの助けが頼る形）', () => {
   it('splits evenly, adds the remainder from the top of the list, and the counts add up to the total', () => {
     const counts = toPreyCounts(splitEvenly(7, ['a', 'b', 'c']));
     expect(counts).toEqual({ a: 3, b: 2, c: 2 });

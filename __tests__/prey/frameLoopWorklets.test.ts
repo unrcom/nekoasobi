@@ -30,12 +30,16 @@ import {
 import { PREY_KINDS } from '../../src/prey/kinds';
 import { ballBehavior, ballStillPose } from '../../src/prey/behaviors/ball';
 import { dashModifier } from '../../src/prey/behaviors/dash';
+import { peekModifier } from '../../src/prey/behaviors/peek';
 import { kedamaBehavior, kedamaStillPose } from '../../src/prey/behaviors/kedama';
 import * as peekGeometry from '../../src/prey/behaviors/peekGeometry';
 import * as safe from '../../src/prey/behaviors/safe';
 import { releaseTraveler } from '../../src/prey/behaviors/toyMotion';
 import { previewKindLabel } from '../../src/prey/engine/world';
 import { HAIR_COS, HAIR_SIN } from '../../src/prey/render/kedama';
+
+import { readFileSync } from 'fs';
+import { join } from 'path';
 
 type Fn = (...args: never[]) => unknown;
 
@@ -175,5 +179,104 @@ describe('T-N13: U2 の毎コマの関数は worklet（持ち物を数え上げ�
       .filter(([, fn]) => !isWorklet(fn))
       .map(([name]) => name);
     expect(missing).toEqual(['plain']);
+  });
+});
+
+// U2 のレビュー R-05（U8 の Code Generation で広げた見張り。持ち越し 8）：かぶせた動きが返す物の関数の持ち物を、すべて数え上げる。
+// 部品の中の小さな関数（peek の rnd・place・showing・startHide、dash の endStop など）は、外から数えられないので、ソースの文字で見る
+describe('T-N13（R-05）：かぶせた動きの持ち物と、部品の中の小さな関数も worklet', () => {
+  const behaviorsDir = join(__dirname, '../../src/prey/behaviors');
+
+  /** 関数の頭（`=> {`・`function …{`・`名前(…) {` の行）のうち、次の行が `'worklet';` でないものの行番号と文字 */
+  function headsWithoutWorklet(source: string, fromLine: number): { checked: number; missing: string[] } {
+    const lines = source.split('\n');
+    const missing: string[] = [];
+    let checked = 0;
+    for (let i = fromLine; i < lines.length; i += 1) {
+      const line = lines[i];
+      const isHead =
+        /=>\s*\{\s*$/.test(line) || /function\s*\w*\(.*\)\s*(:\s*[^{]+)?\{\s*$/.test(line) || /^\s*\w+\(.*\)\s*(:\s*[^{]+)?\{\s*$/.test(line);
+      if (!isHead || /^\s*(if|for|while|switch|catch)\b/.test(line)) continue;
+      checked += 1;
+      if ((lines[i + 1] ?? '').trim() !== "'worklet';") missing.push(`${i + 1}: ${line.trim().slice(0, 60)}`);
+    }
+    return { checked, missing };
+  }
+
+  /** `wrap(` の頭の行（JS スレッドで 1 回呼ぶ。worklet でなくてよい）の次の行から数える */
+  function afterWrapHead(source: string): number {
+    return source.split('\n').findIndex((l) => /^\s*wrap\(/.test(l)) + 1;
+  }
+
+  it.each(['peek', 'dash'])('R-05: %s の wrap の中の関数（小さな関数・返す物の働き）は、すべて先頭が \'worklet\'', (name) => {
+    const source = readFileSync(join(behaviorsDir, `${name}.ts`), 'utf8');
+    const { checked, missing } = headsWithoutWorklet(source, afterWrapHead(source));
+    expect(checked).toBeGreaterThanOrEqual(12); // 空の見張りにしない（peek は 17・dash は 12 見つかる）
+    expect(missing).toEqual([]);
+  });
+
+  it.each([
+    ['peek', 'newPeekState'],
+    ['dash', 'newDashState'],
+  ])('R-05: %s の %s（create から呼ぶ初めの状態）は worklet', (file, fn) => {
+    const lines = readFileSync(join(behaviorsDir, `${file}.ts`), 'utf8').split('\n');
+    const at = lines.findIndex((l) => new RegExp(`^function ${fn}\\(`).test(l));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(lines[at + 1].trim()).toBe("'worklet';");
+  });
+
+  it('R-05: 部品をかぶせた種類の動きの持ち物（roaming・stopPoint・react・watch・通した追加の働きを含む）の関数は、すべて worklet', () => {
+    let seen = 0;
+    const names = new Set<string>();
+    for (const kind of PREY_KINDS) {
+      if (kind.modifiers.length === 0) continue;
+      for (const [name, value] of Object.entries(kind.motion as unknown as Record<string, unknown>)) {
+        if (typeof value !== 'function') continue;
+        seen += 1;
+        names.add(name);
+        expect([kind.id, name, isWorklet(value as Fn)]).toEqual([kind.id, name, true]);
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+    for (const needed of ['roaming', 'stopPoint', 'bodyAnchor', 'peekDepth', 'placePeek', 'release']) expect(names.has(needed)).toBe(true);
+  });
+
+  it('R-05: react・watch を持つ内側にかぶせたとき、wrap が返す物の react・watch を含む全部の関数が worklet', () => {
+    const react = (() => {
+      'worklet';
+      return null;
+    }) as unknown as Fn;
+    const watch = (() => {
+      'worklet';
+    }) as unknown as Fn;
+    const mouse = PREY_KINDS.find((k) => k.id === 'mouse');
+    expect(mouse).toBeDefined();
+    const base = { ...(mouse!.baseMotion as unknown as Record<string, unknown>), react, watch };
+    for (const modifier of [peekModifier, dashModifier]) {
+      const wrapped = modifier.wrap(base as never, {}) as unknown as Record<string, unknown>;
+      expect(typeof wrapped.react).toBe('function');
+      expect(typeof wrapped.watch).toBe('function');
+      let seen = 0;
+      for (const [name, value] of Object.entries(wrapped)) {
+        if (typeof value !== 'function') continue;
+        seen += 1;
+        expect([modifier.id, name, isWorklet(value as Fn)]).toEqual([modifier.id, name, true]);
+      }
+      expect(seen).toBeGreaterThanOrEqual(11); // 標準の操作 9 つ ＋ react・watch（＋ peek は roaming・stopPoint）
+    }
+  });
+
+  it('R-05: peekModifier・dashModifier の持ち物の関数（validate を除く。JS スレッドで 1 回だけ使う）も worklet', () => {
+    for (const modifier of [dashModifier, peekModifier] as unknown as Record<string, unknown>[]) {
+      for (const [name, value] of Object.entries(modifier)) {
+        if (typeof value !== 'function' || name === 'wrap' || name === 'validate') continue;
+        expect([modifier.id, name, isWorklet(value as Fn)]).toEqual([modifier.id, name, true]);
+      }
+    }
+  });
+
+  it('R-05: 印のない関数が 1 つあると、ソースの見張りが見つける（偽のソース）', () => {
+    const fake = ['wrap(inner) {', '  const a = (x: number) => {', "    'worklet';", '    return x;', '  };', '  const b = (x: number) => {', '    return x;', '  };', '}'].join('\n');
+    expect(headsWithoutWorklet(fake, 1)).toEqual({ checked: 2, missing: ['6:   const b = (x: number) => {'.replace('6:   ', '6: ')] });
   });
 });

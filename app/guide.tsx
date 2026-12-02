@@ -5,7 +5,7 @@
  */
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
@@ -86,8 +86,8 @@ export default function GuideScreen() {
   const [secondsLeft, setSecondsLeft] = useState(GUIDE_COUNTDOWN_SECONDS);
   const started = useRef(false);
 
-  // B7 の仮のつなぎ（NFR10.4 の (1)。U8 が置きかえる）：案内に入ると「遊び中」にし、遊びに進まずに離れたら（戻るボタン・スワイプ・
-  // Android の戻るのどれでも）戻す。遊びに進むときは、そのまま遊び中（結果の「ホームへ」で戻す）
+  // LC7：案内に入ると「遊び中」にし（1 回）、遊びに進まずに離れたら（「< 戻る」・スワイプ・Android の戻る）戻す。
+  // 遊びに進むときは、そのまま遊び中（S5 の「α」で戻す）
   useEffect(() => {
     enterPlay();
     return () => {
@@ -117,7 +117,8 @@ export default function GuideScreen() {
       <View style={styles.topBar}>
         <Button label="< 戻る" onPress={() => router.back()} variant="link" testID="guide-back-button" />
       </View>
-      <View style={styles.content}>
+      {/* 横向きの低い画面でも、ボタンが下の端で切れないよう、中身をスクロールできる形にする（Q-H） */}
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} testID="guide-scroll">
         <Heading testID="guide-heading">遊ぶ前に</Heading>
         <Text style={styles.body}>遊び中に終えるときは、画面に指で「α」を描いてください</Text>
         <AlphaDrawing />
@@ -131,7 +132,7 @@ export default function GuideScreen() {
           </Text>
           <Button label="すぐ始める" onPress={start} testID="guide-start-button" />
         </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -139,7 +140,8 @@ export default function GuideScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.surface },
   topBar: { paddingHorizontal: spacing.md, paddingTop: spacing.sm, alignItems: 'flex-start' },
-  content: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.lg },
+  scroll: { flex: 1 },
+  content: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.lg },
   body: { fontSize: fontSize.body, color: colors.text, textAlign: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', justifyContent: 'center' },
 });
