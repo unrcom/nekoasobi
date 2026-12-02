@@ -9,6 +9,7 @@ import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'rea
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
+import { usePlay } from '../src/state/AppStateProvider';
 import { Button, Heading } from '../src/ui/controls';
 import { colors, fontSize, spacing } from '../src/ui/theme';
 
@@ -81,8 +82,18 @@ function AlphaDrawing() {
 
 export default function GuideScreen() {
   const router = useRouter();
+  const { enterPlay, leavePlay } = usePlay();
   const [secondsLeft, setSecondsLeft] = useState(GUIDE_COUNTDOWN_SECONDS);
   const started = useRef(false);
+
+  // B7 の仮のつなぎ（NFR10.4 の (1)。U8 が置きかえる）：案内に入ると「遊び中」にし、遊びに進まずに離れたら（戻るボタン・スワイプ・
+  // Android の戻るのどれでも）戻す。遊びに進むときは、そのまま遊び中（結果の「ホームへ」で戻す）
+  useEffect(() => {
+    enterPlay();
+    return () => {
+      if (!started.current) void leavePlay();
+    };
+  }, [enterPlay, leavePlay]);
 
   const start = () => {
     if (started.current) return;

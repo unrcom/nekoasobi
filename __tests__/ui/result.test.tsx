@@ -1,9 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { screen } from '@testing-library/react-native';
+import { act, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import ResultScreen from '../../app/result';
-import { PENDING_STORAGE_KEY } from '../../src/data/pendingQueue';
 import { clearLatestResult, setLatestResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
@@ -13,8 +11,7 @@ jest.mock('expo-router', () => require('../helpers/routerMock'));
 
 const record = { clientId: 'session-1', playedAt: '2026-11-03T11:15:00.000Z', durationMs: 750_000 };
 
-beforeEach(async () => {
-  await AsyncStorage.clear();
+beforeEach(() => {
   resetRouter();
   clearLatestResult();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -23,27 +20,54 @@ beforeEach(async () => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('S5 遊びの結果', () => {
+  // 記録の保存は、U6 の `saveRecord`（B7 の仮のつなぎ。NFR10.4 の (2)）。その結果と様子の変わりで、保存の状態を出す
   it('shows the played time and "記録しました" once saved (FR5.2, FR5.3)', async () => {
     setLatestResult({ recorded: true, record });
     const h = makeHarness();
+    h.records.setSaveOutcome('sent');
     await renderWithApp(<ResultScreen />, h);
 
     expect(screen.getByRole('header', { name: '遊びが終わりました' })).toBeOnTheScreen();
     expect(screen.getByTestId('result-time')).toHaveTextContent('12分30秒');
     expect(await screen.findByText('記録しました')).toBeOnTheScreen();
-    expect(h.send).toHaveBeenCalledTimes(1);
-    expect(h.send).toHaveBeenCalledWith('user-1', record);
+    expect(h.records.saved).toEqual([record]);
   });
 
-  it('keeps the record on the device and shows "保存待ち" when offline (FR7.1)', async () => {
+  it('keeps the record on the device and shows "保存待ち" when it could not be sent yet (FR7.1)', async () => {
     setLatestResult({ recorded: true, record });
-    const h = makeHarness({ online: false });
+    const h = makeHarness();
+    h.records.setSaveOutcome('kept');
     await renderWithApp(<ResultScreen />, h);
 
     expect(await screen.findByText('保存待ち（通信が戻ったら自動で送ります）')).toBeOnTheScreen();
-    expect(JSON.parse((await AsyncStorage.getItem(PENDING_STORAGE_KEY))!)).toEqual([
-      expect.objectContaining({ clientId: 'session-1', userId: 'user-1' }),
-    ]);
+    expect(h.records.counts.saveRecord).toBe(1);
+  });
+
+  it('follows the record when its state changes later: kept → sent, and ignores other records', async () => {
+    setLatestResult({ recorded: true, record });
+    const h = makeHarness();
+    await renderWithApp(<ResultScreen />, h);
+    expect(await screen.findByText('保存待ち（通信が戻ったら自動で送ります）')).toBeOnTheScreen();
+
+    await act(async () => h.records.emit({ clientId: 'other', state: 'failed', status: { count: 0, hasFailed: false, blocked: false } }));
+    expect(screen.getByText('保存待ち（通信が戻ったら自動で送ります）')).toBeOnTheScreen();
+    await act(async () => h.records.emit({ clientId: 'session-1', state: 'sent', status: { count: 0, hasFailed: false, blocked: false } }));
+    expect(screen.getByText('記録しました')).toBeOnTheScreen();
+  });
+
+  it('shows "保存できていない記録があります" when the record could not even be kept; shows nothing for a discarded one', async () => {
+    setLatestResult({ recorded: true, record });
+    const failed = makeHarness();
+    failed.records.setSaveOutcome('failed');
+    const first = await renderWithApp(<ResultScreen />, failed);
+    expect(await screen.findByTestId('result-save-status')).toHaveTextContent(/保存できていない記録があります/);
+    await first.unmount();
+
+    const discarded = makeHarness();
+    discarded.records.setSaveOutcome('discarded');
+    await renderWithApp(<ResultScreen />, discarded);
+    expect(discarded.records.counts.saveRecord).toBe(1);
+    expect(screen.queryByTestId('result-save-status')).toBeNull();
   });
 
   it('says "今回は遊びませんでした" and saves nothing for an untouched session (FR4.4)', async () => {
@@ -53,8 +77,7 @@ describe('S5 遊びの結果', () => {
 
     expect(screen.getByText('今回は遊びませんでした')).toBeOnTheScreen();
     expect(screen.queryByTestId('result-time')).toBeNull();
-    expect(h.send).not.toHaveBeenCalled();
-    expect(await AsyncStorage.getItem(PENDING_STORAGE_KEY)).toBeNull();
+    expect(h.records.counts.saveRecord).toBe(0);
   });
 
   it('shows the cat and human watched time separately for a camera-driven session (FR9.1)', async () => {

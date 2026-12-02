@@ -33,12 +33,13 @@ import {
   type PlaySession,
 } from '../src/domain/playSession';
 import { addHits, createClientId, type HitCounts } from '../src/domain/records';
-import { useApp } from '../src/state/AppProvider';
+import { usePlay } from '../src/state/AppStateProvider';
 import { setLatestResult } from '../src/state/resultStore';
 import { LookDetectionHost, type LookDetectionControls } from '../src/ui/LookDetection';
 import { labelOfLook, LOOK_STATUS_LABEL } from '../src/ui/lookLabels';
 import { OwnerMenu } from '../src/ui/OwnerMenu';
 import { PlayField } from '../src/ui/PlayField';
+import { playSettingsOf } from '../src/ui/playSpecs';
 import { useHideNavigationBar } from '../src/ui/useHideNavigationBar';
 
 const TICK_MS = 250;
@@ -87,11 +88,13 @@ export default function PlayScreen() {
   useBlockBackButton();
 
   const router = useRouter();
-  const { settings, debugFlags } = useApp();
+  const play = usePlay();
+  const { debugFlags } = play;
+  // 設定は、U3 の形から今の遊びが読む形にして使う（B7 の仮のつなぎ。NFR10.4。U8 が置きかえる）
+  const settings = useMemo(() => playSettingsOf(play.settings), [play.settings]);
   const [session, setSession] = useState<PlaySession>(() =>
     startSession(Date.now(), settings.idleSeconds, {
       cameraEnabled: CAMERA_ENABLED,
-      lookGraceSeconds: settings.lookGraceSeconds,
       // 「上限なし」は null で渡す（カメラの有無に関わらず適用。FR2.3）
       maxDurationMinutes: settings.playCapMinutes === 'unlimited' ? null : settings.playCapMinutes,
     }),

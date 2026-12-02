@@ -2,11 +2,11 @@
  * 確かめ用の表示（コマ数・カメラの状態）を出すかどうかの、端末内保存（v0.2 ループバック 1）。
  * これまでのビルド時の環境変数（EXPO_PUBLIC_CAMERA_PROBE・EXPO_PUBLIC_FPS_METER）に代わり、
  * ホーム画面の版表示を3秒以内に7回タップする隠し操作でオン・オフを切り替える（src/ui/HiddenDebugToggle.tsx）。
- * 初期値はオフ。遊びの設定（settingsStore.ts）とは別の関心事（開発者向け）なので、別のキーに保存する。
+ * 初期値はオフ。遊びの設定（`src/settings/`）とは別の関心事（開発者向け）なので、別のキーに保存する。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { KeyValueStorage } from './settingsStore';
+import type { KeyValueStorage } from '../settings/keyValueStorage';
 
 export const DEBUG_FLAGS_STORAGE_KEY = 'nekoui.debugFlags.v1';
 

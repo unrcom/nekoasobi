@@ -52,8 +52,12 @@ export type RecordSyncDeps = {
 export type RecordSyncService = RecordSync & {
   /** 保存を読む。何度呼んでも 1 回だけ読む（`saveRecord` などが、先に呼ぶ） */
   init(): Promise<void>;
-  /** 30 秒ごとの送り直しを始める。止める関数を返す */
-  startAutoRetry(): () => void;
+  /**
+   * 30 秒ごとの送り直しを始める。止める関数を返す。
+   * `onTick`（任意）：毎回、送り直し（`retry`）が終わったあとに 1 回呼ぶ（止めたあとは呼ばない。投げても、送り直しは続く）。
+   * U7 が、片付けを止めている間（`cleanupPending`）に、同じ 30 秒の拍で `reread` を呼ぶのに使う（時計を U7 に置かないため。U7 のレビュー R-01 の続き）。
+   */
+  startAutoRetry(onTick?: () => void): () => void;
 };
 
 const STATE_MEMORY = 20;
@@ -367,14 +371,20 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
       emit();
     },
 
-    startAutoRetry() {
+    startAutoRetry(onTick) {
       let stopped = false;
       let cancel: () => void = () => undefined;
       const loop = () => {
         cancel = timer.after(RETRY_INTERVAL_MS, () => {
           if (stopped) return;
           void self.retry().finally(() => {
-            if (!stopped) loop();
+            if (stopped) return;
+            try {
+              onTick?.(); // 拍の知らせ。投げても、送り直しは続ける
+            } catch {
+              // 呼び手の失敗は、ここで止める
+            }
+            if (!stopped) loop(); // 拍の知らせの中で止められたら、次を始めない
           });
         });
       };

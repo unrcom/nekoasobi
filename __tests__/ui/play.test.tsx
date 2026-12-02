@@ -1,16 +1,16 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import React from 'react';
 
 import PlayScreen from '../../app/play';
-import { SETTINGS_STORAGE_KEY } from '../../src/data/settingsStore';
 import * as preyWorld from '../../src/prey/engine/world';
+import { defaults } from '../../src/settings';
 import { specsOfCounts } from '../../src/ui/playSpecs';
 import { clearLatestResult, getLatestResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
+import { TEST_CATALOG } from '../helpers/settingsHarness';
 import { alphaStroke, lineStroke } from '../fixtures/strokes';
 
 jest.mock('expo-router', () => require('../helpers/routerMock'));
@@ -21,8 +21,7 @@ async function advance(ms: number) {
   });
 }
 
-beforeEach(async () => {
-  await AsyncStorage.clear();
+beforeEach(() => {
   resetRouter();
   clearLatestResult();
 });
@@ -43,10 +42,19 @@ describe('S3 遊び画面', () => {
   });
 
   it('puts out as many prey of each kind as the settings say (FR5.1, FR5.2)', async () => {
+    // U3 の設定の形（✓の種類と数）で渡す。✓のない種類は 0 匹として世界に渡る（B7 の仮のつなぎ。`playSettingsOf`）
     const preyCounts = { string: 1, tail: 1, teaser: 1, mouse: 2, bird: 0 };
-    await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ idleSeconds: 30, soundOn: true, background: 'dark', preyCounts }));
+    const base = defaults(TEST_CATALOG);
+    const harness = makeHarness();
+    harness.settings.setRead({
+      status: 'ok',
+      settings: {
+        ...base,
+        preySetups: base.preySetups.map((s) => ({ ...s, selected: (preyCounts as Record<string, number>)[s.kindId] > 0, count: (preyCounts as Record<string, number>)[s.kindId] || 1 })),
+      },
+    });
     const createWorld = jest.spyOn(preyWorld, 'createWorld');
-    await renderWithApp(<PlayScreen />, makeHarness());
+    await renderWithApp(<PlayScreen />, harness);
     expect(createWorld).toHaveBeenLastCalledWith(expect.objectContaining({ specs: specsOfCounts(preyCounts), isTablet: true }));
     const agents = createWorld.mock.results[createWorld.mock.results.length - 1].value.agents as { kind: string }[];
     expect(agents.map((a) => a.kind)).toEqual(['string', 'tail', 'teaser', 'mouse', 'mouse']);

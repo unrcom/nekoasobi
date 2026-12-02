@@ -1,75 +1,52 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fireEvent, render } from '@testing-library/react-native';
+/**
+ * 遊び・案内・結果の画面のテストの助け（B7 の仮のつなぎ。NFR10.4）：新しい provider（`AppStateProvider`）の下に、画面を出す。
+ * 部品は偽物だけ（`createRig`。U3・U6・通信・ページ・AppState・読み上げ・ログ）。本物の保存・通信には触れない。
+ * 今の（v0.2 の）`AppProvider`・`useApp`・`services.pending` は、Step 24 でなくなった。
+ */
+import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import type { Point } from '../../src/domain/alphaGesture';
-import type { NewRecord, PlayRecord } from '../../src/domain/records';
-import type { AuthRepository } from '../../src/data/authRepository';
-import type { NetworkStatus } from '../../src/data/network';
-import { createDebugFlagsStore } from '../../src/data/debugFlagsStore';
-import { PendingQueue } from '../../src/data/pendingQueue';
-import type { RecordRepository } from '../../src/data/recordRepository';
-import { createSettingsStore } from '../../src/data/settingsStore';
-import { AppProvider, useApp, type AppServices } from '../../src/state/AppProvider';
+import { AppStateProvider, useScreen } from '../../src/state/AppStateProvider';
+import { createRig, flush, type TestRig } from './u7/services';
 
-export type Harness = {
-  services: AppServices;
-  auth: jest.Mocked<AuthRepository>;
-  records: jest.Mocked<RecordRepository>;
-  send: jest.Mock<Promise<void>, [string, NewRecord]>;
-  net: { online: boolean };
-};
+export type Harness = TestRig;
 
-export function makeHarness(options: { userId?: string | null; online?: boolean } = {}): Harness {
-  const userId = options.userId === undefined ? 'user-1' : options.userId;
-  const net = { online: options.online ?? true };
-  const auth: jest.Mocked<AuthRepository> = {
-    signUp: jest.fn(),
-    signIn: jest.fn(),
-    signOut: jest.fn(async () => ({ ok: true as const })),
-    getCurrentUserId: jest.fn(async () => userId),
-    onUserChange: jest.fn((_listener: (id: string | null) => void) => () => undefined),
-  };
-  const records: jest.Mocked<RecordRepository> = {
-    save: jest.fn(async (_userId: string, _record: NewRecord) => undefined),
-    list: jest.fn(async (_userId: string): Promise<PlayRecord[]> => []),
-    updateMemo: jest.fn(),
-  };
-  const send = jest.fn(async (_userId: string, _record: NewRecord) => {
-    if (!net.online) throw new TypeError('Network request failed');
-  });
-  const network: NetworkStatus = {
-    isOnline: async () => net.online,
-    subscribe: () => () => undefined,
-  };
-  const services: AppServices = {
-    auth,
-    records,
-    pending: new PendingQueue({ storage: AsyncStorage, send, isOnline: network.isOnline }),
-    settingsStore: createSettingsStore(),
-    debugFlagsStore: createDebugFlagsStore(),
-    network,
-  };
-  return { services, auth, records, send, net };
+/** 設定とアカウントを読み終えてから、画面を出す（アプリでは、振り分けが読み込み中の画面を出している間、画面は開かない） */
+function ReadyGate({ children }: { children: React.ReactNode }) {
+  const { ready } = useScreen();
+  return ready ? <>{children}</> : null;
 }
 
-/** 端末内の設定とアカウントを読み終えてから、画面を出す（アプリの _layout と同じ）。 */
-function ReadyGate({ children }: { children: React.ReactNode }) {
-  const { ready } = useApp();
-  return ready ? <>{children}</> : null;
+/** 偽物だけの部品を作る（`createRig` と同じ。プラットフォームの初めは iOS） */
+export function makeHarness(options: Parameters<typeof createRig>[0] = {}): Harness {
+  return createRig(options);
 }
 
 const METRICS = { frame: { x: 0, y: 0, width: 1024, height: 768 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 
-export async function renderWithApp(ui: React.ReactElement, harness: Harness) {
-  return render(
+/**
+ * provider の下に画面を出し、アカウントを「読めている・anonymous」（ホームに入れる形）にして、起動が済むまで進める。
+ * `view` で、アカウントの状態を変えられる。
+ */
+export async function renderWithApp(ui: React.ReactElement, harness: Harness, options: { view?: Parameters<TestRig['account']['setView']>[0] } = {}) {
+  const rendered = await render(
     <SafeAreaProvider initialMetrics={METRICS}>
-      <AppProvider services={harness.services}>
+      <AppStateProvider
+        services={harness.services}
+        speak={(text) => void harness.spoken.push(text)}
+        appState={{ currentState: 'active', addEventListener: (_type, listener) => harness.appState.addEventListener('change', listener as never) }}
+      >
         <ReadyGate>{ui}</ReadyGate>
-      </AppProvider>
+      </AppStateProvider>
     </SafeAreaProvider>,
   );
+  // 起動の順が終わって、アカウントの知らせの聞き手が付くまで進める。そのあとで、最初の状態を送る
+  await act(async () => flush());
+  await act(async () => harness.account.setView({ readStatus: 'ok', phase: 'anonymous', ...(options.view ?? {}) }));
+  await act(async () => flush());
+  return rendered;
 }
 
 /** 1本の指で軌跡をなぞる（指ごとに identifier を変える）。 */

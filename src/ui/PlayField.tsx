@@ -16,7 +16,8 @@ import { useFrameCallback, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import type { Point, StrokeEnd } from '../domain/alphaGesture';
-import { DEFAULT_SETTINGS, preyCountsKey, totalPrey, type Background, type PreyCounts } from '../data/settingsStore';
+import { countOf, totalOf, type PreyCounts } from '../prey/mix';
+import type { Background } from '../settings';
 import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
 import { drawWorld } from '../prey/engine/drawWorld';
@@ -74,10 +75,18 @@ export function makeMoveGate(watches: boolean, gapMs: number = MOVE_SEND_GAP_MS)
 
 const EMPTY_PICTURE: SkPicture = createPicture(() => undefined);
 
+/** 数を渡されなかったとき（獲物が 0 匹の世界）。遊びの画面は、いつも数を渡す */
+const NO_PREY: PreyCounts = Object.freeze({});
+
+/** 種類ごとの数を、中身で比べるための文字列にする（一覧の順番に数を並べる。同じ数なら同じ文字列） */
+function preyCountsKey(counts: PreyCounts): string {
+  return PREY_KINDS.map((kind) => countOf(counts, kind.id)).join(',');
+}
+
 export function PlayField({
   background,
   soundOn,
-  preyCounts = DEFAULT_SETTINGS.preyCounts,
+  preyCounts = NO_PREY,
   onStrokeEnd,
   onActiveCountChange,
   onHit,
@@ -109,7 +118,7 @@ export function PlayField({
   const countsKey = preyCountsKey(preyCounts);
   const countsRef = useRef(preyCounts);
   countsRef.current = preyCounts;
-  const preyTotal = totalPrey(preyCounts);
+  const preyTotal = totalOf(preyCounts);
   const sizeAtStart = useRef({ width, height, isTablet });
   useEffect(() => {
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;

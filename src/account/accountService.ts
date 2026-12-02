@@ -158,7 +158,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
    *   画面と、記録の持ち主の知らせだけ gone（`effective()`。R-06）
    * 出る所は `endCleanup()` だけ。
    */
-  let cleanup: { kind: 'unreadable' } | { kind: 'held'; goneReason: GoneReason | undefined } | undefined;
+  let cleanup: { kind: 'unreadable' | 'held'; goneReason: GoneReason | undefined } | undefined; // gone の理由は、どちらの値にも持たせる（メモリが保存の中身に置きかわっても残る。R-16）
   let email: string | undefined;
   /** この起動の印。メモに入れる（書いた起動と今の起動が違えば、前の起動で閉じたメモ。BR6.9・BR10.2） */
   let launchId = ids.uuid();
@@ -486,7 +486,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     const reason: GoneReason = prev.phase === 'linked' ? 'other_device' : 'inactive';
     if (!canWrite()) {
       // 状態を読めない起動：何も書かず、何も消さない。メモリだけ gone にして、片付けは次の機会に回す（`cleanupPending`）
-      cleanup = { kind: 'unreadable' };
+      cleanup = { kind: 'unreadable', goneReason: reason };
       await commit((cur) => ({ ...cur, phase: 'gone', goneReason: reason, userId: undefined, linkedProvider: undefined, retryAfter: undefined }));
       log.emitOnce('cleanup_pending', 'gone');
       return;
@@ -875,6 +875,57 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     },
   };
 
+  /** `reread` の 1 回分（`self.reread` が 1 本にまとめて呼ぶ。R-15）。読むだけで書かない（C-A2）。結果は知らせで返る。ok のあとの確かめは、U6 が別に続ける */
+  const rereadOnce = async (): Promise<void> => {
+    const before = cleanup; // 読む前の片付けの状態（止めている間は、読み直しでも、止めを消さない。出口は `endCleanup()` だけ。R-10）
+    const goneBefore = st(); // 読み直すと、メモリの状態が、保存の中身に置きかわる。片付けの途中なら、gone を保つ
+    if (before) {
+      // 片付けの途中から始める形：**読む前に止めを置く**（読んでメモリが保存の中身に置きかわってから、止めを置くまでの数 tick も、画面と持ち主は gone。R-16）。
+      // gone の理由は、前の値（なければ、読む前のメモリ）を保つ。読めなかったら、下で元に戻す
+      cleanup = { kind: 'held', goneReason: before.goneReason ?? goneBefore.goneReason };
+    }
+    const read = await slot.load();
+    loadState = read.status === 'ok' ? 'ok' : read.status === 'corrupt' ? 'corrupt' : 'failed';
+    // 読んだあとの片付けの状態（`before` ではなく、今を見る）：読みを待つ間に「アカウントがない」を受けて片付けが始まる形（`enterGone` が `unreadable` を置く）は、ここで初めて見える（R-16）
+    const cur = cleanup;
+    if (cur && read.status === 'ok') {
+      // 読めた：メモリは保存の中身（anonymous など）になった。**すぐ止めを置く**（メモを決める通信を待つ間も、画面と持ち主は gone のまま。R-13）。
+      // gone の理由は、`cleanup` の値が持っている（`unreadable` も `held` も持つ。メモリが保存の中身に置きかわっても残る）
+      const goneReason = cur.goneReason ?? goneBefore.goneReason;
+      cleanup = { kind: 'held', goneReason };
+      // 決めてよいメモ（まとめ・消す）があれば、BR8.3 より先に、メモで決める（BR6.9。C-A5。R-02）
+      const decided = await decideNote();
+      if (decided === 'decided') {
+        endCleanup(); // メモの道が、記録・ログイン・状態まで片付けた
+        publish();
+        return;
+      }
+      if (decided === 'unknown') {
+        publish(); // 確かめられない（通信がない）：書かずに止める。止めのまま（画面と持ち主の知らせは gone）。次の reread で、また照らす
+        return;
+      }
+      // メモがない（または、メモのアカウントがまだある）：BR8.3 の順で全部行う（記録を捨てる → gone を書く → ログインを消す）
+      const stored = st();
+      if (!mayMoveTo('gone')) {
+        publish(); // 表にない移り方：何も消さずに止める（BR1.2）。止めのまま（次の reread で、また照らす）
+        return;
+      }
+      await records.discardExcept(stored.unverifiedNote?.fromUserId, 'account_gone');
+      endCleanup();
+      await commit(() => ({ ...stored, phase: 'gone', goneReason, userId: undefined, linkedProvider: undefined, retryAfter: undefined }));
+      email = undefined;
+      await clearLogin('gone');
+      return;
+    }
+    // まだ読めない（または、片付けの途中でない）：片付けの途中のまま。読む前に置いた止めは、元に戻す（`unreadable` は `unreadable` に。`held` はそのまま）。
+    // 止めている間は、メモリが保存の中身のまま（読めなかったので書きかわっていない）。書かない
+    if (before) cleanup = before;
+    if (before && before.kind === 'unreadable') await commit(() => goneBefore);
+    publish();
+    if (read.status === 'ok') void track(reconcile('open'));
+  };
+  let rereadRunning: Promise<void> | undefined;
+
   const self: AccountCore = {
     state: view,
 
@@ -885,45 +936,14 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       };
     },
 
-    async reread() {
-      // 読むだけで書かない（C-A2）。1 回の呼び出しで 1 回読む。結果は知らせで返る。ok のあとの確かめは、U6 が別に続ける
-      const wasCleanup = cleanup !== undefined;
-      const wasHeld = cleanup?.kind === 'held' ? cleanup : undefined; // 止めている間は、読み直しでも、止めを消さない（出口は `endCleanup()` だけ。R-10）
-      const goneBefore = st(); // 読み直すと、メモリの状態が、保存の中身に置きかわる。片付けの途中なら、gone を保つ
-      const read = await slot.load();
-      loadState = read.status === 'ok' ? 'ok' : read.status === 'corrupt' ? 'corrupt' : 'failed';
-      if (wasCleanup && read.status === 'ok') {
-        // 読めた：決めてよいメモ（まとめ・消す）があれば、BR8.3 より先に、メモで決める（BR6.9。C-A5。R-02）
-        const decided = await decideNote();
-        if (decided === 'decided') {
-          endCleanup(); // メモの道が、記録・ログイン・状態まで片付けた
-          publish();
-          return;
-        }
-        if (decided === 'unknown') {
-          // 確かめられない（通信がない）：書かずに止める。画面と持ち主の知らせは gone のまま（`effective()`）。次の reread で、また照らす。gone の理由は、前の止めのものを保つ
-          cleanup = { kind: 'held', goneReason: wasHeld ? wasHeld.goneReason : goneBefore.goneReason };
-          publish();
-          return;
-        }
-        // メモがない（または、メモのアカウントがまだある）：BR8.3 の順で全部行う（記録を捨てる → gone を書く → ログインを消す）
-        const stored = st();
-        if (!mayMoveTo('gone')) {
-          publish(); // 表にない移り方：何も消さずに止める（BR1.2）。片付けの途中は、そのまま（次の reread で、また照らす）
-          return;
-        }
-        await records.discardExcept(stored.unverifiedNote?.fromUserId, 'account_gone');
-        const reason = wasHeld ? wasHeld.goneReason : goneBefore.goneReason;
-        endCleanup();
-        await commit(() => ({ ...stored, phase: 'gone', goneReason: reason, userId: undefined, linkedProvider: undefined, retryAfter: undefined }));
-        email = undefined;
-        await clearLogin('gone');
-        return;
-      }
-      // まだ読めない（または、片付けの途中でない）：片付けの途中のまま。止めている間は、メモリが保存の中身のまま（読めなかったので書きかわっていない）。書かない
-      if (wasCleanup && !wasHeld) await commit(() => goneBefore);
-      publish();
-      if (read.status === 'ok') void track(reconcile('open'));
+    reread() {
+      // 1 本にまとめる（R-15）：走っている間の 2 回目は、同じ約束（promise）を返す（2 つの読みが、たがいの `goneBefore` を取りちがえない）
+      if (rereadRunning) return rereadRunning;
+      const run = rereadOnce().finally(() => {
+        rereadRunning = undefined;
+      });
+      rereadRunning = run;
+      return run;
     },
 
     availableProviders: () => (deps.platform === 'ios' ? ['apple', 'google'] : ['google']),
@@ -965,6 +985,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       await padded.whenMarksSettled(); // 印の書き込みが、裏で続いていることがある。終わってから見る（「保存できていない」を、書き込み中と取りちがえない）
       if (!padded.health().some((m) => m.key === KIND_KEYS[kind])) return { ok: false, reason: 'not_marked' };
       if (running) return { ok: false, reason: 'failed' }; // 操作が走っている間は、保存の印に触れない
+      if (isHeld()) return { ok: false, reason: 'failed' }; // 待っている間に、止めが置かれた（読めない起動で、reread が読めた）：もう一度、止めを見る（R-17）
       try {
         if (kind === 'records') {
           const result = await records.acknowledgeLoss();
@@ -984,6 +1005,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
         }
         if (kind === 'state') {
           // 途中の操作のメモと、確かめられないメモを失う：状態を空から始め、セッションがあれば Auth から作る。`cleanupPending` も終わる
+          if (isHeld()) return { ok: false, reason: 'failed' }; // 状態を捨てる直前にも、止めを見る（R-17）
           const { result: reset } = await writeState({ kind: 'recover' });
           if (reset.status !== 'ok') return { ok: false, reason: 'failed' }; // 印が残る。`readStatus` は `unreadable` のまま
           loadState = 'ok';
@@ -1001,6 +1023,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
           const ack = await padded.acknowledge(SESSION_KEY);
           if (ack.status !== 'ok') return { ok: false, reason: 'failed' };
         }
+        if (isHeld()) return { ok: false, reason: 'failed' }; // ログインを消す**直前**に、もう一度、止めを見る（印を外す間に、止めが置かれた形。R-17）
         const cleared = await sessionStorage.allowClear(() => sessionStorage.clear('acknowledged'));
         if (!cleared.ok) return { ok: false, reason: 'failed' }; // 保存した印は、外れていない
         await padded.acknowledge(SESSION_KEY); // 取り除きが外している。残っていれば外す（外せなくても、ログインは消えている）

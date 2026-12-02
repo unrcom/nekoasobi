@@ -1,186 +1,365 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+/**
+ * S2 ホーム（`src/screens/HomeScreen.tsx`。Step 20）：UT-28（4 つの入口・獲物の要約・帯・版・確かめ用の表示・2 列・ログアウトなし）と、
+ * CT-07 の画面の側（確かめ用の表示の「ログインの復元」の 1 行）。偽物の U6・U3・通信だけで、本物の provider・controller を動かす。
+ * 要約の文を作る純粋な関数（`homeTexts.ts`）も、ここで確かめる。
+ */
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
+import { AccessibilityInfo, Dimensions } from 'react-native';
 
-import HomeScreen from '../../app/index';
-import { createDebugFlagsStore } from '../../src/data/debugFlagsStore';
-import { MAX_RETRY_FAILURES, PENDING_STORAGE_KEY, type PendingEntry } from '../../src/data/pendingQueue';
-import { createSettingsStore } from '../../src/data/settingsStore';
-import { makeHarness, renderWithApp } from '../helpers/appHarness';
+import type { PendingStatus } from '../../src/account/recordSyncTypes';
+import { defaults } from '../../src/settings';
+import type { DeviceSettings } from '../../src/settings';
+import { HOME_TEXT, loginRestoreLine, preySummaryLine, selectedPreyNames } from '../../src/shell/homeTexts';
+import { HomeScreen } from '../../src/screens/HomeScreen';
+import { AppStateProvider } from '../../src/state/AppStateProvider';
+import { PENDING_BLOCKED_TEXT, RETRY_ERROR_TEXT } from '../../src/ui/PendingBanner';
+import { SAVE_STATUS_TEXT } from '../../src/ui/SaveStatus';
+import { PREY_KINDS } from '../../src/prey/kinds';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
+import { TEST_CATALOG } from '../helpers/settingsHarness';
+import { createRig, flush, type TestRig } from '../helpers/u7/services';
 
 jest.mock('expo-router', () => require('../helpers/routerMock'));
 
-function pendingEntry(clientId: string, failures: number): PendingEntry {
-  return { clientId, userId: 'user-1', playedAt: '2026-11-03T11:15:00.000Z', durationMs: 300_000, failures };
+const VERSION = 'v0.3.0 (13)';
+
+beforeEach(() => resetRouter());
+
+/** 「✓」の獲物の id を決めた設定（それ以外は ✓ なし） */
+function withSelected(ids: string[]): DeviceSettings {
+  const base = defaults(TEST_CATALOG);
+  return { ...base, preySetups: base.preySetups.map((s) => ({ ...s, selected: ids.includes(s.kindId) })) };
 }
 
-async function storePending(entries: PendingEntry[]) {
-  await AsyncStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(entries));
+type MountOptions = {
+  view?: Parameters<TestRig['account']['setView']>[0];
+  pending?: PendingStatus;
+  settings?: DeviceSettings;
+  /** M32 の印を立てる（設定の一部を読めなかった） */
+  repaired?: boolean;
+  debugOn?: boolean;
+};
+
+async function mount(rig: TestRig, options: MountOptions = {}) {
+  if (options.settings || options.repaired) {
+    rig.settings.setRead({
+      status: options.repaired ? 'repaired' : 'ok',
+      notice: options.repaired === true,
+      settings: options.settings ?? defaults(TEST_CATALOG),
+    });
+  }
+  if (options.debugOn) rig.flags.loaded = { cameraDebugOn: true };
+  if (options.pending) rig.records.setStatus(options.pending);
+  const rendered = await render(
+    <AppStateProvider
+      services={rig.services}
+      speak={(t) => void rig.spoken.push(t)}
+      appState={{ currentState: 'active', addEventListener: (_t, l) => rig.appState.addEventListener('change', l as never) }}
+    >
+      <HomeScreen focusHandleOf={() => 3} versionLabel={VERSION} />
+    </AppStateProvider>,
+  );
+  await act(async () => undefined);
+  await act(async () => rig.account.setView({ readStatus: 'ok', phase: 'anonymous', ...(options.view ?? {}) }));
+  await flush();
+  return rendered;
 }
 
-beforeEach(async () => {
-  await AsyncStorage.clear();
-  resetRouter();
-  jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+const label = (id: string) => screen.getByTestId(id).props.accessibilityLabel as string;
+
+describe('UT-28: S2 の表示（FR11.1・FR8.7）', () => {
+  it('見出し「ホーム」・アプリ名・4 つの入口（遊ぶ・獲物・記録・設定）・要約・版が出る。入口は決めた住所へ', async () => {
+    const rig = createRig();
+    await mount(rig, { settings: withSelected(['string', 'mouse', 'kedama']) });
+    expect(screen.getByRole('header', { name: 'ホーム' })).toBeTruthy();
+    expect(screen.getByTestId('home-app-name')).toHaveTextContent('ネコあそび');
+    expect(screen.getByRole('button', { name: HOME_TEXT.play })).toBeTruthy();
+    expect(screen.getByRole('button', { name: HOME_TEXT.prey })).toBeTruthy();
+    expect(screen.getByRole('button', { name: HOME_TEXT.records })).toBeTruthy();
+    expect(screen.getByRole('button', { name: HOME_TEXT.settings })).toBeTruthy();
+    expect(screen.getByTestId('home-prey-summary')).toHaveTextContent('選んでいる獲物：紐・ネズミ・けだま（3 種類）');
+    expect(label('home-version')).toBe(VERSION);
+
+    await fireEvent.press(screen.getByTestId('home-play'));
+    await fireEvent.press(screen.getByTestId('home-prey'));
+    await fireEvent.press(screen.getByTestId('home-records'));
+    await fireEvent.press(screen.getByTestId('home-settings'));
+    expect(mockRouter.push.mock.calls.map((c) => c[0])).toEqual(['/guide', '/prey', '/records', '/settings']);
+  });
+
+  it('「ログアウト」と遊びの設定（秒・音・背景）は、置かない（FR8.7）', async () => {
+    const rig = createRig();
+    await mount(rig);
+    expect(screen.queryByText(/ログアウト/)).toBeNull();
+    expect(screen.queryByTestId('home-logout-button')).toBeNull();
+    expect(screen.queryByTestId('settings-sound-switch')).toBeNull();
+    expect(screen.queryByText(/いなくなってから|音|背景/)).toBeNull();
+  });
+
+  it('見出しにフォーカスを移す（初めのフォーカス）', async () => {
+    const focus = jest.spyOn(AccessibilityInfo, 'setAccessibilityFocus').mockImplementation(() => undefined);
+    const rig = createRig();
+    await mount(rig);
+    expect(focus).toHaveBeenCalledWith(3);
+    focus.mockRestore();
+  });
+
+  it.each([
+    [['string'], '選んでいる獲物：紐（1 種類）'],
+    [['string', 'mouse', 'kedama'], '選んでいる獲物：紐・ネズミ・けだま（3 種類）'],
+    [['string', 'tail', 'teaser', 'mouse'], '選んでいる獲物：紐・しっぽ ほか 2 種類（4 種類）'],
+    [TEST_CATALOG.map((k) => k.id), '選んでいる獲物：紐・しっぽ ほか 5 種類（7 種類）'],
+  ])('要約の書き方：%j', async (ids, expected) => {
+    const rig = createRig();
+    await mount(rig, { settings: withSelected(ids) });
+    expect(screen.getByTestId('home-prey-summary')).toHaveTextContent(expected);
+  });
+
+  it('M32：S7・S8・S9 に印が残っている間は、要約の下に「設定を読めませんでした」。要約はそのまま出す。印がなければ出ない', async () => {
+    const rig = createRig();
+    await mount(rig, { repaired: true });
+    expect(screen.getByTestId('home-settings-unreadable')).toHaveTextContent('設定を読めませんでした');
+    expect(screen.getByTestId('home-prey-summary')).toBeTruthy();
+  });
+
+  it('M32 の印がなければ、「設定を読めませんでした」は出ない', async () => {
+    const rig = createRig();
+    await mount(rig, { settings: withSelected(['string']) });
+    expect(screen.getByTestId('home-prey-summary')).toBeTruthy();
+    expect(screen.queryByTestId('home-settings-unreadable')).toBeNull();
+  });
 });
 
-afterEach(() => jest.restoreAllMocks());
-
-describe('S2 ホーム', () => {
-  it('shows the heading and the main actions (NFR6)', async () => {
-    await renderWithApp(<HomeScreen />, makeHarness());
-    expect(screen.getByRole('header', { name: 'ホーム' })).toBeOnTheScreen();
-    await fireEvent.press(screen.getByTestId('home-play-button'));
-    expect(mockRouter.push).toHaveBeenCalledWith('/guide');
-    expect(screen.queryByTestId('home-unsent-banner')).toBeNull();
+describe('UT-28: S2 の送れていない記録の帯（FR8.10。WF4 の 5・6）', () => {
+  it('pending で記録が 1 件以上なら帯が出る（保存待ち・再試行）。0 件なら出ない', async () => {
+    const withRecords = createRig();
+    await mount(withRecords, { view: { phase: 'pending' }, pending: { count: 2, hasFailed: false, blocked: false } });
+    expect(screen.getByTestId('home-pending')).toBeTruthy();
+    expect(screen.getByTestId('home-pending-status')).toHaveTextContent(SAVE_STATUS_TEXT.pending);
+    expect(screen.getByRole('button', { name: '再試行' })).toBeTruthy();
   });
 
-  it('shows the app version in a corner, so a person can tell which build is installed', async () => {
-    await renderWithApp(<HomeScreen />, makeHarness());
-    expect(screen.getByTestId('home-version')).toHaveTextContent(/^v/);
+  it('UT-15: （S2 の側）件数にあって一覧に出ない記録（確かめられないメモ）があっても、帯は hasFailed か pending の決めのまま：anonymous で失敗なしなら出ない・pending なら出る', async () => {
+    const quiet = createRig();
+    const first = await mount(quiet, { view: { phase: 'anonymous' }, pending: { count: 3, hasFailed: false, blocked: false } });
+    expect(screen.queryByTestId('home-pending')).toBeNull();
+    await first.unmount();
+    const waiting = createRig();
+    await mount(waiting, { view: { phase: 'pending' }, pending: { count: 3, hasFailed: false, blocked: false } });
+    expect(screen.getByTestId('home-pending')).toBeTruthy();
   });
 
-  it('hides the camera-probe entry point in distributed builds, and shows it only when the debug overlay is on (ループバック1 / TestFlight 配布前の整理)', async () => {
-    await renderWithApp(<HomeScreen />, makeHarness());
-    // 既定（配る版）では隠れている
-    expect(screen.queryByTestId('home-camera-probe-button')).toBeNull();
-
-    // 版表示を7回タップして確かめ用の表示をオンにすると出る
-    const version = screen.getByTestId('home-version');
-    for (let i = 0; i < 7; i += 1) await fireEvent.press(version);
-    await fireEvent.press(await screen.findByTestId('home-camera-probe-button'));
-    expect(mockRouter.push).toHaveBeenCalledWith('/camera-probe');
+  it('pending で記録が 0 件なら、帯は出ない。anonymous で失敗もなければ出ない', async () => {
+    const none = createRig();
+    await mount(none, { view: { phase: 'pending' }, pending: { count: 0, hasFailed: false, blocked: false } });
+    expect(screen.queryByTestId('home-pending')).toBeNull();
   });
 
-  it('toggles the debug overlay flag after 7 taps on the version label within 3 seconds, and persists it (ループバック1)', async () => {
-    await renderWithApp(<HomeScreen />, makeHarness());
-    const version = screen.getByTestId('home-version');
-    for (let i = 0; i < 7; i += 1) await fireEvent.press(version);
-
-    await waitFor(async () => expect((await createDebugFlagsStore().load()).cameraDebugOn).toBe(true));
-
-    // もう7回タップすると、オフに戻る
-    for (let i = 0; i < 7; i += 1) await fireEvent.press(version);
-    await waitFor(async () => expect((await createDebugFlagsStore().load()).cameraDebugOn).toBe(false));
+  it('anonymous で、記録が端末にあっても、失敗がなければ帯は出ない', async () => {
+    const rig = createRig();
+    await mount(rig, { view: { phase: 'anonymous' }, pending: { count: 3, hasFailed: false, blocked: false } });
+    expect(screen.queryByTestId('home-pending')).toBeNull();
   });
 
-  it('saves seconds, sound and background as soon as they change (FR4.2, FR2.6)', async () => {
-    await renderWithApp(<HomeScreen />, makeHarness());
-    expect(screen.getByTestId('settings-idle-30')).toHaveProp('accessibilityState', { checked: true });
-
-    await fireEvent.press(screen.getByTestId('settings-idle-120'));
-    await fireEvent(screen.getByTestId('settings-sound-switch'), 'valueChange', false);
-    await fireEvent.press(screen.getByTestId('settings-background-light'));
-
-    await waitFor(async () =>
-      expect(await createSettingsStore().load()).toEqual({
-        idleSeconds: 120,
-        soundOn: false,
-        background: 'light',
-        preyCounts: { string: 1, tail: 1, teaser: 1, mouse: 1, bird: 1, ball: 0, kedama: 0 },
-        lookGraceSeconds: 60,
-        boredSeconds: 10,
-        playCapMinutes: 5,
-      }),
-    );
-    expect(screen.getByTestId('settings-idle-120')).toHaveProp('accessibilityState', { checked: true });
-    expect(screen.getByText('オフ')).toBeOnTheScreen();
+  it('送り直しが続けて失敗している記録（hasFailed）があれば、帯が出る。blocked が真なら M55 が足される', async () => {
+    const rig = createRig();
+    await mount(rig, { view: { phase: 'linked' }, pending: { count: 1, hasFailed: true, blocked: true } });
+    expect(label('home-pending-status')).toBe(SAVE_STATUS_TEXT.failed);
+    expect(screen.getByTestId('home-pending-blocked')).toHaveTextContent(PENDING_BLOCKED_TEXT);
   });
 
-  it('lets the owner choose the number of each kind from 0, with a total of 1 to 50, and saves it (FR5.1, FR5.3)', async () => {
-    await renderWithApp(<HomeScreen />, makeHarness());
-    expect(screen.getByTestId('settings-prey-total')).toHaveTextContent('獲物の数（合計 5匹、50匹まで）');
-    for (const label of ['紐', 'しっぽ', 'じゃらし', 'ネズミ', '小鳥']) expect(screen.getByText(label)).toBeOnTheScreen();
-    expect(screen.getByTestId('settings-prey-bird-count')).toHaveTextContent('1匹');
-
-    await fireEvent.press(screen.getByTestId('settings-prey-bird-minus'));
-    expect(screen.getByTestId('settings-prey-bird-count')).toHaveTextContent('0匹');
-    // 0 匹からは減らせない
-    expect(screen.getByTestId('settings-prey-bird-minus')).toHaveProp('accessibilityState', { disabled: true });
-    expect(screen.getByTestId('settings-prey-bird-minus')).toHaveProp('accessibilityHint', '小鳥は0匹です');
-    await fireEvent.press(screen.getByTestId('settings-prey-mouse-plus'));
-
-    await waitFor(async () =>
-      expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 1, tail: 1, teaser: 1, mouse: 2, bird: 0, ball: 0, kedama: 0 }),
-    );
-    expect(screen.getByTestId('settings-prey-total')).toHaveTextContent('獲物の数（合計 5匹、50匹まで）');
+  it('知らせで、帯が出て、消える（通信が戻って送れたとき）', async () => {
+    const rig = createRig();
+    await mount(rig, { view: { phase: 'anonymous' } });
+    expect(screen.queryByTestId('home-pending')).toBeNull();
+    await act(async () => rig.records.emit({ status: { count: 1, hasFailed: true, blocked: false } }));
+    expect(screen.getByTestId('home-pending')).toBeTruthy();
+    await act(async () => rig.records.emit({ status: { count: 0, hasFailed: false, blocked: false } }));
+    expect(screen.queryByTestId('home-pending')).toBeNull();
   });
 
-  it('chooses a test set at once, and cannot go above 50 in total (FR5.1, FR5.2)', async () => {
-    await renderWithApp(<HomeScreen />, makeHarness());
-    expect(screen.getByTestId('settings-prey-preset-v0')).toHaveProp('accessibilityState', { checked: false });
-
-    await fireEvent.press(screen.getByTestId('settings-prey-preset-v0'));
-    expect(screen.getByTestId('settings-prey-preset-v0')).toHaveProp('accessibilityState', { checked: true });
-    expect(screen.getByTestId('settings-prey-bird-count')).toHaveTextContent('0匹');
-    expect(screen.getByTestId('settings-prey-total')).toHaveTextContent(/合計 4匹/);
-
-    await fireEvent.press(screen.getByTestId('settings-prey-preset-each10'));
-    await waitFor(async () =>
-      expect((await createSettingsStore().load()).preyCounts).toEqual({ string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10, ball: 0, kedama: 0 }),
-    );
-    expect(screen.getByTestId('settings-prey-total')).toHaveTextContent(/合計 50匹/);
-    for (const kind of ['string', 'tail', 'teaser', 'mouse', 'bird']) {
-      expect(screen.getByTestId(`settings-prey-${kind}-plus`)).toHaveProp('accessibilityState', { disabled: true });
-      expect(screen.getByTestId(`settings-prey-${kind}-plus`)).toHaveProp('accessibilityHint', '合計は50匹までです');
-    }
-    expect(screen.getByTestId('settings-prey-preset-v0')).toHaveProp('accessibilityState', { checked: false });
+  it('「再試行」：続けて押しても頼みは 1 回。送れなかったときは「送れませんでした。通信状態を確認してください」', async () => {
+    const rig = createRig();
+    await mount(rig, { view: { phase: 'linked' }, pending: { count: 1, hasFailed: true, blocked: false } });
+    await act(async () => rig.records.emit({ status: { count: 1, hasFailed: true, blocked: false } }));
+    // 1 回目の頼みを止めておく。止めている間の 2 度目の押しは、頼みにならない
+    let release: () => void = () => undefined;
+    let calls = 0;
+    rig.services.records.retry = () => {
+      calls += 1;
+      return new Promise<void>((resolve) => (release = resolve));
+    };
+    await fireEvent.press(screen.getByTestId('home-pending-retry'));
+    await fireEvent.press(screen.getByTestId('home-pending-retry'));
+    await flush();
+    expect(calls).toBe(1);
+    expect(label('home-pending-status')).toBe(SAVE_STATUS_TEXT.retrying);
+    await act(async () => release());
+    await flush();
+    expect(screen.getByTestId('home-pending-error')).toHaveTextContent(`!${RETRY_ERROR_TEXT}`);
+    const before = rig.records.counts.retry;
+    rig.services.records.retry = async () => void (rig.records.counts.retry += 1);
+    // 終わったあとは、もう一度押せる
+    await fireEvent.press(screen.getByTestId('home-pending-retry'));
+    await flush();
+    expect(rig.records.counts.retry - before).toBe(1);
   });
 
-  it('shows the unsent-records banner and clears it after a successful retry (FR7.3, FR7.4)', async () => {
-    await storePending([pendingEntry('c1', MAX_RETRY_FAILURES)]);
-    const h = makeHarness();
-    // ホームを開いたときの自動の送り直しは失敗させ、「再試行」で送れるようにする
-    h.send.mockRejectedValueOnce(new Error('server error'));
-    await renderWithApp(<HomeScreen />, h);
+  describe('送れたとき（時計は偽物）', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
 
-    expect(await screen.findByText('保存できていない記録があります')).toBeOnTheScreen();
-    await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
-    await fireEvent.press(screen.getByTestId('home-retry-button'));
+    it('「記録しました」を出し、3 秒たつと消える。画面を離れたあとは、時計が残らない', async () => {
+      const rig = createRig();
+      await mount(rig, { view: { phase: 'linked' }, pending: { count: 1, hasFailed: true, blocked: false } });
+      rig.services.records.retry = async () => {
+        rig.records.setStatus({ count: 0, hasFailed: false, blocked: false });
+        rig.records.emit({ status: { count: 0, hasFailed: false, blocked: false } });
+      };
+      await act(async () => rig.records.emit({ status: { count: 1, hasFailed: true, blocked: false } }));
+      await fireEvent.press(screen.getByTestId('home-pending-retry'));
+      await flush();
+      expect(screen.getByTestId('home-pending-success')).toHaveTextContent(SAVE_STATUS_TEXT.saved);
+      await act(async () => void jest.advanceTimersByTime(2999));
+      expect(screen.getByTestId('home-pending-success')).toBeTruthy();
+      await act(async () => void jest.advanceTimersByTime(1));
+      expect(screen.queryByTestId('home-pending')).toBeNull();
+    });
 
-    expect(h.send).toHaveBeenCalledTimes(2);
-    expect(h.send).toHaveBeenLastCalledWith('user-1', expect.objectContaining({ clientId: 'c1' }));
-    expect(await screen.findByText('記録しました')).toBeOnTheScreen();
-    expect(screen.queryByText('保存できていない記録があります')).toBeNull();
+    it('送れたあと、画面を離れると、時計は止まる（残らない）', async () => {
+      const rig = createRig();
+      const view = await mount(rig, { view: { phase: 'linked' }, pending: { count: 1, hasFailed: true, blocked: false } });
+      rig.services.records.retry = async () => {
+        rig.records.setStatus({ count: 0, hasFailed: false, blocked: false });
+        rig.records.emit({ status: { count: 0, hasFailed: false, blocked: false } });
+      };
+      await act(async () => rig.records.emit({ status: { count: 1, hasFailed: true, blocked: false } }));
+      const set = jest.spyOn(global, 'setTimeout');
+      const clear = jest.spyOn(global, 'clearTimeout');
+      await fireEvent.press(screen.getByTestId('home-pending-retry'));
+      await flush();
+      // 送れた文を消す 3 秒の時計が 1 つ置かれる
+      const index = set.mock.calls.findIndex((call) => call[1] === 3000);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const id = set.mock.results[index]?.value;
+      expect(clear).not.toHaveBeenCalledWith(id);
+      await view.unmount();
+      expect(clear).toHaveBeenCalledWith(id);
+      set.mockRestore();
+      clear.mockRestore();
+    });
   });
 
-  it('keeps the banner and explains a failed retry in words', async () => {
-    await storePending([pendingEntry('c1', MAX_RETRY_FAILURES)]);
-    const h = makeHarness({ online: false });
-    await renderWithApp(<HomeScreen />, h);
+  it('アカウントがない（pending）間は、再試行が通っても、まだ端末にある記録を「記録しました」にしない', async () => {
+    const rig = createRig();
+    await mount(rig, { view: { phase: 'pending' }, pending: { count: 2, hasFailed: false, blocked: false } });
+    await act(async () => rig.records.emit({ status: { count: 2, hasFailed: false, blocked: false } }));
+    await fireEvent.press(screen.getByTestId('home-pending-retry'));
+    await flush();
+    expect(screen.queryByTestId('home-pending-success')).toBeNull();
+    expect(screen.getByTestId('home-pending-status')).toHaveTextContent(SAVE_STATUS_TEXT.pending);
+  });
+});
 
-    await fireEvent.press(await screen.findByTestId('home-retry-button'));
-    expect(await screen.findByText('送れませんでした。通信状態を確認してください')).toBeOnTheScreen();
-    expect(screen.getByText('保存できていない記録があります')).toBeOnTheScreen();
+describe('UT-28: S2 の確かめ用の表示（FR11.5・FR12.3）', () => {
+  it('オフのときは、確かめの入口も「ログインの復元」の行もない', async () => {
+    const rig = createRig();
+    rig.account.setLoginRestore('decrypted');
+    await mount(rig);
+    expect(screen.queryByTestId('home-camera-probe')).toBeNull();
+    expect(screen.queryByTestId('home-login-restore')).toBeNull();
   });
 
-  it('logs out without asking when nothing is waiting to be sent (FR1.3)', async () => {
-    const h = makeHarness();
-    await renderWithApp(<HomeScreen />, h);
-    await fireEvent.press(screen.getByTestId('home-logout-button'));
-    expect(screen.queryByText('ログアウトしますか？')).toBeNull();
-    expect(h.auth.signOut).toHaveBeenCalled();
-    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  it('版を 7 回たたくと、オンになる（保存を 1 回頼む）。入口が出て、押すと確かめの住所へ。もう 7 回でオフに戻る', async () => {
+    const rig = createRig();
+    await mount(rig);
+    for (let i = 0; i < 7; i += 1) await fireEvent.press(screen.getByTestId('home-version'));
+    await flush();
+    expect(rig.flags.saved).toEqual([{ cameraDebugOn: true }]);
+    await fireEvent.press(screen.getByTestId('home-camera-probe'));
+    expect(mockRouter.push).toHaveBeenLastCalledWith('/camera-probe');
+    for (let i = 0; i < 7; i += 1) await fireEvent.press(screen.getByTestId('home-version'));
+    await flush();
+    expect(rig.flags.saved).toEqual([{ cameraDebugOn: true }, { cameraDebugOn: false }]);
+    expect(screen.queryByTestId('home-camera-probe')).toBeNull();
   });
 
-  it('asks before deleting unsent records; cancel keeps them, confirm deletes them (FR1.3)', async () => {
-    await storePending([pendingEntry('c1', 0), pendingEntry('c2', 1)]);
-    const h = makeHarness({ online: false });
-    await renderWithApp(<HomeScreen />, h);
+  it('6 回では切りかわらない', async () => {
+    const rig = createRig();
+    await mount(rig);
+    for (let i = 0; i < 6; i += 1) await fireEvent.press(screen.getByTestId('home-version'));
+    await flush();
+    expect(rig.flags.saved).toEqual([]);
+  });
+});
 
-    await fireEvent.press(screen.getByTestId('home-logout-button'));
-    expect(await screen.findByText('ログアウトしますか？')).toBeOnTheScreen();
-    expect(screen.getByText(/送れていない記録が 2 件あります/)).toBeOnTheScreen();
+describe('UT-28: S2 の広さ（NFR7.3）', () => {
+  const original = Dimensions.get('window');
+  afterEach(async () => {
+    await act(async () => Dimensions.set({ window: original }));
+  });
+  const sized = async (width: number, height: number) => {
+    await act(async () => Dimensions.set({ window: { ...original, width, height } }));
+  };
 
-    await fireEvent.press(screen.getByTestId('logout-confirm-cancel'));
-    expect(h.auth.signOut).not.toHaveBeenCalled();
-    expect(await h.services.pending.count('user-1')).toBe(2);
+  it('タブレットの横向きは 2 列（左：遊ぶ・獲物・要約。右：記録・設定）。縦向き・スマートフォンは 1 列', async () => {
+    await sized(1024, 768);
+    const rig = createRig();
+    const wide = await mount(rig);
+    expect(screen.getByTestId('home-columns')).toBeTruthy();
+    expect(screen.queryByTestId('home-column')).toBeNull();
+    await wide.unmount();
 
-    await fireEvent.press(screen.getByTestId('home-logout-button'));
-    await fireEvent.press(await screen.findByTestId('logout-confirm-confirm'));
-    expect(h.auth.signOut).toHaveBeenCalled();
-    expect(await AsyncStorage.getItem(PENDING_STORAGE_KEY)).toBeNull();
-    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+    await sized(768, 1024);
+    await mount(createRig());
+    expect(screen.getByTestId('home-column')).toBeTruthy();
+    expect(screen.queryByTestId('home-columns')).toBeNull();
+  });
+
+  it('スマートフォンの横向き（短い辺が 600 pt 未満）は 1 列', async () => {
+    await sized(844, 390);
+    await mount(createRig());
+    expect(screen.getByTestId('home-column')).toBeTruthy();
+  });
+});
+
+describe('CT-07: 確かめ用の表示の「ログインの復元」（C-A7。画面の側）', () => {
+  it.each(['none', 'decrypted', 'discarded'] as const)('オンのとき、「ログインの復元：%s」の 1 行だけが出る（値のほかは何も入れない）', async (value) => {
+    const rig = createRig();
+    rig.account.setLoginRestore(value);
+    await mount(rig, { debugOn: true });
+    expect(screen.getByTestId('home-login-restore')).toHaveTextContent(`ログインの復元：${value}`);
+  });
+
+  it('知らない値は、controller が none にして警告 1 つ。画面は「ログインの復元：none」だけ', async () => {
+    const rig = createRig();
+    rig.account.setLoginRestore('weird-value' as never);
+    await mount(rig, { debugOn: true });
+    expect(screen.getByTestId('home-login-restore')).toHaveTextContent('ログインの復元：none');
+    expect(screen.queryByText(/weird-value/)).toBeNull();
+  });
+});
+
+describe('UT-28: S2 の文を作る関数（homeTexts）', () => {
+  it('preySummaryLine：0 種類は出さない。1・3 種類は全部の名前。4 種類から「ほか」', () => {
+    expect(preySummaryLine([])).toBeUndefined();
+    expect(preySummaryLine(['紐'])).toBe('選んでいる獲物：紐（1 種類）');
+    expect(preySummaryLine(['紐', 'ネズミ', 'けだま'])).toBe('選んでいる獲物：紐・ネズミ・けだま（3 種類）');
+    expect(preySummaryLine(['a', 'b', 'c', 'd'])).toBe('選んでいる獲物：a・b ほか 2 種類（4 種類）');
+    expect(preySummaryLine(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('選んでいる獲物：a・b ほか 5 種類（7 種類）');
+  });
+
+  it('selectedPreyNames：種類の一覧の並びで、「✓」のものだけ。設定にあっても一覧にない id・一覧にあっても設定にない id は数えない', () => {
+    const settings = withSelected(['kedama', 'string', 'not-in-catalog']);
+    expect(selectedPreyNames(settings, PREY_KINDS)).toEqual(['紐', 'けだま']);
+    expect(selectedPreyNames({ ...settings, preySetups: [] }, PREY_KINDS)).toEqual([]);
+  });
+
+  it('loginRestoreLine：3 つの値だけ。ほかは出さない', () => {
+    expect(loginRestoreLine('none')).toBe('ログインの復元：none');
+    expect(loginRestoreLine('decrypted')).toBe('ログインの復元：decrypted');
+    expect(loginRestoreLine('discarded')).toBe('ログインの復元：discarded');
+    for (const bad of [undefined, null, 1, '', 'None', { a: 1 }]) expect(loginRestoreLine(bad)).toBeUndefined();
   });
 });

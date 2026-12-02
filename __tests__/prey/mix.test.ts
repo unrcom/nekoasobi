@@ -1,58 +1,62 @@
+/**
+ * `src/prey/mix.ts` の `countOf`・`totalOf`（と、使う側が頼る `splitEvenly`・`toPreyCounts` の形）。
+ * Step 24 で、古い `mix.test.ts` を消したとき、`countOf`・`totalOf` を確かめるテストがなくなった。使う側（`PlayField.tsx`・`playSpecs.ts`）が残るので、
+ * 作り直した（本人の決め：メッセージ ac8aa73f）。`lineUpPrey` の分は `lineUp.test.ts`。
+ */
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
-import { lineUpPrey } from '../../src/prey/engine/lineUp';
-import { splitEvenly, toPreyCounts, totalOf } from '../../src/prey/mix';
+import { countOf, splitEvenly, toPreyCounts, totalOf } from '../../src/prey/mix';
 
-const FIVE_KINDS = ['string', 'tail', 'teaser', 'mouse', 'bird'];
-const countsOf = (total: number, kinds: readonly string[] = FIVE_KINDS) => splitEvenly(total, kinds).map((m) => m.count);
-
-describe('獲物の混ぜ方 (FR5.2, FR5.4)', () => {
-  it('lines up exactly the number chosen for each kind, skipping kinds with 0 (FR5.2)', () => {
-    const lineUp = lineUpPrey({ string: 1, tail: 1, teaser: 1, mouse: 1, bird: 0 });
-    expect(lineUp.map((p) => p.kind)).toEqual(['string', 'tail', 'teaser', 'mouse']);
-    // 0 匹の種類を飛ばして、順番は 0 から続けて付く（v0.0.0 と同じ出てくる順番）
-    expect(lineUp.map((p) => p.order)).toEqual([0, 1, 2, 3]);
+describe('countOf：一つの種類の数を、0 以上の整数として読む', () => {
+  it('whole positive numbers are read as they are', () => {
+    expect(countOf({ string: 1, mouse: 20 }, 'string')).toBe(1);
+    expect(countOf({ string: 1, mouse: 20 }, 'mouse')).toBe(20);
   });
 
-  it('lines the prey up kind by kind, numbering them in turn across the kinds that still have prey', () => {
-    const lineUp = lineUpPrey({ a: 3, b: 3, c: 2, d: 2 }, ['a', 'b', 'c', 'd']);
-    expect(lineUp.map((p) => p.kind)).toEqual(['a', 'a', 'a', 'b', 'b', 'b', 'c', 'c', 'd', 'd']);
-    expect(lineUp.filter((p) => p.kind === 'a').map((p) => p.order)).toEqual([0, 4, 8]);
-    expect(lineUp.filter((p) => p.kind === 'd').map((p) => p.order)).toEqual([3, 7]);
-
-    const uneven = lineUpPrey({ a: 3, b: 0, c: 1 }, ['a', 'b', 'c']);
-    expect(uneven).toEqual([
-      { kind: 'a', order: 0 },
-      { kind: 'a', order: 2 },
-      { kind: 'a', order: 3 },
-      { kind: 'c', order: 1 },
-    ]);
+  it('a kind that is missing, or 0, is 0', () => {
+    expect(countOf({ string: 1 }, 'tail')).toBe(0);
+    expect(countOf({ string: 0 }, 'string')).toBe(0);
+    expect(countOf({}, 'string')).toBe(0);
   });
 
-  it('gives the same order as before when every kind has the same number (30 = 6 each)', () => {
-    const lineUp = lineUpPrey(toPreyCounts(splitEvenly(30, FIVE_KINDS)), FIVE_KINDS);
-    // 前の式：order = 回った数 × 種類の数 + 一覧の位置
-    const before = FIVE_KINDS.flatMap((kind, kindIndex) =>
-      Array.from({ length: 6 }, (_, round) => ({ kind, order: round * FIVE_KINDS.length + kindIndex })),
-    );
-    expect(lineUp).toEqual(before);
+  it('values that are not valid counts are 0: negative, NaN, infinity, not a number', () => {
+    const bad = { a: -1, b: Number.NaN, c: Number.POSITIVE_INFINITY, d: '3', e: null, f: undefined } as unknown as Record<string, number>;
+    for (const kind of Object.keys(bad)) expect({ kind, count: countOf(bad, kind) }).toEqual({ kind, count: 0 });
   });
 
-  it('ignores kinds that are not in the list, and counts that are not whole positive numbers', () => {
-    const lineUp = lineUpPrey({ string: 2, snake: 4, tail: -1, teaser: Number.NaN, mouse: 1.7 } as Record<string, number>);
-    expect(lineUp.map((p) => p.kind)).toEqual(['string', 'string', 'mouse']);
+  it('a fraction is rounded down to a whole number (1.7 → 1; 0.9 → 0)', () => {
+    expect(countOf({ mouse: 1.7 }, 'mouse')).toBe(1);
+    expect(countOf({ mouse: 0.9 }, 'mouse')).toBe(0);
+  });
+});
+
+describe('totalOf：種類ごとの数の合計（一覧にある種類だけを数える）', () => {
+  it('adds up the kinds in the list, using the same reading as countOf', () => {
+    expect(totalOf({ string: 2, tail: 1, mouse: 1.7 }, ['string', 'tail', 'mouse'])).toBe(4);
+  });
+
+  it('ignores kinds that are not in the list', () => {
     expect(totalOf({ string: 2, snake: 4, mouse: 1 })).toBe(3);
+    expect(totalOf({ snake: 4 })).toBe(0);
   });
 
-  it('splits an old total evenly: 1 each for 5, 6 each for 30, 10 each for 50 (FR5.4)', () => {
-    expect(countsOf(5)).toEqual([1, 1, 1, 1, 1]);
-    expect(countsOf(30)).toEqual([6, 6, 6, 6, 6]);
-    expect(countsOf(50)).toEqual([10, 10, 10, 10, 10]);
-    expect(splitEvenly(5).map((m) => m.kind)).toEqual(PREY_KIND_IDS);
+  it('skips invalid counts (negative, NaN) instead of letting them change the total', () => {
+    expect(totalOf({ string: 2, tail: -1, teaser: Number.NaN, mouse: 1 } as Record<string, number>)).toBe(3);
   });
 
-  it('adds the remainder one by one from the top of the kind list when splitting', () => {
-    expect(countsOf(7)).toEqual([2, 2, 1, 1, 1]);
-    expect(countsOf(Number.NaN)).toEqual([0, 0, 0, 0, 0]);
-    expect(splitEvenly(10, [])).toEqual([]);
+  it('is 0 for no counts and for an empty list', () => {
+    expect(totalOf({})).toBe(0);
+    expect(totalOf({ string: 5 }, [])).toBe(0);
+  });
+});
+
+describe('splitEvenly・toPreyCounts：前の版の合計を種類ごとの数に直す（FR5.4。`playSpecs`・テストの助けが頼る形）', () => {
+  it('splits evenly, adds the remainder from the top of the list, and the counts add up to the total', () => {
+    const counts = toPreyCounts(splitEvenly(7, ['a', 'b', 'c']));
+    expect(counts).toEqual({ a: 3, b: 2, c: 2 });
+    expect(totalOf(counts, ['a', 'b', 'c'])).toBe(7);
+  });
+
+  it('with the real kind list, the split covers every kind in order', () => {
+    expect(splitEvenly(PREY_KIND_IDS.length).map((m) => m.kind)).toEqual(PREY_KIND_IDS);
   });
 });

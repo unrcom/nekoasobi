@@ -14,16 +14,50 @@ import { AccessibilityInfo, BackHandler, StyleSheet, Text, View } from 'react-na
 
 import type { StrokeEnd } from '../src/domain/alphaGesture';
 import { displayDurationMs, formatDuration, formatDurationSpoken } from '../src/domain/records';
-import { useApp } from '../src/state/AppProvider';
+import type { RecordState } from '../src/account/recordSyncTypes';
+import type { SaveOutcome } from '../src/account/types';
+import { usePlay, usePorts } from '../src/state/AppStateProvider';
 import { clearLatestResult, getLatestResult } from '../src/state/resultStore';
 import { SaveStatus, type SaveStatusKind } from '../src/ui/SaveStatus';
 import { colors, fontSize, spacing } from '../src/ui/theme';
 import { TouchSurface } from '../src/ui/TouchSurface';
 import { useHideNavigationBar } from '../src/ui/useHideNavigationBar';
 
+/**
+ * U6 の保存の結果・記録の様子を、今の結果画面の表示に直す（B7 の仮のつなぎ。NFR10.4 の (2)。U8 が置きかえる）。
+ * 端末にも置けなかった（`failed`・`unsaved`）記録は「保存できていない」と同じに出す。捨てられた（`discarded`。アカウントがなくなった）
+ * 記録と、覚えていない（`unknown`）記録は、何も出さない（U8 が文を決める）。
+ */
+function statusOfOutcome(outcome: SaveOutcome): SaveStatusKind | null {
+  switch (outcome) {
+    case 'sent':
+      return 'saved';
+    case 'kept':
+      return 'pending';
+    case 'failed':
+      return 'failed';
+    default:
+      return null;
+  }
+}
+function statusOfState(state: RecordState): SaveStatusKind | null {
+  switch (state) {
+    case 'sent':
+      return 'saved';
+    case 'kept':
+      return 'pending';
+    case 'failed':
+    case 'unsaved':
+      return 'failed';
+    default:
+      return null;
+  }
+}
+
 export default function ResultScreen() {
   const router = useRouter();
-  const { services, userId } = useApp();
+  const { records } = usePorts();
+  const { leavePlay } = usePlay();
   const [result] = useState(() => getLatestResult());
   const [status, setStatus] = useState<SaveStatusKind | null>(null);
   const leaving = useRef(false);
@@ -34,35 +68,34 @@ export default function ResultScreen() {
     return () => sub.remove();
   }, []);
 
-  // 1回の遊びを1件として保存する（同じ記録は二度送らない）
+  // 1回の遊びを1件として保存する（U6 の `saveRecord`。持ち主はアカウントの側が決める。同じ記録は二度送らない）。
+  // 様子の変わりは、この記録のものだけを受ける
   useEffect(() => {
-    if (!result?.recorded || !userId) return undefined;
+    if (!result?.recorded) return undefined;
     const { record } = result;
     let active = true;
-    services.pending
-      .save(userId, record)
-      .then((s) => active && setStatus(s))
-      .catch((error) => {
-        console.error('[result] could not keep the record on the device', error);
-        if (active) setStatus('failed');
-      });
-    const unsubscribe = services.pending.subscribe(() => {
-      services.pending
-        .statusOf(record.clientId)
-        .then((s) => active && s && setStatus(s))
-        .catch((error) => console.warn('[result] status check failed', error));
+    const unsubscribe = records.subscribe((event) => {
+      if (event.clientId !== record.clientId || event.state === undefined) return;
+      const next = statusOfState(event.state);
+      if (active && next !== null) setStatus(next);
     });
+    records
+      .saveRecord(record)
+      .then((saved) => active && setStatus(statusOfOutcome(saved.outcome)))
+      .catch(() => active && setStatus('failed')); // `saveRecord` は投げない約束（C-B3）。投げても、遊びの流れは止めない
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [result, services, userId]);
+  }, [result, records]);
 
   function handleStroke(stroke: StrokeEnd) {
     if (!stroke.isAlpha || leaving.current) return;
     leaving.current = true;
     AccessibilityInfo.announceForAccessibility('ホームに戻ります');
     clearLatestResult();
+    // B7 の仮のつなぎ（NFR10.4 の (1)）：遊び中をやめる。遊び中にアカウントがなくなっていれば、ここで S0 に移る
+    void leavePlay();
     router.replace('/');
   }
 

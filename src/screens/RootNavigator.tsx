@@ -1,0 +1,49 @@
+/**
+ * 画面の振り分け（Navigation。SD1・NFR3.3）。ScreenContext の `route` だけを見て、画面を並べる。
+ *   loading     読み込み中の部品（`Stack` を置かない）
+ *   unreadable  読めなかった画面（`Stack` を置かない）。この 2 つの間は、どの住所を開いても、S0 にも S2 以降にも着かない
+ *   welcome     S0 の道だけ（`Stack.Protected` の `guard`）
+ *   home        S2 以降の道（案内・遊び・結果・記録・設定）。カメラ部品の確かめは、確かめ用の表示がオンのときだけ
+ * 遊びの画面（`play`・`result`）は、スワイプでは戻れない。住所や道の値で、つなぐ・戻す・消すを始めない（操作は、画面のボタンだけから呼ばれる）。
+ * 道のファイル（`app/welcome.tsx`・`app/settings.tsx` など）は、画面を作る Step 19 以降。名前は、ここで決めた形（`ROUTE_NAMES`）。
+ * S7・S8（獲物。U9）の住所は `/prey`（S7）と `/prey/[kind]`（S8）。道のファイル（`app/prey/index.tsx`・`app/prey/[kind].tsx`）と、
+ * `ROUTE_NAMES.home` への `'prey/index'`・`'prey/[kind]'` の足しと、下の `Stack.Protected`（home）への `Stack.Screen` の足しは、**U9 が、道のファイルを置くのと同じときに行う**
+ * （道のファイルがない名前を `Stack` に置くと、開発の警告が出るため。U7 は足さない。`code-summary.md` の 3.20・6.7）。
+ */
+import { Stack } from 'expo-router';
+import React from 'react';
+
+import { LoadingView } from '../ui/LoadingView';
+import { useScreen } from '../state/AppStateProvider';
+import { UnreadableScreen } from './UnreadableScreen';
+
+export const ROUTE_NAMES = {
+  welcome: ['welcome'],
+  home: ['index', 'guide', 'play', 'result', 'records', 'settings'],
+  probe: ['camera-probe'],
+} as const;
+
+export function RootNavigator() {
+  const { route, cameraProbeOn } = useScreen();
+  if (route === 'loading') return <LoadingView />;
+  if (route === 'unreadable') return <UnreadableScreen />;
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={route === 'welcome'}>
+        <Stack.Screen name="welcome" />
+      </Stack.Protected>
+      <Stack.Protected guard={route === 'home'}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="guide" />
+        <Stack.Screen name="play" options={{ gestureEnabled: false, animation: 'fade' }} />
+        <Stack.Screen name="result" options={{ gestureEnabled: false, animation: 'fade' }} />
+        <Stack.Screen name="records" />
+        <Stack.Screen name="settings" />
+      </Stack.Protected>
+      <Stack.Protected guard={route === 'home' && cameraProbeOn}>
+        {/* 実機でのカメラ部品の確かめ専用。確かめ用の表示（版を 7 回たたく）がオンのときだけ開く */}
+        <Stack.Screen name="camera-probe" />
+      </Stack.Protected>
+    </Stack>
+  );
+}

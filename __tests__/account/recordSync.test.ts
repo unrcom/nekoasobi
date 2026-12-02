@@ -454,6 +454,74 @@ describe('U6 BR3.3 送り直し（今の pendingQueue の観点）', () => {
   });
 });
 
+describe('U6 BR3.3 送り直しの拍の知らせ（startAutoRetry の onTick。U7 のレビュー R-01 の続き）', () => {
+  const realTimer = {
+    after: (ms: number, fn: () => void) => {
+      const id = setTimeout(fn, ms);
+      return () => clearTimeout(id);
+    },
+  };
+
+  it('U6-BR3.3: onTick は、30 秒ごとに、送り直し（retry）が終わったあと 1 回ずつ。止めたあとは呼ばない', async () => {
+    jest.useFakeTimers();
+    try {
+      const h = createHarness({ timer: realTimer });
+      const order: string[] = [];
+      const original = h.sync.retry.bind(h.sync);
+      h.sync.retry = async () => {
+        order.push('retry-start');
+        await original();
+        order.push('retry-end');
+      };
+      const stop = h.sync.startAutoRetry(() => order.push('tick'));
+      await jest.advanceTimersByTimeAsync(RETRY_INTERVAL_MS - 1);
+      expect(order).toEqual([]);
+      await jest.advanceTimersByTimeAsync(2);
+      expect(order).toEqual(['retry-start', 'retry-end', 'tick']);
+      await jest.advanceTimersByTimeAsync(RETRY_INTERVAL_MS);
+      expect(order.filter((e) => e === 'tick')).toHaveLength(2);
+      stop();
+      await jest.advanceTimersByTimeAsync(RETRY_INTERVAL_MS * 3);
+      expect(order.filter((e) => e === 'tick')).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('U6-BR3.3: onTick が投げても、送り直しは続く。onTick の中で止めると、次の拍は始まらない。渡さなくても今までどおり', async () => {
+    jest.useFakeTimers();
+    try {
+      const h = createHarness({ timer: realTimer });
+      let ticks = 0;
+      h.sync.startAutoRetry(() => {
+        ticks += 1;
+        throw new Error('listener down');
+      });
+      await jest.advanceTimersByTimeAsync(RETRY_INTERVAL_MS * 3 + 5);
+      expect(ticks).toBe(3);
+
+      const h2 = createHarness({ timer: realTimer });
+      let ticks2 = 0;
+      const stop2 = h2.sync.startAutoRetry(() => {
+        ticks2 += 1;
+        stop2();
+      });
+      await jest.advanceTimersByTimeAsync(RETRY_INTERVAL_MS * 4);
+      expect(ticks2).toBe(1);
+
+      const h3 = createHarness({ timer: realTimer });
+      h3.net.online = false;
+      await h3.sync.saveRecord(record('c1'));
+      h3.net.online = true;
+      h3.sync.startAutoRetry(); // onTick なし
+      await jest.advanceTimersByTimeAsync(RETRY_INTERVAL_MS + 2);
+      expect(h3.table.inserts).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe('U6 XT-06〜XT-08 U8 が読む recordState・購読・書き込み', () => {
   it('U6-XT-06: C1・C3：recordState は、通信・保存を待たず、メモリから返す。saveRecord の返事の前（送る頼みの中）で、もう kept になっている', async () => {
     const h = createHarness();

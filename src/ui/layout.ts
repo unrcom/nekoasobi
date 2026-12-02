@@ -1,0 +1,36 @@
+/**
+ * 画面の広さ・向き・端末の種類を読む所（NFR7.2・NFR7.3）。1 か所。
+ * `decideLayout` は純粋な関数（短い辺が 600 pt 以上をタブレットとし、横向きなら 2 列）。`useLayout` が、`useWindowDimensions` で読んで渡す。
+ * U7 の画面は、`useWindowDimensions`・`Dimensions`・`Platform.isPad` を、ここ以外で読まない。
+ */
+import { useWindowDimensions } from 'react-native';
+
+import { CONTENT_MAX_WIDTH, TABLET_MIN_SIDE } from './theme';
+
+export type Layout = {
+  tablet: boolean;
+  landscape: boolean;
+  /** 横向きのタブレットは 2 列。ほかは 1 列 */
+  columns: 1 | 2;
+  /** 中身の幅（pt）。タブレットは 560 pt まで。ほかは画面の幅いっぱい */
+  contentWidth: number;
+};
+
+/** 入力が数でない・負のときは、いちばん狭い形（1 列・幅 0）に倒す。投げない */
+export function decideLayout(width: unknown, height: unknown): Layout {
+  const w = typeof width === 'number' && Number.isFinite(width) && width > 0 ? width : 0;
+  const h = typeof height === 'number' && Number.isFinite(height) && height > 0 ? height : 0;
+  const tablet = Math.min(w, h) >= TABLET_MIN_SIDE;
+  const landscape = w > h;
+  return {
+    tablet,
+    landscape,
+    columns: tablet && landscape ? 2 : 1,
+    contentWidth: tablet ? Math.min(w, CONTENT_MAX_WIDTH) : w,
+  };
+}
+
+export function useLayout(): Layout {
+  const { width, height } = useWindowDimensions();
+  return decideLayout(width, height);
+}

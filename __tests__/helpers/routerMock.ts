@@ -8,12 +8,22 @@ export const mockRouter = {
   back: jest.fn(),
 };
 
+/** 画面ごとの navigation（スワイプで戻れるかを切りかえる `setOptions` だけ使う。S9） */
+export const mockNavigation = {
+  setOptions: jest.fn(),
+};
+
 export function useRouter() {
   return mockRouter;
+}
+
+export function useNavigation() {
+  return mockNavigation;
 }
 
 export function resetRouter() {
   mockRouter.push.mockReset();
   mockRouter.replace.mockReset();
   mockRouter.back.mockReset();
+  mockNavigation.setOptions.mockReset();
 }

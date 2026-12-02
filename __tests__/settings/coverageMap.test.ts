@@ -53,9 +53,11 @@ describe('U3 表の行とテストの対応（T17・T18）', () => {
     expect(short).toEqual([]);
   });
 
-  it('U3-T18: Q-E の A：今の settingsStore.test.ts は書きかえず残してある（消えたテストはない）', () => {
-    const old = join(__dirname, '..', 'data', 'settingsStore.test.ts');
-    expect(existsSync(old)).toBe(true);
-    expect(readFileSync(old, 'utf8').length).toBeGreaterThan(500);
+  // Q-E の A：U3 の間は、今の `settingsStore.test.ts` を書きかえずに残した（消えたテストはない）。U7 の Step 24 で、呼び手が 0 になったあと、
+  // 今の `settingsStore.ts` と一緒に消した（U6 の Q-A の A・引き継ぎ 9）。置きかえ先は、この `__tests__/settings/` の全部
+  it('U3-T18: Q-E の A：今の settingsStore.test.ts は、U7 の Step 24 で、今の settingsStore.ts と一緒に消えた。置きかえ先の __tests__/settings/ には、テストが残っている', () => {
+    expect(existsSync(join(__dirname, '..', 'data', 'settingsStore.test.ts'))).toBe(false);
+    expect(existsSync(join(__dirname, '..', '..', 'src', 'data', 'settingsStore.ts'))).toBe(false);
+    expect(titles().length).toBeGreaterThan(100);
   });
 });

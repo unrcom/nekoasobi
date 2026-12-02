@@ -278,7 +278,8 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
       await second.account.reread();
       await second.account.settled();
 
-      expect(second.account.state()).toMatchObject({ phase: 'pending', cleanupPending: true });
+      // 読めた時点で、止めを置く（R-13）。メモリは保存の中身（pending）のままだが、外へは gone を見せる（画面と記録の持ち主を、そろえる）
+      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true });
       expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1); // 記録は、捨てていない
       expect((await second.session.read()).status).toBe('session'); // ログインは、消していない
       expect(pendingLines(second)).toEqual(['pending>gone']);

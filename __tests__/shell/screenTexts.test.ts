@@ -1,0 +1,82 @@
+/**
+ * 読めなかった画面の文（M44〜M53・M57〜M60。`src/shell/screenTexts.ts`）。本人の決め（メッセージ 50def044）が、文に入っているかを見る。
+ *  - 開き直しの案内は「アプリを完全に終了してから（最近使ったアプリの一覧から消してから）」（iOS・Android のどちらでも通じる。ホーム画面に戻るだけでは読み直しが起きない）
+ *  - 「手放して続ける」は、開き直しても読めないときのもの。悪いほうの場合で書く
+ *  - M46 は「読めませんでした」の形（もう読めている場合に外れる「まだ読めません」・待つ案内は使わない）
+ */
+import { LOSS_BUTTON_TEXT, LOSS_TEXT, SCREEN_TEXT, unreadableGuide } from '../../src/shell/screenTexts';
+
+const KINDS = ['records', 'state', 'session', 'upgrade'] as const;
+
+describe('読めなかった画面の文', () => {
+  it('M57・M46：「アプリを完全に終了してから（最近使ったアプリの一覧から消してから）、開き直して」と分かる。ホーム画面に戻るだけ、とは書かない', () => {
+    for (const text of [SCREEN_TEXT.M57, SCREEN_TEXT.M46]) {
+      expect(text).toContain('アプリを完全に終了してから');
+      expect(text).toContain('最近使ったアプリの一覧から消してから');
+      expect(text).toContain('開き直して');
+      expect(text).not.toMatch(/閉じて|ホーム/);
+    }
+  });
+
+  it('M46：「読めませんでした」の形。「まだ読めません」「少し待って」は使わない（印が残る間は、待っても直らない）', () => {
+    expect(SCREEN_TEXT.M46.startsWith('読み直しましたが、読めませんでした')).toBe(true);
+    expect(SCREEN_TEXT.M46).not.toMatch(/まだ読めません|少し待/);
+  });
+
+  it('M44：「読めませんでした」の形のまま（どちらの場面でも正しい）', () => {
+    expect(SCREEN_TEXT.M44).toBe('端末の保存を読めませんでした');
+  });
+
+  it('M57 と M58 は、同時に出さない。nulls が 1 以上（repeated）なら M58 だけ、0 なら M57 と M59', () => {
+    expect(unreadableGuide(false).map((g) => g.id)).toEqual(['M57', 'M59']);
+    expect(unreadableGuide(true).map((g) => g.id)).toEqual(['M58']);
+    expect(unreadableGuide(true).map((g) => g.text).join('')).not.toContain(SCREEN_TEXT.M57);
+  });
+
+  it('手放して続ける一覧がない（印の付いた種類がない）ときは、M57 だけ（M58・M59 の「下の…を使います」は出さない）', () => {
+    expect(unreadableGuide(false, false).map((g) => g.id)).toEqual(['M57']);
+    expect(unreadableGuide(true, false).map((g) => g.id)).toEqual(['M57']);
+  });
+
+  it('M58：開き直しても読めなかったと分かる。「手放して続ける」を使う、と分かる。M59：それでも読めないときだけ、と分かる', () => {
+    expect(SCREEN_TEXT.M58).toContain('開き直しても読めませんでした');
+    expect(SCREEN_TEXT.M58).toContain('「手放して続ける」');
+    expect(SCREEN_TEXT.M59).toContain('それでも読めないときだけ');
+    expect(SCREEN_TEXT.M59).toContain('「手放して続ける」');
+  });
+
+  it('M47〜M50：4 つの種類ぶんがあり、番号が合う。悪いほうの場合で書く（失い・失われます・戻れなくなります・戻らないことがあります）', () => {
+    expect(KINDS.map((k) => LOSS_TEXT[k].id)).toEqual(['M47', 'M48', 'M49', 'M50']);
+    expect(LOSS_TEXT.records.text).toContain('戻らないことがあります');
+    expect(LOSS_TEXT.state.text).toContain('いま読めていても、その状態を失い');
+    expect(LOSS_TEXT.state.text).toContain('途中の操作の記録は失われます');
+    expect(LOSS_TEXT.session.text).toContain('いま読めていても、ログインの情報を失い');
+    expect(LOSS_TEXT.session.text).toContain('戻れなくなります');
+    expect(LOSS_TEXT.upgrade.text).toContain('その印を失い');
+    for (const k of KINDS) expect(LOSS_TEXT[k].text.startsWith('前に、')).toBe(true);
+  });
+
+  it('M47〜M50 は、「手放して続けると」と、押したあとに起きることを書く（M51 のボタンの言葉と同じ）', () => {
+    for (const k of KINDS) expect(LOSS_TEXT[k].text).toContain('手放して続けると');
+    expect(LOSS_BUTTON_TEXT.M51).toBe('手放して続ける');
+  });
+
+  it('M51・M52・M53・M60：ボタンと待つ間の文。初めに選ばれているのは「やめる」（ダイアログの組は、やめると手放す）', () => {
+    expect(LOSS_BUTTON_TEXT.M53).toEqual({ cancel: 'やめる', confirm: '手放す' });
+    expect(LOSS_BUTTON_TEXT.M52).toBe('手放せませんでした。もう一度お試しください');
+    expect(SCREEN_TEXT.M60).toBe('手放しています…');
+  });
+
+  it('どの文にも、保存のキーの文字（nekoui.）・アドレス・数字の上限がない。「認める」の言葉も、もう使わない', () => {
+    const all = [
+      ...Object.values(SCREEN_TEXT),
+      ...KINDS.map((k) => LOSS_TEXT[k].text),
+      LOSS_BUTTON_TEXT.M51,
+      LOSS_BUTTON_TEXT.M52,
+      LOSS_BUTTON_TEXT.M53.confirm,
+    ].join('\n');
+    expect(all).not.toMatch(/nekoui\.|@|https?:/);
+    expect(all).not.toMatch(/\d/);
+    expect(all).not.toContain('認め');
+  });
+});
