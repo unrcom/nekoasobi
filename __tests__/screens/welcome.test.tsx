@@ -100,7 +100,7 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
 
   it('U8-UT-23: M54 の文は、本人の決めたとおり（「つないでも進まないときは、アプリを終了して、開き直してください。」を含む）', () => {
     expect(WELCOME_TEXT.M54).toBe(
-      '前に使っていたアカウントの処理が、途中で止まっています。終わるまで、新しくはじめられません。インターネットにつなぐと、自動で進みます。つないでも進まないときは、アプリを終了して、開き直してください。ふだんの遊びには、インターネットは要りません。',
+      '前に使っていたアカウントの処理が、途中で止まっています。終わるまで、新しくはじめることも、前の記録を戻すこともできません。インターネットにつなぐと、自動で進みます。つないでも進まないときは、アプリを終了して、開き直してください。ふだんの遊びには、インターネットは要りません。',
     );
   });
 
@@ -236,6 +236,65 @@ describe('PT-10: 「はじめる」を押した直後（結果の前）', () => 
     await act(async () => hold.finish());
     await flush();
     expect(disabled('welcome-start')).toBe(false);
+  });
+});
+
+describe('U7-R07・R-06: 片付けを止めている間（M54）は、S0 のボタンをずっと押せなくする（文と見た目をそろえる。本人の決め：メッセージ 06def406）', () => {
+  it('止めの間は、読み直しが走っていない合間も、「はじめる」・サインイン 2 つが押せず、押しても U6 を呼ばない。M8 も出ない。読み直しが走っている間も同じ。止めが外れると、また押せる', async () => {
+    const rig = createRig();
+    await mount(rig, { phase: 'gone', cleanupPending: true });
+    expect(screen.getByTestId('welcome-M54')).toBeTruthy(); // 止めの帯（M54）が出ている
+    // 読み直しの合間（読み直しが走っていない）も、押せない
+    for (const id of ['welcome-start', 'welcome-account-restore-google']) expect(disabled(id)).toBe(true);
+    expect(screen.getByTestId('apple-native-0').parent?.props.pointerEvents ?? 'none').toBe('none');
+    await fireEvent.press(screen.getByTestId('welcome-start'));
+    await fireEvent.press(screen.getByTestId('welcome-account-restore-google'));
+    await flush();
+    expect(rig.account.counts.start).toBeUndefined();
+    expect(rig.account.counts.restoreFromWelcome).toBeUndefined();
+    expect(screen.queryByTestId('welcome-result')).toBeNull(); // M8 などの結果の文は出ない
+
+    // 読み直しが走っている間も、押せない
+    const hold = rig.account.holdNextReread();
+    rig.net.setOnline(false);
+    rig.net.setOnline(true); // 止めの間に通信が戻る：reread が 1 回始まり、止まったまま
+    await flush();
+    expect(rig.account.counts.reread).toBe(1); // 読み直しの待ちに着いた
+    expect(disabled('welcome-start')).toBe(true);
+    expect(disabled('welcome-account-restore-google')).toBe(true);
+    await act(async () => hold.finish());
+    await flush();
+    expect(disabled('welcome-start')).toBe(true); // 読み直しが終わっても、止めが続くなら、押せないまま
+    await fireEvent.press(screen.getByTestId('welcome-start'));
+    await flush();
+    expect(rig.account.counts.start).toBeUndefined();
+
+    // 止めが外れる（M54 が消える）と、また押せる
+    await act(async () => rig.account.setView({ cleanupPending: false }));
+    await flush();
+    expect(screen.queryByTestId('welcome-M54')).toBeNull();
+    expect(disabled('welcome-start')).toBe(false);
+    expect(disabled('welcome-account-restore-google')).toBe(false);
+    await fireEvent.press(screen.getByTestId('welcome-start'));
+    await flush();
+    expect(rig.account.counts.start).toBe(1);
+  });
+
+  it('止めの間でも、Android の戻るボタンは止めない（操作が走っているのではないので）', async () => {
+    const rig = createRig();
+    await mount(rig, { phase: 'gone', cleanupPending: true });
+    const handlers: Array<() => boolean> = [];
+    const spy = jest.spyOn(BackHandler, 'addEventListener').mockImplementation(((_event: string, handler: () => boolean) => {
+      handlers.push(handler);
+      return { remove: () => undefined };
+    }) as never);
+    try {
+      await mount(createRig(), { phase: 'gone', cleanupPending: true });
+      // 戻るを止める受け手は、登録されていない（登録されていても、false を返して止めない）
+      expect(handlers.every((h) => h() === false)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

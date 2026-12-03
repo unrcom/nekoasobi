@@ -187,9 +187,9 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
    * 外へ出す所は、ここだけを通す（`view()`・`publish()`）。中の処理（メモを決める道）は、メモリの `st()` を使う
    */
   const effective = (): DeviceAccount =>
-    cleanup?.kind === 'held'
-      ? { ...st(), phase: 'gone', goneReason: cleanup.goneReason ?? 'inactive', userId: undefined, linkedProvider: undefined }
-      : st();
+    cleanup !== undefined
+      ? { ...st(), phase: 'gone', goneReason: cleanup.goneReason ?? st().goneReason ?? 'inactive', userId: undefined, linkedProvider: undefined }
+      : st(); // 片付けの途中のあいだは、`held` も `unreadable` も gone（`unreadable` は読みを待つ間に保存の中身へ置きかわることがある。R-19）
 
   const view = (): AccountView => ({
     ...effective(),
@@ -313,6 +313,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     if (isHeld()) return; // 片付けを止めている間は、新しい匿名のアカウントを作らない（通信が戻った知らせでも。R-11）
     const cur = st();
     if (cur.phase !== 'pending') return;
+    if (decidableNote()) return; // 決めてよいメモ（まだ決まっていない消す・まとめ）がある間は、作り直さない：メモが決まって S0 に戻る前に、新しい匿名のアカウントを作らない（R-23 と同じ困りごと）。メモは、次の確かめ（通信が戻ったとき・前面・開いたとき）が決める
     if (!ignoreRetryAfter && cur.retryAfter !== undefined && clock.now() < cur.retryAfter) return;
     // ログインの値の置き場が読めない間は、新しい匿名のアカウントを作らない（作っても、端末が持てるか分からない。SD1・NFR5.10）
     const stored = await sessionStorage.read();
@@ -357,24 +358,30 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     return allOk;
   };
 
+  /** 保存の phase が gone（アカウントのない形で、gone → not_started は表にない）。メモが「アカウントはもうない」と言うとき、phase を動かさずにメモの片付けだけ終える（M54 の形 (b)。pending は、表に pending → not_started を足して、ふつうに not_started へ移す。本人の決め） */
+  const isAccountless = (): boolean => st().phase === 'gone';
+
   /**
    * 消せたあとの後片付け（SD7 の手順 1〜6。BR7.2）。途中で止まっても、「消せた」の印で、あとの手順から続けられる。
    * 状態を読めない・書けない起動でも、メモリの写しが正なので続ける（書けなかった分は、状態の書き直し（`flush`）が書く）。
    */
   const finishDeleteCleanup = async (note: OperationNote): Promise<boolean> => {
-    if (!mayMoveTo('not_started')) return false; // 表にない移り方：何も消さずに止める（BR1.2）。止まったことを、呼び手に返す（R-01）
+    const accountless = isAccountless();
+    if (!accountless && !mayMoveTo('not_started')) return false; // 表にない移り方：何も消さずに止める（BR1.2）。止まったことを、呼び手に返す（R-01）
     if (note.serverConfirmed !== true) {
       await commit((cur) => (cur.operationNote ? { ...cur, operationNote: { ...cur.operationNote, serverConfirmed: true } } : cur)); // 1
     }
     await records.discardAll('device_deleted'); // 2
-    await commit((cur) => ({
-      ...cur,
-      phase: 'not_started',
-      goneReason: undefined,
-      userId: undefined,
-      linkedProvider: undefined,
-      retryAfter: undefined,
-    })); // 3：メモ（「消せた」の印を含む）と unverifiedNote は残す
+    if (!accountless) {
+      await commit((cur) => ({
+        ...cur,
+        phase: 'not_started',
+        goneReason: undefined,
+        userId: undefined,
+        linkedProvider: undefined,
+        retryAfter: undefined,
+      })); // 3：メモ（「消せた」の印を含む）と unverifiedNote は残す
+    } // すでに gone なら、phase は変えない（表にない gone→not_started を足さない。M54 の形 (b)）
     email = undefined;
     await clearLogin('deleted'); // 4
     const notified = await notifyDeviceDeleted(); // 5
@@ -385,17 +392,22 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
 
   /** まとめは済んだとみる（BR6.8）：not_started・merged。記録は捨てず、持ち主を空にする（S0 で戻したら送る）。ログインを消す */
   const enterMerged = async (): Promise<boolean> => {
-    if (!mayMoveTo('not_started')) return false; // 表にない移り方：何も消さずに止める（BR1.2）。止まったことを呼び手に返す（R-08）
+    const accountless = isAccountless();
+    if (!accountless && !mayMoveTo('not_started')) return false; // 表にない移り方：何も消さずに止める（BR1.2）。止まったことを呼び手に返す（R-08）
     await records.clearOwner(st().unverifiedNote ? { except: st().unverifiedNote?.fromUserId } : undefined);
-    await commit((cur) => ({
-      ...cur,
-      phase: 'not_started',
-      goneReason: 'merged',
-      userId: undefined,
-      linkedProvider: undefined,
-      retryAfter: undefined,
-      operationNote: undefined,
-    }));
+    await commit((cur) =>
+      accountless
+        ? { ...cur, operationNote: undefined } // すでに gone：phase も gone の理由も変えず、メモだけ終える（M54 の形 (b)）
+        : {
+            ...cur,
+            phase: 'not_started',
+            goneReason: 'merged',
+            userId: undefined,
+            linkedProvider: undefined,
+            retryAfter: undefined,
+            operationNote: undefined,
+          },
+    );
     email = undefined;
     await clearLogin('merged');
     return true;
@@ -570,6 +582,20 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     const decided = await diagnoseAmbiguous();
     if (decided === 'gone') await enterGone();
     else if (decided === 'unusable') await enterLoginLost();
+  };
+
+  /** 保存の phase がアカウントのない形（`pending`・`not_started`）なのにログインが残るとき、そのログインが生きているかを 1 回確かめる（M54 の形 (a)）。`dead`：アカウントがない・使えない／`alive`：生きている・ログインがない／`unknown`：確かめられない */
+  const probeLogin = async (): Promise<'dead' | 'alive' | 'unknown'> => {
+    const ensured = await gate.ensureFresh();
+    if (ensured.type === 'gone') return 'dead';
+    if (ensured.type === 'transient') return 'unknown';
+    if (ensured.type === 'ambiguous') return (await diagnoseAmbiguous()) === 'transient' ? 'unknown' : 'dead';
+    if (ensured.type === 'no_session') return 'alive';
+    // fresh：鍵の残りが長いと、窓口は通信せずに fresh を返す（`sessionGate`）。止めを始めた「アカウントがない」は、使えた鍵での確かめから来ているので、サーバーへ 1 回確かめる
+    const mapped = await opsClient.reportActivity();
+    if (mapped.type === 'gone') return 'dead';
+    if (mapped.type === 'ok') return 'alive';
+    return 'unknown';
   };
 
   const reportActivity = async (): Promise<'ok' | 'gone' | 'skip'> => {
@@ -879,10 +905,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   const rereadOnce = async (): Promise<void> => {
     const before = cleanup; // 読む前の片付けの状態（止めている間は、読み直しでも、止めを消さない。出口は `endCleanup()` だけ。R-10）
     const goneBefore = st(); // 読み直すと、メモリの状態が、保存の中身に置きかわる。片付けの途中なら、gone を保つ
+    let placed: typeof cleanup;
     if (before) {
       // 片付けの途中から始める形：**読む前に止めを置く**（読んでメモリが保存の中身に置きかわってから、止めを置くまでの数 tick も、画面と持ち主は gone。R-16）。
-      // gone の理由は、前の値（なければ、読む前のメモリ）を保つ。読めなかったら、下で元に戻す
-      cleanup = { kind: 'held', goneReason: before.goneReason ?? goneBefore.goneReason };
+      // gone の理由は、前の値（なければ、読む前のメモリ）を保つ。読めなかったら、下で元に戻す（戻すのは、置いた止めがそのままのときだけ。R-20）
+      placed = { kind: 'held', goneReason: before.goneReason ?? goneBefore.goneReason };
+      cleanup = placed;
     }
     const read = await slot.load();
     loadState = read.status === 'ok' ? 'ok' : read.status === 'corrupt' ? 'corrupt' : 'failed';
@@ -906,6 +934,21 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       }
       // メモがない（または、メモのアカウントがまだある）：BR8.3 の順で全部行う（記録を捨てる → gone を書く → ログインを消す）
       const stored = st();
+      if ((stored.phase === 'not_started' || stored.phase === 'pending') && stored.operationNote === undefined) {
+        // M54 の形 (a)：保存の phase が、まだアカウントのない形（not_started・pending）で、メモもない。捨てる記録の持ち主も、消すアカウントもない：
+        // 表にない `→ gone` を書こうとせず、止めを下ろして、ふつうの確かめ（`reconcile('open')`）に任せる（止まり続けない・警告も出さない）。
+        // ただし、止めを始めた「アカウントがない」を落とさない（任せた先は、ログインが残る形で「ない」を見つけ直さないことがある）：先に、ログインが生きているかを確かめる
+        const login = await probeLogin();
+        if (login === 'unknown') {
+          publish(); // 確かめられない（通信がない）：止めのまま。次の reread でまた確かめる
+          return;
+        }
+        if (login === 'dead' && canWrite()) await clearLogin('gone'); // 死んだログインは消す（gone は書かない。pending なら、このあと reconcile が作り直す）
+        endCleanup();
+        publish();
+        void track(reconcile('open'));
+        return;
+      }
       if (!mayMoveTo('gone')) {
         publish(); // 表にない移り方：何も消さずに止める（BR1.2）。止めのまま（次の reread で、また照らす）
         return;
@@ -919,8 +962,11 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     }
     // まだ読めない（または、片付けの途中でない）：片付けの途中のまま。読む前に置いた止めは、元に戻す（`unreadable` は `unreadable` に。`held` はそのまま）。
     // 止めている間は、メモリが保存の中身のまま（読めなかったので書きかわっていない）。書かない
-    if (before) cleanup = before;
-    if (before && before.kind === 'unreadable') await commit(() => goneBefore);
+    // 読みを待つ間に片付けが終わった（`acknowledgeLoss('state')` などが `endCleanup()` した）・別の片付けが始まったときは、置いた止めは今の `cleanup` でない：終わった片付けを、また開かない（R-20）
+    if (before && placed !== undefined && cleanup === placed) {
+      cleanup = before;
+      if (before.kind === 'unreadable') await commit(() => goneBefore);
+    }
     publish();
     if (read.status === 'ok') void track(reconcile('open'));
   };
@@ -1292,7 +1338,18 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     },
 
     async onNetworkRestored() {
-      if (running) return;
+      if (running) {
+        foregroundAfter = true; // 操作が終わってから 1 回だけ確かめる（`checkOnForeground` と同じ。通信が戻った知らせを取りこぼさない。BR10.2）
+        return;
+      }
+      // 走っている確かめ（前面に戻ったとき・開いたとき・ほかの作り直し）が終わってから始める（`checkOnForeground` と同じ。重なると、メモの決めが 2 回走って「この端末で消した」の知らせが 2 回出たり、新しい匿名のアカウントが 2 つできたりする）
+      while (inflight.size > 0) await Promise.all([...inflight]);
+      if (running) {
+        foregroundAfter = true; // 待つ間に操作が始まった：操作が終わってから 1 回だけ確かめる
+        return;
+      }
+      // 決めてよいメモが残っているときは、先にメモを決める（通信がなくて決められなかったメモは、通信が戻ったここで決める。決まれば S0 に戻る）
+      if (decidableNote() && canWrite() && !isHeld()) await track(reconcile('foreground'));
       await track(recreate(false));
     },
 

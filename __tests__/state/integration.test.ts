@@ -8,6 +8,7 @@
 import { createHash, randomBytes } from 'crypto';
 
 import { createAccountSystem } from '../../src/account';
+import { createSessionStorage } from '../../src/account/sessionStorage';
 import { createAccountLogPort } from '../../src/account/logPort';
 import { ACCOUNT_KEY, PENDING_KEY_V2 } from '../../src/account/policy';
 import { record } from '../helpers/account/recordHarness';
@@ -18,7 +19,7 @@ import { createAnnouncer } from '../../src/ui/announcer';
 import { createAppController, type AppController } from '../../src/state/appController';
 import { createAppServices, type AppServices } from '../../src/state/assemble';
 import { createFakeKeyStore, createNodeCipher } from '../helpers/account/fakes';
-import { FAKE_CONFIG, createFakeNet, json } from '../helpers/account/fakeNet';
+import { FAKE_CONFIG, createFakeNet, json, sessionJson } from '../helpers/account/fakeNet';
 import { createIosLikeStorage, type IosLikeStorage } from '../helpers/iosLikeStorage';
 import { countsOf, selectedOf, TEST_CATALOG } from '../helpers/settingsHarness';
 import { createFakeAppState, createFakeNetInfo, createFakePageOpener, createRecordingLogSink } from '../helpers/u7/fakePorts';
@@ -53,13 +54,21 @@ type Real = {
  * 本物の部品を、`createAppServices`（本物の組み立て）でつなぐ。作る関数は、本物を呼ぶ包みで、作った数・渡された包みを数える。
  * 呼んだ順（引き継ぎ・設定・聞き手・確かめ・送り直し）と、保存の呼び出し（`storage.calls`）を記録する。
  */
-function buildReal(storage: IosLikeStorage): Real {
+type Shared = {
+  keyStore: ReturnType<typeof createFakeKeyStore>;
+  cipher: ReturnType<typeof createNodeCipher>;
+  net: ReturnType<typeof createFakeNet>;
+  netInfo: ReturnType<typeof createFakeNetInfo>;
+};
+/** 起こし直しても同じ鍵置き場・暗号・偽の通信・通信の有無を使う（暗号のログインは、同じ鍵でしか解けない） */
+const newShared = (): Shared => ({ keyStore: createFakeKeyStore(), cipher: createNodeCipher(), net: createFakeNet(() => json(404, {})), netInfo: createFakeNetInfo() });
+
+function buildReal(storage: IosLikeStorage, shared: Shared = newShared()): Real {
   const made = { padded: 0, settingsGot: [] as (PaddedStore | undefined)[], accountGot: [] as PaddedStore[] };
   const order: string[] = [];
-  const net = createFakeNet(() => json(404, {}));
+  const { net, keyStore, cipher, netInfo } = shared;
   const lines: string[] = [];
   const accountLog = createAccountLogPort((l) => lines.push(l), () => Date.now());
-  const keyStore = createFakeKeyStore();
   let n = 0;
   const services = createAppServices({
     platform: 'ios',
@@ -71,7 +80,7 @@ function buildReal(storage: IosLikeStorage): Real {
       config: FAKE_CONFIG,
       platform: 'ios',
       keyStore,
-      cipher: createNodeCipher(),
+      cipher,
       crypto: {
         randomHex: async (bytes) => randomBytes(bytes).toString('hex'),
         sha256Hex: async (text) => createHash('sha256').update(text).digest('hex'),
@@ -86,7 +95,7 @@ function buildReal(storage: IosLikeStorage): Real {
       fetch: net.fetch,
     },
     debugFlags: { load: async () => ({ cameraDebugOn: false }), save: async () => undefined },
-    net: createFakeNetInfo(),
+    net: netInfo,
     page: { openPage: createFakePageOpener().open, isOnline: async () => true },
     log: createRecordingLogSink(),
     versionLabel: 'v0.3.0 (13)',
@@ -544,3 +553,85 @@ describe('UT-25: I-8（U7）アカウントの状態が unreadable で、設定�
     expect(r.controller.getSlice('account')).toMatchObject({ acknowledging: false, acknowledgeFailed: false, storageKinds: [] });
   });
 });
+
+describe('UT-25: I-9（U7 の R-08）止めが外れる道を、本物の U6 で通す', () => {
+  const OWNER = 'user-a';
+  const goneReply = () => json(200, { ok: false, error: { kind: 'account_gone' } });
+  const isOps = (url: string) => url.includes('/functions/v1/account-ops');
+  const userReply = () => json(200, { id: OWNER, aud: 'authenticated', role: 'authenticated', is_anonymous: true, app_metadata: {}, user_metadata: {}, identities: [], created_at: '2026-01-01T00:00:00Z' });
+  /** 入口の関数（account-ops）への頼みの答えを `ops` で決め、ユーザーを読む頼み（つながりの読み直し）には、匿名のユーザーを返す */
+  const respond = (ops: () => Response | Error) => (req: { url: string }) => (isOps(req.url) ? ops() : req.url.includes('/auth/v1/user') ? userReply() : json(404, {}));
+  const NOTE = { kind: 'delete', state: 'unsettled', startedAt: 1, fromUserId: OWNER, launchId: 'older-launch' };
+
+  /** 端末の写し：ログインと状態（anonymous か、決まっていない消すメモつき）を、本物の保存の部品で置く */
+  async function seedDevice(shared: Shared, state: Record<string, unknown>) {
+    const seed = createIosLikeStorage();
+    const r0 = buildReal(seed, shared);
+    await r0.services.padded.ensureMarkKey();
+    const sessions = createSessionStorage({
+      padded: r0.services.padded,
+      keyStore: shared.keyStore,
+      cipher: shared.cipher,
+      log: createAccountLogPort(() => undefined, () => Date.now()),
+    });
+    await sessions.write(sessionJson(Date.now(), 3600, { userId: OWNER }));
+    await r0.services.padded.write(ACCOUNT_KEY, JSON.stringify(state));
+    await r0.services.padded.whenMarksSettled();
+    return seed;
+  }
+
+  it('R-08：読めない起動 →「アカウントがない」→「もう一度」で読めたがメモを確かめられない（M54）→ 通信が戻る（reread が 1 回）→ メモが決まり、止めが外れて、M54 が消える。S0 に戻る', async () => {
+    const shared = newShared();
+    shared.net.setHandler(respond(goneReply));
+    const seed = await seedDevice(shared, { phase: 'anonymous', userId: OWNER, operationNote: NOTE });
+    const broken = seed.restart();
+    broken.faults.rejectGet.add(ACCOUNT_KEY); // この起動だけ、状態を読めない
+    const r = buildReal(broken, shared);
+    const reread = jest.spyOn(r.services.account, 'reread');
+    await r.boot();
+    expect(r.controller.getSlice('account').account).toMatchObject({ readStatus: 'unreadable', phase: 'gone', cleanupPending: true }); // 「アカウントがない」を受けた
+
+    // 「もう一度」：保存が読めるようになった。メモのアカウントを確かめる通信が落ちる
+    broken.faults.rejectGet.delete(ACCOUNT_KEY);
+    shared.net.setHandler(respond(() => new Error('offline')));
+    await r.controller.rereadAccountState();
+    await r.services.account.settled();
+    await flush();
+    expect(r.controller.getSlice('account').account).toMatchObject({ readStatus: 'ok', phase: 'gone', cleanupPending: true }); // M54（止め）のまま
+    expect(r.controller.getSlice('screen').route).toBe('welcome');
+
+    // 通信が戻る：通信が戻った知らせで、reread が 1 回。メモのアカウントは「もうない」
+    shared.net.setHandler(respond(goneReply));
+    const before = reread.mock.calls.length;
+    shared.netInfo.setOnline(false);
+    shared.netInfo.setOnline(true);
+    for (let i = 0; i < 20; i += 1) await flush();
+    await r.services.account.settled();
+    expect(reread.mock.calls.length).toBe(before + 1);
+    expect(r.controller.getSlice('account').account).toMatchObject({ phase: 'not_started', cleanupPending: false }); // 止めが外れた：S0（M54 は消える）
+    expect((r.controller.getSlice('account').account as { operationNote?: unknown }).operationNote).toBeUndefined();
+    expect(r.controller.getSlice('screen').route).toBe('welcome');
+  });
+
+  it('R-08（形 (a)）：保存が not_started で、残っているログインは死んでいる：止めが外れ、ログインが消えて、S0 のまま。止まり続けない', async () => {
+    const shared = newShared();
+    shared.net.setHandler(respond(goneReply));
+    const seed = await seedDevice(shared, { phase: 'not_started' });
+    const broken = seed.restart();
+    broken.faults.rejectGet.add(ACCOUNT_KEY);
+    const r = buildReal(broken, shared);
+    await r.boot();
+    expect(r.controller.getSlice('account').account).toMatchObject({ readStatus: 'unreadable', cleanupPending: true });
+    broken.faults.rejectGet.delete(ACCOUNT_KEY);
+    await r.controller.rereadAccountState();
+    for (let i = 0; i < 20; i += 1) await flush();
+    await r.services.account.settled();
+    const account = r.controller.getSlice('account').account;
+    expect(account).toMatchObject({ readStatus: 'ok', cleanupPending: false });
+    expect(account.phase).toBe('not_started'); // 表にない gone を書いていない
+    const sessions = createSessionStorage({ padded: r.services.padded, keyStore: shared.keyStore, cipher: shared.cipher, log: createAccountLogPort(() => undefined, () => Date.now()) });
+    expect((await sessions.read()).status).toBe('none'); // 死んだログインを消した
+    expect(r.controller.getSlice('screen').route).toBe('welcome');
+  });
+});
+

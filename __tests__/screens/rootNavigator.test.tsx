@@ -164,3 +164,52 @@ describe('route の変わり：遊び中・gone', () => {
     await waitFor(() => expect(screen.getByText('screen:welcome')).toBeTruthy());
   });
 });
+
+describe('U9 UT-02: S7・S8 の道（S0 を終えた人だけの組の中。外から開いた住所）', () => {
+  const urls = ['/prey', '/prey/mouse', '/prey/mouse?x=1'];
+
+  it.each(urls)('U9 UT-02: 読めなかった画面・読み込み中の間は、住所 %s を開いても、S7・S8 は出ない', async (url) => {
+    const loading = createRig();
+    await start(loading, url);
+    expect(screen.getByTestId('loading')).toBeTruthy();
+    expect(screen.queryByText(/^screen:prey/)).toBeNull();
+    const unreadable = createRig();
+    await start(unreadable, url);
+    await act(async () => unreadable.account.setView({ readStatus: 'unreadable', phase: 'anonymous' }));
+    await waitFor(() => expect(screen.getByRole('header', { name: SCREEN_TEXT.M44 })).toBeTruthy());
+    expect(screen.queryByText(/^screen:prey/)).toBeNull();
+  });
+
+  it.each(urls)('U9 UT-02: S0 を終える前（not_started・gone）に住所 %s を開くと、S0 になる。S7・S8 は出ない', async (url) => {
+    for (const extra of [{ phase: 'not_started' }, { phase: 'gone', goneReason: 'other_device' }]) {
+      const rig = createRig();
+      await start(rig, url);
+      await act(async () => rig.account.setView({ readStatus: 'ok', ...extra } as never));
+      await waitFor(() => expect(screen.getByText('screen:welcome')).toBeTruthy());
+      expect(screen.queryByText(/^screen:prey/)).toBeNull();
+    }
+  });
+
+  it('U9 UT-02: S0 を終えたあと（anonymous）は、/prey が S7 の道、/prey/mouse が S8 の道の画面', async () => {
+    const a = createRig();
+    await start(a, '/prey');
+    await act(async () => a.account.setView({ readStatus: 'ok', phase: 'anonymous' }));
+    await waitFor(() => expect(screen.getByText('screen:prey/index')).toBeTruthy());
+    const b = createRig();
+    await start(b, '/prey/mouse');
+    await act(async () => b.account.setView({ readStatus: 'ok', phase: 'anonymous' }));
+    await waitFor(() => expect(screen.getByText('screen:prey/[kind]')).toBeTruthy());
+  });
+
+  it('U9 UT-02: S7・S8 の道の名前は、home の組（S0 を終えた人だけの Stack.Protected）の中にだけある。welcome の組にはない', () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '../../src/screens/RootNavigator.tsx'), 'utf8') as string;
+    const block = (guard: string) => new RegExp(`<Stack\\.Protected guard=\\{${guard}\\}>([\\s\\S]*?)</Stack\\.Protected>`).exec(source)?.[1] ?? '';
+    const home = block("route === 'home'");
+    const welcome = block("route === 'welcome'");
+    expect(home).toContain('name="prey/index"');
+    expect(home).toContain('name="prey/[kind]"');
+    expect(welcome).not.toContain('prey');
+    expect(ROUTE_NAMES.home).toEqual(expect.arrayContaining(['prey/index', 'prey/[kind]']));
+    expect(ROUTE_NAMES.welcome).not.toEqual(expect.arrayContaining(['prey/index']));
+  });
+});

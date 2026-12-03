@@ -59,12 +59,12 @@ export const LEGACY_PENDING_KEY_V1 = 'nekoui.pending.v1';
 /**
  * 状態（phase）の移り方（BR1.2。`functional-spec.md` の 4.1 の表と図）。phase が変わる組だけをここに書く（同じ phase のままの書きかえは、いつも許す）。
  * ここにない組は、AccountService が状態を書かず、警告を 1 つ記録する（作りの誤り）。
- * **4.1 の表（凍結）より 2 行多い**：linked → anonymous と pending → linked（BR1.4：Auth のつながりの答えに従う）。わけと決めは `nfr-design-carryover.md`。
+ * **4.1 の表（凍結）より 3 行多い**：linked → anonymous と pending → linked（BR1.4：Auth のつながりの答えに従う）、pending → not_started（消した・まとめたあと S0 に戻す。M54 の形 (b)）。わけと決めは `nfr-design-carryover.md`。
  * 表を変えるときは、この 1 か所を直し、`nfr-design-carryover.md` に書く
  */
 const PHASE_CHANGES: Readonly<Record<AccountPhase, readonly AccountPhase[]>> = {
   not_started: ['anonymous', 'pending', 'linked'],
-  pending: ['anonymous', 'linked'], // pending → linked：コードの表に足した行（BR1.4。Auth のつながりの答えに従う。本人の決め (b)：メッセージ 3cc98850）
+  pending: ['anonymous', 'linked', 'not_started'], // pending → linked：コードの表に足した行（BR1.4。Auth のつながりの答えに従う。本人の決め (b)：メッセージ 3cc98850）。pending → not_started：足した行（消した・まとめたあと S0 に戻す。M54 の形 (b)。本人の決め：メッセージ 1bc88625）
   anonymous: ['linked', 'not_started', 'pending', 'gone'],
   linked: ['not_started', 'gone', 'anonymous'], // linked → anonymous：同じ（BR1.4。Auth が「つながっていない」と返したとき）
   gone: ['anonymous', 'pending', 'linked'],

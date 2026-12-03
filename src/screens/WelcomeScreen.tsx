@@ -47,8 +47,11 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
   const starting = running && op.kind === 'start';
   const restoring = running && op.kind === 'restore_welcome';
   const busy = running || pressing;
-  // 「戻している」以外の待ち（はじめる・押した直後・ほかの操作）は、文は出さず、サインインのボタンだけ押せなくする
-  const activity: AccountActivity = restoring ? 'restoring' : busy ? 'deleting' : 'none';
+  // 片付けを止めている間（`cleanupPending`）は、ボタンをずっと押せなくする（M54 が「新しくはじめることも、前の記録を戻すこともできません」と言うのと、見た目をそろえる。
+  // 読み直しの合間に押せて、M8 が出る、を作らない。本人の決め：メッセージ 06def406）。読み直しが走っている間も同じ（R-07）。戻るボタンは止めない（操作ではないので）
+  const blocked = busy || account.rereading || account.account.cleanupPending;
+  // 「戻している」以外の待ち（はじめる・押した直後・ほかの操作・読み直し）は、文は出さず、サインインのボタンだけ押せなくする
+  const activity: AccountActivity = restoring ? 'restoring' : blocked ? 'deleting' : 'none';
   const waitingText = starting ? WELCOME_TEXT.M1 : restoring ? ACCOUNT_TEXT.M3 : undefined;
 
   useBlockBack(busy);
@@ -123,7 +126,7 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
           label={WELCOME_TEXT.start}
           loadingLabel={WELCOME_TEXT.M1}
           loading={starting}
-          disabled={busy}
+          disabled={blocked}
           onPress={() => press({ kind: 'start' })}
           testID="welcome-start"
           style={styles.start}

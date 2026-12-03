@@ -32,9 +32,10 @@ const TABLE: Array<[AccountPhase, AccountPhase]> = [
   ['anonymous', 'gone'], // 消されていた
   ['linked', 'not_started'], // この端末で消した・ログインの情報が使えない
   ['linked', 'gone'], // 消されていた
-  // ここから 2 行は、4.1（凍結）にない。コードの表に足した（BR1.4：Auth のつながりの答えに従う。本人の決め (b)：メッセージ 3cc98850）
+  // ここから 3 行は、4.1（凍結）にない。コードの表に足した（BR1.4：Auth のつながりの答えに従う。本人の決め (b)：メッセージ 3cc98850）
   ['linked', 'anonymous'], // Auth が「つながっていない」と返した
   ['pending', 'linked'], // 作り直しが済んだセッションが、つないだ相手を持っていた
+  ['pending', 'not_started'], // この端末で消した・まとめた：S0 に戻す（M54 の形 (b)。本人の決め：メッセージ 1bc88625）
 ];
 
 const invalidLines = (h: AccountHarness) => h.lines.filter((l) => l.includes('invalid_transition'));
@@ -45,7 +46,7 @@ async function open(h: AccountHarness) {
 }
 
 describe('U6 UT-45 状態の移り方（BR1.2）', () => {
-  it('U6-UT-45: 5 つの phase の 25 通りの組が、表のとおり（同じ phase は許す。4.1 の 13 行＋足した 2 行。表にない 5 通りは許さない）', () => {
+  it('U6-UT-45: 5 つの phase の 25 通りの組が、表のとおり（同じ phase は許す。4.1 の 13 行＋足した 3 行。表にない 4 通りは許さない）', () => {
     let allowed = 0;
     for (const from of PHASES) {
       for (const to of PHASES) {
@@ -54,11 +55,11 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
         if (isAllowedPhaseChange(from, to)) allowed++;
       }
     }
-    expect(allowed).toBe(5 + TABLE.length); // 同じ 5 通り＋表の 15 通り（空の入力で通らないように、数も見る）
-    expect(TABLE).toHaveLength(15);
-    expect(PHASES.length * PHASES.length - allowed).toBe(5);
-    // 表にない 5 通り（どれも、書かれない）
-    for (const [from, to] of [['not_started', 'gone'], ['pending', 'not_started'], ['pending', 'gone'], ['linked', 'pending'], ['gone', 'not_started']] as const) {
+    expect(allowed).toBe(5 + TABLE.length); // 同じ 5 通り＋表の 16 通り（空の入力で通らないように、数も見る）
+    expect(TABLE).toHaveLength(16);
+    expect(PHASES.length * PHASES.length - allowed).toBe(4);
+    // 表にない 4 通り（どれも、書かれない）
+    for (const [from, to] of [['not_started', 'gone'], ['pending', 'gone'], ['linked', 'pending'], ['gone', 'not_started']] as const) {
       expect(isAllowedPhaseChange(from, to)).toBe(false);
     }
   });
@@ -258,7 +259,7 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
       });
     });
 
-    it('U6-UT-45: 読み直し（reread）の後片付け：保存の状態が pending だと gone へ移れない。記録もログインも消さず、cleanupPending はそのまま', async () => {
+    it('U6-UT-45: 読み直し（reread）の後片付け：保存の状態が pending（まだアカウントのない形）で、メモもない。gone を書こうとせず、止めを下ろす（M54 の形 (a)）。記録もログインも消さず、警告も出ない。何度読み直しても止まらない', async () => {
       const droid = androidLikeStorage();
       const h = createAccountHarness({ android: droid });
       await h.putSession();
@@ -275,23 +276,89 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
       expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true });
 
       await h.putState({ phase: 'pending' }); // 読めるようになったとき、保存の状態は pending（表では gone へ行けない）
+      second.ops.reply = () => ({ type: 'json', status: 200, body: { ok: true, data: {} } }); // このあとのふつうの確かめでは、アカウントがある
+      second.table.onInsert = () => ({ type: 'no_reply' }); // ふつうの確かめが送りを始めても、記録は端末に残る（捨てられていないことを見る）
       await second.account.reread();
       await second.account.settled();
 
-      // 読めた時点で、止めを置く（R-13）。メモリは保存の中身（pending）のままだが、外へは gone を見せる（画面と記録の持ち主を、そろえる）
-      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true });
+      expect(second.account.state().cleanupPending).toBe(false); // 止めが外れた（止まり続けない）
       expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1); // 記録は、捨てていない
       expect((await second.session.read()).status).toBe('session'); // ログインは、消していない
-      expect(pendingLines(second)).toEqual(['pending>gone']);
+      expect(pendingLines(second)).toEqual([]); // 警告は出ない
 
-      // 頼まれるたびに警告が 1 つ（もう 1 回読み直すと、もう 1 つ。消えるものはない）
-      await second.account.reread();
+      await second.account.reread(); // 30 秒ごとの読み直しが来ても、空振りも警告もない
       await second.account.settled();
-      expect(pendingLines(second)).toEqual(['pending>gone', 'pending>gone']);
-      expect(JSON.parse(droid.rows()[PENDING_KEY_V2])).toHaveLength(1);
+      expect(second.account.state().cleanupPending).toBe(false);
+      expect(pendingLines(second)).toEqual([]);
     });
 
-    it('U6-UT-45: 「消せた」の印のあるメモの後片付け（finishDeleteCleanup）：gone → not_started は表にない。記録もログインも消さず、「この端末で消した」も知らせない', async () => {
+    /** M54 の形 (a) の下ごしらえ：読めない起動で gone（片付けの途中）になり、そのあと保存を読むと pending（メモなし）。ログインは残る */
+    async function formA() {
+      const droid = androidLikeStorage();
+      const h = createAccountHarness({ android: droid });
+      await h.putSession();
+      await h.putState({ phase: 'anonymous', userId: USER_A });
+      h.table.onInsert = () => ({ type: 'no_reply' });
+      h.gate.next = fresh;
+      await open(h);
+      await h.records.saveRecord(record('disk1'));
+      const second = createAccountHarness({ android: droid, keyStore: h.keyStore });
+      second.gate.next = fresh;
+      second.ops.reply = () => goneReply;
+      droid.faults.failNextGet(ACCOUNT_KEY);
+      await open(second);
+      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true });
+      await h.putState({ phase: 'pending' });
+      second.table.onInsert = () => ({ type: 'no_reply' });
+      return { second };
+    }
+
+    it('U6-UT-45: 形 (a)・止めを始めた「アカウントがない」が本当だった（ログインが死んでいる）：死んだログインを消してから止めを下ろす。見えない止まりにならない（cleanupPending は偽・警告なし・ログインは消える）', async () => {
+      const { second } = await formA();
+      second.gate.next = { type: 'gone' }; // 残っているログインは、アカウントがない
+      await second.account.reread();
+      await second.account.settled();
+      expect(second.account.state().cleanupPending).toBe(false);
+      expect(second.auth.signIns).toBe(1); // 死んだログインを消したので、pending を作り直す道（reconcile）が、新しい匿名のアカウントを作った
+      expect(second.account.state()).toMatchObject({ phase: 'anonymous', cleanupPending: false });
+      expect(pendingLines(second)).toEqual([]);
+      second.gate.next = fresh;
+    });
+
+    it('U6-UT-45: 形 (a)・鍵の残りが長く、窓口は通信せずに fresh を返す形（止めを始めた「アカウントがない」は、使えた鍵での確かめから来た）：サーバーへ 1 回確かめて、死んでいれば、ログインを消して作り直す。見えない止まりにならない', async () => {
+      const { second } = await formA();
+      second.gate.next = fresh; // 窓口は、今も fresh（本物の `sessionGate` は、鍵が新しいと通信せずに fresh を返す）
+      let activityCalls = 0;
+      second.ops.reply = (op) => {
+        if (op !== 'report_activity') return { type: 'json', status: 200, body: { ok: true, data: {} } };
+        activityCalls += 1;
+        return activityCalls === 1 ? goneReply : { type: 'json', status: 200, body: { ok: true, data: {} } }; // 最初の確かめ（probeLogin）だけ「アカウントがない」。作り直したあとは、アカウントがある
+      };
+      await second.account.reread();
+      await second.account.settled();
+      expect(activityCalls).toBeGreaterThanOrEqual(1); // サーバーへ確かめた
+      expect(second.auth.signIns).toBe(1); // 死んだログインを消したので、pending を作り直す道が、新しい匿名のアカウントを作った
+      expect(second.account.state()).toMatchObject({ phase: 'anonymous', cleanupPending: false });
+      expect(pendingLines(second)).toEqual([]);
+    });
+
+    it('U6-UT-45: 形 (a)・ログインが生きているか確かめられない（通信がない）：止めは下ろさず、ログインも消さない。通信が戻った次の読み直しで片付く', async () => {
+      const { second } = await formA();
+      second.gate.next = { type: 'transient' };
+      await second.account.reread();
+      await second.account.settled();
+      expect(second.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true }); // 止めのまま（画面は gone）
+      expect((await second.session.read()).status).toBe('session');
+      expect(pendingLines(second)).toEqual([]);
+      second.gate.next = fresh;
+      second.ops.reply = () => ({ type: 'json', status: 200, body: { ok: true, data: {} } });
+      await second.account.reread();
+      await second.account.settled();
+      expect(second.account.state().cleanupPending).toBe(false);
+      expect(pendingLines(second)).toEqual([]);
+    });
+
+    it('U6-UT-45: 「消せた」の印のあるメモの後片付け（finishDeleteCleanup）：保存の phase がすでに gone（アカウントのない形）なら、phase は変えず（gone → not_started を足さない）、記録を捨て・ログインを消し・「この端末で消した」を知らせ・メモを消す。警告なし（M54 の形 (b)）', async () => {
       const seed = await pendingWithRecord();
       const h = reopen(seed);
       await h.putSession();
@@ -306,14 +373,15 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
       });
       await open(h);
 
-      expect(h.account.state()).toMatchObject({ phase: 'gone', operationNote: { serverConfirmed: true } }); // 変わっていない
-      expect(diskRecords(h)).toHaveLength(1);
-      expect((await h.session.read()).status).toBe('session');
-      expect(notified).toBe(0);
-      expect(pendingLines(h)).toEqual(['gone>not_started']);
+      expect(h.account.state()).toMatchObject({ phase: 'gone', goneReason: 'inactive', cleanupPending: false }); // phase は変わらない
+      expect(h.account.state().operationNote).toBeUndefined(); // メモは終わった
+      expect(diskRecords(h)).toEqual([]);
+      expect((await h.session.read()).status).toBe('none');
+      expect(notified).toBe(1);
+      expect(pendingLines(h)).toEqual([]);
     });
 
-    it('U6-UT-45: まとめは済んだとみる道（enterMerged）：gone → not_started は表にない。ログインを消さず、持ち主も空にしない', async () => {
+    it('U6-UT-45: まとめは済んだとみる道（enterMerged）：保存の phase がすでに gone なら、phase も gone の理由も変えず、持ち主を空にし、ログインを消し、メモを消す。警告なし（M54 の形 (b)）', async () => {
       const seed = await pendingWithRecord();
       const h = reopen(seed);
       await h.putSession();
@@ -325,9 +393,10 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
       h.gate.next = { type: 'gone' }; // メモのアカウントは、もうない
       await open(h);
 
-      expect(h.account.state()).toMatchObject({ phase: 'gone', operationNote: { kind: 'merge' } });
-      expect((await h.session.read()).status).toBe('session');
-      expect(pendingLines(h)).toEqual(['gone>not_started']);
+      expect(h.account.state()).toMatchObject({ phase: 'gone', goneReason: 'inactive', cleanupPending: false });
+      expect(h.account.state().operationNote).toBeUndefined();
+      expect((await h.session.read()).status).toBe('none');
+      expect(pendingLines(h)).toEqual([]);
     });
   });
 

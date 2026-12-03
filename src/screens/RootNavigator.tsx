@@ -7,8 +7,8 @@
  * 遊びの画面（`play`・`result`）は、スワイプでは戻れない。住所や道の値で、つなぐ・戻す・消すを始めない（操作は、画面のボタンだけから呼ばれる）。
  * 道のファイル（`app/welcome.tsx`・`app/settings.tsx` など）は、画面を作る Step 19 以降。名前は、ここで決めた形（`ROUTE_NAMES`）。
  * S7・S8（獲物。U9）の住所は `/prey`（S7）と `/prey/[kind]`（S8）。道のファイル（`app/prey/index.tsx`・`app/prey/[kind].tsx`）と、
- * `ROUTE_NAMES.home` への `'prey/index'`・`'prey/[kind]'` の足しと、下の `Stack.Protected`（home）への `Stack.Screen` の足しは、**U9 が、道のファイルを置くのと同じときに行う**
- * （道のファイルがない名前を `Stack` に置くと、開発の警告が出るため。U7 は足さない。`code-summary.md` の 3.20・6.7）。
+ * `ROUTE_NAMES.home` への `'prey/index'`・`'prey/[kind]'` の足しと、下の `Stack.Protected`（home）への `Stack.Screen` の足しは、U9 が、道のファイルを置くのと同じときに行った
+ * （道のファイルがない名前を `Stack` に置くと、開発の警告が出るため。`code-summary.md` の 3.20・6.7）。S7・S8 は、S0 を終えた人だけの組（`route === 'home'`）の中にある。
  */
 import { Stack } from 'expo-router';
 import React from 'react';
@@ -19,7 +19,7 @@ import { UnreadableScreen } from './UnreadableScreen';
 
 export const ROUTE_NAMES = {
   welcome: ['welcome'],
-  home: ['index', 'guide', 'play', 'result', 'records', 'settings'],
+  home: ['index', 'guide', 'play', 'result', 'records', 'settings', 'prey/index', 'prey/[kind]'],
   probe: ['camera-probe'],
 } as const;
 
@@ -39,6 +39,8 @@ export function RootNavigator() {
         <Stack.Screen name="result" options={{ gestureEnabled: false, animation: 'fade' }} />
         <Stack.Screen name="records" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="prey/index" />
+        <Stack.Screen name="prey/[kind]" />
       </Stack.Protected>
       <Stack.Protected guard={route === 'home' && cameraProbeOn}>
         {/* 実機でのカメラ部品の確かめ専用。確かめ用の表示（版を 7 回たたく）がオンのときだけ開く */}

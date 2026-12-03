@@ -1026,7 +1026,7 @@ describe('U6 R-01 消す頼みの返事を待つ間に「アカウントがな�
     expect(h.lines.filter((l) => l.includes('delete_cleanup_stopped'))).toHaveLength(0);
   });
 
-  it('U6-R01b: 後片付けが表で止まったとき（返事を待つ間にログインの情報が使えなくなり、phase が pending になった）は、「消せた」と返さない。警告が 1 つ。メモは残る', async () => {
+  it('U6-R01b: 返事を待つ間にログインの情報が使えなくなり、phase が pending になった形（M54 の形 (b)）：表の pending → not_started で S0 に戻し、後片付けを終え、「消せた」と返す。この端末で消したことを 1 回知らせ、メモを消す。警告なし', async () => {
     const h = await anonymous();
     await keep(h, 'r1');
     const deleted = jest.fn();
@@ -1039,11 +1039,15 @@ describe('U6 R-01 消す頼みの返事を待つ間に「アカウントがな�
     h.gate.next = undefined;
     expect(h.account.state().phase).toBe('pending');
     release();
-    expect(await pendingDelete).toEqual({ kind: 'delete', status: 'failed', error: { kind: 'server_error' } });
-    expect(h.lines.filter((l) => l.includes('delete_cleanup_stopped'))).toHaveLength(1);
-    expect(h.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(1); // pending>not_started（表にない移り方）
-    expect(deleted).not.toHaveBeenCalled();
-    expect(h.account.state().operationNote).toMatchObject({ kind: 'delete' }); // 次の起動で、決めてよいメモになる
+    expect(await pendingDelete).toEqual({ kind: 'delete', status: 'succeeded' });
+    await h.account.settled();
+    expect(h.lines.filter((l) => l.includes('delete_cleanup_stopped'))).toHaveLength(0);
+    expect(h.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+    expect(deleted).toHaveBeenCalledTimes(1);
+    expect(h.account.state().phase).toBe('not_started'); // S0 に戻る（新しい匿名のアカウントを、飼い主が押さずに作らない）
+    expect(h.account.state().operationNote).toBeUndefined(); // メモは終わった
+    expect(pending(h)).toBe(0);
+    expect((await h.session.read()).status).toBe('none');
   });
 
   it('U6-R01c: 返事が来ない（network）形でも、あとで「アカウントがない」を扱う。メモ（unsettled）が先に決める（BR6.9）：後片付けが済み、「この端末で消した」が 1 回届く', async () => {

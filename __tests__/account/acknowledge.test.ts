@@ -184,6 +184,61 @@ describe('U6 UT-44f 種類ごとの承認のある回復（表の「失うもの
     expect(h.account.state()).toMatchObject({ phase: 'not_started', readStatus: 'ok' });
   });
 
+  it('U6-R20: state の回復が書き込みを待つ間に reread が押され、書き込みが終わってから読みが返る形：終わった片付けを、また開かない（cleanupPending は偽・状態は回復したまま・ログが増えない）', async () => {
+    const seed = await seedAnonymous();
+    const h = reopen(seed, unreadable(ACCOUNT_KEY));
+    h.ops.reply = (op) => (op === 'report_activity' ? errReply('account_gone') : okReply());
+    await open(h);
+    expect(h.account.state()).toMatchObject({ phase: 'gone', cleanupPending: true, readStatus: 'unreadable' });
+    h.storage.faults.unreadableFiles.delete(ACCOUNT_KEY);
+    h.ops.reply = () => okReply(); // 回復のあとの確かめでは、アカウントがある（anonymous に戻る）
+    const flush = async () => {
+      for (let i = 0; i < 80; i++) await Promise.resolve();
+    };
+    let releaseWrite!: () => void;
+    const writeBlocker = new Promise<void>((r) => {
+      releaseWrite = r;
+    });
+    let releaseRead!: () => void;
+    const readBlocker = new Promise<void>((r) => {
+      releaseRead = r;
+    });
+    const origWrite = h.padded.write.bind(h.padded);
+    let writeEntered = false;
+    h.padded.write = async (...args: Parameters<typeof h.padded.write>) => {
+      if (args[0] === ACCOUNT_KEY) {
+        writeEntered = true;
+        await writeBlocker; // 回復の書き込みを待たせる
+      }
+      return origWrite(...args);
+    };
+    const origRead = h.padded.read.bind(h.padded);
+    let readEntered = false;
+    h.padded.read = async (key) => {
+      if (key === ACCOUNT_KEY) {
+        readEntered = true;
+        await readBlocker; // reread の読みを待たせる
+      }
+      return origRead(key);
+    };
+    const acknowledging = h.account.acknowledgeLoss('state');
+    await flush();
+    expect(writeEntered).toBe(true); // 回復は、書き込みの待ちに着いた
+    const rereading = h.account.reread();
+    await flush();
+    expect(readEntered).toBe(true); // reread は、読みの待ちに着いた（読む前の片付けの途中を見て、止めを置いた）
+    releaseWrite();
+    expect(await acknowledging).toEqual({ ok: true, kind: 'state' }); // 回復が終わった（片付けが終わった）
+    await h.account.settled();
+    expect(h.account.state()).toMatchObject({ cleanupPending: false, readStatus: 'ok' });
+    releaseRead(); // 読みが、書き込みが終わってから返る
+    await rereading;
+    await h.account.settled();
+    expect(h.account.state()).toMatchObject({ cleanupPending: false, readStatus: 'ok' }); // 終わった片付けを、また開いていない
+    expect(h.account.state().phase).not.toBe('gone'); // 回復した状態（anonymous）のまま
+    expect(savedState(h).phase).not.toBe('gone'); // 保存も、gone に書きなおしていない
+  });
+
   it('U6-UT-44f: state：読めない起動で account_gone を受けて cleanupPending のときも、cleanupPending が終わる（BR8.3 の順で、記録を捨て、ログインを消す）', async () => {
     const seed = await seedAnonymous();
     const h = reopen(seed, unreadable(ACCOUNT_KEY));
