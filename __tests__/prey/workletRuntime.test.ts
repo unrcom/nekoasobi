@@ -78,7 +78,7 @@ describe('BR7.3: UI スレッドの形で動かす見張り', () => {
     expect(asUiRuntime(createMouse)(0, half, 1.5).size).toBe(1.5);
   });
 
-  it('BR7.3: the five kinds step, get touched, are drawn, watch the finger and take the bored multiplier in the form of the UI thread, without throwing', () => {
+  it('BR7.3: every kind in the catalog steps, get touched, are drawn, watch the finger and take the bored multiplier in the form of the UI thread, without throwing', () => {
     const ui = uiOperations();
     const w = createWorld({ specs: specsOf(evenly(30)), field: tablet, isTablet: true, now: 0, rand: half });
     let now = 0;

@@ -1,7 +1,7 @@
 import { splitEvenly, toPreyCounts, type PreyCounts } from '../../src/prey/mix';
 import type { PreySpawnSpec } from '../../src/prey/types';
 
-/** 合計 total 匹を、5 種類に同じ数ずつ分けた種類ごとの数（30 匹なら各 6 匹）。 */
+/** 合計 total 匹を、種類の一覧のすべてに、できるだけ同じ数ずつ分けた種類ごとの数。 */
 export function evenly(total: number): PreyCounts {
   return toPreyCounts(splitEvenly(total));
 }

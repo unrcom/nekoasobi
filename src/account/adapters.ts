@@ -11,7 +11,7 @@
  * - 通信の有無：`@react-native-community/netinfo`。つながっていると言っても、決めるのは頼みの結果（TS9）
  */
 import type { CipherPort, ClockPort, IdPort, KeyStorePort, NetPort, SealedBox, TimerPort } from './ports';
-import { utf8Decode, utf8Encode } from './utf8';
+import { base64Encode, utf8Decode, utf8Encode } from './utf8';
 
 export const systemClock: ClockPort = { now: () => Date.now() };
 
@@ -45,7 +45,13 @@ export function createExpoCipher(): CipherPort {
       const Crypto = load();
       const key = await Crypto.AESEncryptionKey.import(keyBase64, 'base64');
       const sealed = await Crypto.aesEncryptAsync(utf8Encode(plaintext), key);
-      return { iv: await sealed.iv('base64'), ct: await sealed.ciphertext({ includeTag: true, encoding: 'base64' }) };
+      // `ciphertext` の `encoding: 'base64'` は、ネイティブ（iOS・Android）が読まない（読む名前は `outputFormat`）ので、バイト列で受けて、自分で base64 にする。
+      // バイト列でなければ（部品の動きが変わったら）、文字でないものを保存に入れないよう、ここで投げる（Build and Test の BT-R0 で見つけた誤りの直し）
+      const ciphertext = await sealed.ciphertext({ includeTag: true });
+      if (!ArrayBuffer.isView(ciphertext)) throw new Error('expo-crypto ciphertext did not return bytes');
+      const iv = await sealed.iv('base64');
+      if (typeof iv !== 'string') throw new Error('expo-crypto iv did not return a string');
+      return { iv, ct: base64Encode(ciphertext) };
     },
     async decrypt(keyBase64, box) {
       const Crypto = load();

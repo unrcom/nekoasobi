@@ -245,7 +245,7 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
   });
 
   // 実際に配る形（紐＝dash・しっぽ＝peek・ネズミ＝peek＋dash の部品をかぶせた動き）を、世界を通して見る（レビュー R-04）
-  it.each(['string', 'tail', 'mouse'])('BR1.2: a %s with its modifiers is out of the screen when the world sees it done, and it comes back', (kindId) => {
+  it.each(['string', 'tail', 'mouse', 'ball', 'kedama'])('BR1.2: a %s with its modifiers is out of the screen when the world sees it done, and it comes back', (kindId) => {
     const rand = seeded(23);
     const w = createWorld({ specs: [spec(kindId, 0, 0)], field: tablet, isTablet: true, now: 0, rand });
     const a = w.agents[0];

@@ -2,7 +2,7 @@
  * U6 UTF-8 の変換（`src/account/utf8.ts`。純粋）。暗号の窓口（`adapters.ts`）が、ログインの値（JSON の文字）をバイト列にして渡し、解いたバイト列を文字に戻すために使う。
  * `TextEncoder`・`TextDecoder`（Node）と同じ結果になること、行き来で元に戻ることを確かめる。
  */
-import { utf8Decode, utf8Encode } from '../../src/account/utf8';
+import { base64Encode, utf8Decode, utf8Encode } from '../../src/account/utf8';
 
 const SAMPLES = [
   '',
@@ -32,5 +32,21 @@ describe('U6 utf8（純粋）', () => {
     expect(utf8Decode(Uint8Array.from([0x80, 0x62]))).toBe('�b'); // 継続のバイトだけ
     expect(utf8Decode(Uint8Array.from([0xc0, 0xaf]))).toBe('��'); // 長すぎる形
     expect(utf8Decode(Uint8Array.from([0xed, 0xa0, 0x80]))).not.toContain('\ud800'); // サロゲートの符号は、文字にしない
+  });
+});
+
+describe('U6 base64Encode（純粋。BT-R0 の直し）', () => {
+  it('U6-B64: 長さ 0〜70 のバイト列（0・255 を含む）が、Node の Buffer と同じ base64 の文字になる（埋めの `=` も同じ）', () => {
+    for (let n = 0; n <= 70; n += 1) {
+      const bytes = Uint8Array.from({ length: n }, (_, i) => (i * 37 + (i % 7 === 0 ? 255 : 0) + n) & 0xff);
+      expect(base64Encode(bytes)).toBe(Buffer.from(bytes).toString('base64'));
+    }
+  });
+
+  it('U6-B64: 既知の値（RFC 4648 の例）と、全部 0・全部 255 が合う', () => {
+    const text = (s: string) => base64Encode(new TextEncoder().encode(s));
+    expect([text(''), text('f'), text('fo'), text('foo'), text('foob'), text('fooba'), text('foobar')]).toEqual(['', 'Zg==', 'Zm8=', 'Zm9v', 'Zm9vYg==', 'Zm9vYmE=', 'Zm9vYmFy']);
+    expect(base64Encode(new Uint8Array(4))).toBe('AAAAAA==');
+    expect(base64Encode(new Uint8Array(3).fill(255))).toBe('////');
   });
 });

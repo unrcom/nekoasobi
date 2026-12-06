@@ -20,7 +20,7 @@ import { UnreadableScreen } from './UnreadableScreen';
 export const ROUTE_NAMES = {
   welcome: ['welcome'],
   home: ['index', 'guide', 'play', 'result', 'records', 'settings', 'prey/index', 'prey/[kind]'],
-  probe: ['camera-probe'],
+  probe: ['camera-probe', 'temp-check'],
 } as const;
 
 export function RootNavigator() {
@@ -45,6 +45,8 @@ export function RootNavigator() {
       <Stack.Protected guard={route === 'home' && cameraProbeOn}>
         {/* 実機でのカメラ部品の確かめ専用。確かめ用の表示（版を 7 回たたく）がオンのときだけ開く */}
         <Stack.Screen name="camera-probe" />
+        {/* TEMP-U3-CHECK・TEMP-U6-CHECK：Build and Test の実機の確かめ専用。確かめが終わったら消す */}
+        <Stack.Screen name="temp-check" />
       </Stack.Protected>
     </Stack>
   );

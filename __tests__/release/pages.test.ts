@@ -43,12 +43,20 @@ describe('docs/release（2 ページとストアの文）', () => {
     expect(privacy).toContain('カメラの映像と見分けた結果を Google に送らない');
   });
 
-  test('ポリシー：ログインの情報を控えに入れないようにしている文と、前の記録を見られなくなることがあること・戻し方がある（NFR3.5・NFR8.1。U4 の Step 2 で、言い切りを弱めた）', () => {
-    expect(privacy).toContain('ログインの情報は、端末の控え（バックアップ）に入れないようにしています');
+  test('ポリシー：ログインの情報は暗号にして端末の中に置き、控えに入っても別の端末では使えないこと・前の記録を見られなくなることがあること・戻し方がある（NFR3.5・NFR8.1。T5 の結果に合わせた。2026-12-06）', () => {
+    expect(privacy).toContain('ログインの情報は、暗号にして端末の中に置きます');
+    expect(privacy).toContain('この端末から出ない形で置く');
+    expect(privacy).toContain('控え（バックアップ）に暗号にしたログインの情報が入っても、別の端末では使えません');
     expect(privacy).toContain('前の記録を見られなくなることがあります');
     expect(privacy).toContain('前の記録を戻す');
-    // 確かめていない iOS の控えを、言い切らない
+    // 事実と違った前の言い方（控えに入れない）を、戻さない。控えから戻らない、とも言い切らない
+    expect(privacy).not.toContain('控え（バックアップ）に入れないようにしています');
     expect(privacy).not.toContain('から戻しません');
+  });
+
+  test('ポリシー：データを置く地域は、日本（東京）。本物のプロジェクトの地域 ap-northeast-1 に合わせた（2026-12-06）', () => {
+    expect(privacy).toContain('置く地域は、日本（東京）です');
+    expect(privacy).not.toContain('日本に近い地域');
   });
 
   test('ポリシー：落ちたときの知らせ（使う人が許したときだけ）と、使い方のデータを送らないこと（NFR11.3）。問い合わせ先がある', () => {

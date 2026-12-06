@@ -31,6 +31,7 @@ export const HOME_ROUTES = {
   records: '/records',
   settings: '/settings',
   cameraProbe: '/camera-probe',
+  tempCheck: '/temp-check', // TEMP-U3-CHECK・TEMP-U6-CHECK（確かめが終わったら消す）
 } as const;
 
 export type HomeScreenProps = {
@@ -160,6 +161,10 @@ export function HomeScreen({ focusHandleOf, versionLabel }: HomeScreenProps) {
             onPress={() => router.push(HOME_ROUTES.cameraProbe)}
             testID="home-camera-probe"
           />
+        ) : null}
+        {/* TEMP-U3-CHECK・TEMP-U6-CHECK */}
+        {cameraProbeOn ? (
+          <Button label="実機の確かめ（一時）" variant="link" onPress={() => router.push(HOME_ROUTES.tempCheck)} testID="home-temp-check" />
         ) : null}
       </ScrollView>
     </Screen>

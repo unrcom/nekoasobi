@@ -12,7 +12,7 @@
       "supportsTablet": true,
       "requireFullScreen": false,
       "bundleIdentifier": "dev.nekoui.app",
-      "buildNumber": "26",
+      "buildNumber": "28",
       "appleTeamId": "XAFS99C4CC",
       "usesAppleSignIn": true,
       "icon": {
@@ -27,8 +27,8 @@
       }
     },
     "android": {
-      "package": "dev.nekoui.app",
-      "versionCode": 26,
+      "package": "com.llamune.nekoasobi",
+      "versionCode": 28,
       "permissions": [
         "android.permission.CAMERA"
       ],
@@ -72,7 +72,13 @@
           "label": "ネコあそび"
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.853636906342-rs10egdc46p4qut355g8qflr4kcmnq51"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false
