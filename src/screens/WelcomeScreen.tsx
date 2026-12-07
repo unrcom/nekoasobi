@@ -1,7 +1,7 @@
 /**
  * S0 はじめに（WelcomeScreen。WF3・4.3。Step 19）。route が welcome のとき（`RootNavigator` の `Stack.Protected`）に出る。
  * 並び（フォーカスの順。interaction-spec §5）：見出し「ネコあそび」→ 片付け中の帯（M54）→ わけの 1 行（M26・M27・M35・M36）→ 説明 →
- * 前の版の記録の帯（M12）→ カメラの説明（本人の言葉のまま。FR7.6）→ プライバシーポリシー → 待つ間の文・まちがいの文 → 「はじめる」→ 前の記録を戻す。
+ * 前の版の記録の帯（M12）→ カメラの説明（本人の言葉のまま。FR7.6）→ プライバシーポリシー → 待つ間の文・まちがいの文 → 「はじめる」→ 前に使っていたアカウントで入る（サインイン）。
  * 3 つのボタン（はじめる・Apple・Google）は、押した同期でまとめて押せなくなり（`usePressOnce` の 1 つの latch）、操作が走っている間は、結果が返るまで押せない。
  * 待つ間（M1・M3）は、出たとき 1 回読み上げる。結果の文（M2・M5・M8・M9・M42）は、controller が 1 回読み上げ済み。ここは出すだけ。
  * 通信がない・返事がないときの「はじめる」は、エラーを出さず、U6 が S2 の側（pending）へ進める。ここで時計は使わない（NFR2.3）。
@@ -47,7 +47,7 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
   const starting = running && op.kind === 'start';
   const restoring = running && op.kind === 'restore_welcome';
   const busy = running || pressing;
-  // 片付けを止めている間（`cleanupPending`）は、ボタンをずっと押せなくする（M54 が「新しくはじめることも、前の記録を戻すこともできません」と言うのと、見た目をそろえる。
+  // 片付けを止めている間（`cleanupPending`）は、ボタンをずっと押せなくする（M54 が「新しくはじめることも、前に使っていたアカウントで入ることもできません」と言うのと、見た目をそろえる。
   // 読み直しの合間に押せて、M8 が出る、を作らない。本人の決め：メッセージ 06def406）。読み直しが走っている間も同じ（R-07）。戻るボタンは止めない（操作ではないので）
   const blocked = busy || account.rereading || account.account.cleanupPending;
   // 「戻している」以外の待ち（はじめる・押した直後・ほかの操作・読み直し）は、文は出さず、サインインのボタンだけ押せなくする
@@ -89,7 +89,7 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
 
   return (
     <Screen testID="welcome">
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} testID="welcome-scroll">
         <AppName testID="welcome-heading" headingRef={headingRef} />
 
         {account.account.cleanupPending ? <NoticeBanner text={WELCOME_TEXT.M54} testID="welcome-M54" /> : null}
@@ -139,7 +139,6 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
             providers={account.providers}
             activity={activity}
             hideStatus
-            onLink={() => undefined}
             onRestore={(provider) => press({ kind: 'restore', provider })}
             onDelete={() => undefined}
             testID="welcome-account"

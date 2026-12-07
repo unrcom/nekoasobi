@@ -3,16 +3,16 @@
     "name": "CATCHA",
     "slug": "nekoui",
     "scheme": "nekoui",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FFFFFF",
     "icon": "./assets/icon/icon-light.png",
     "ios": {
       "supportsTablet": true,
-      "requireFullScreen": false,
+      "requireFullScreen": true,
       "bundleIdentifier": "dev.nekoui.app",
-      "buildNumber": "28",
+      "buildNumber": "29",
       "appleTeamId": "XAFS99C4CC",
       "usesAppleSignIn": true,
       "icon": {
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "com.llamune.nekoasobi",
-      "versionCode": 28,
+      "versionCode": 29,
       "permissions": [
         "android.permission.CAMERA"
       ],

@@ -90,14 +90,14 @@ describe('U3 読み手（LC3。SD9・BR9.1〜BR9.7）', () => {
     expect(result.repairedParts).toEqual(['ball', 'kedama']);
   });
 
-  it('U3-BR9.4: 範囲の外・刻みの外は、いちばん近い値に合わせる（大きさ 3 倍は 2 倍・45 秒は 60 秒・上限 200 分は 120 分）', () => {
+  it('U3-BR9.4: 範囲の外・刻みの外は、いちばん近い値に合わせる（大きさ 3 倍は 2 倍・間 61 秒は 30 秒・45 秒は 60 秒・上限 200 分は 120 分）', () => {
     const { result } = parse(
       storedText({
         prey: { string: { sizeScale: 3, speedScale: 0.1, count: 99, intervalSec: 61, spreadSec: 0.3 } },
         play: { absentEndSeconds: 45, boredSeconds: 20, playCapMinutes: 200 },
       }),
     );
-    expect(result.settings.preySetups[0]).toMatchObject({ sizeScale: 2, speedScale: 0.5, count: 20, intervalSec: 60, spreadSec: 0.5 });
+    expect(result.settings.preySetups[0]).toMatchObject({ sizeScale: 2, speedScale: 0.5, count: 20, intervalSec: 30, spreadSec: 0.5 });
     expect(result.settings.playPreferences).toMatchObject({ absentEndSeconds: 60, boredSeconds: 30, playCapMinutes: 120 });
     expect(result.notice).toBe(true);
   });
@@ -154,7 +154,7 @@ describe('U3 読み手（LC3。SD9・BR9.1〜BR9.7）', () => {
   it('U3-BR9.3: 値の型が違う項目（"yes" の音・数でない数・文字の「✓」）は、その値だけ初めの値にする', () => {
     const { result } = parse(storedText({ prey: { tail: { selected: 'yes', count: '3', sizeScale: null } }, play: { background: 7 } }));
     expect(result.settings.preySetups[1]).toMatchObject({ selected: true, count: 1, sizeScale: 1 });
-    expect(result.settings.playPreferences.background).toBe('dark');
+    expect(result.settings.playPreferences.background).toBe('light'); // 型が違う背景（7）は初めの値。0.3.1 で初めの値が「白」になった
     expect([...result.repairedParts].sort()).toEqual(['play.background', 'tail.count', 'tail.selected', 'tail.sizeScale']);
   });
 
@@ -229,7 +229,7 @@ describe('U3 書く前に整える（BR8.2。normalizeSettings・toStored）', (
 
   it('U3-T04: 書いて読み直すと、同じ設定（ok）。範囲いっぱいの値でも変わらない', () => {
     const s = settingsWith((x) => ({
-      preySetups: x.preySetups.map((p, i) => ({ ...p, selected: i < 2, count: 20, intervalSec: 60, spreadSec: 60, sizeScale: 2, speedScale: 0.5 })),
+      preySetups: x.preySetups.map((p, i) => ({ ...p, selected: i < 2, count: 20, intervalSec: 30, spreadSec: 30, sizeScale: 2, speedScale: 0.5 })),
       playPreferences: { playCapMinutes: 'unlimited', absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light' },
     }));
     const read = parse(JSON.stringify(toStored(s))).result;

@@ -100,12 +100,18 @@ describe('U8-UT-01: 5 つの終わり方で、saveRecord が 1 回・router.repl
     expect(getLatestResult()).toMatchObject({ endReason: 'playCap' });
   });
 
-  it('U8-UT-01: 後ろに回った（iPhone・iPad）', async () => {
+  // 0.3.1（B-10）で変えた：iPhone・iPad は、後ろに回ったとき、その場では終えず（仮の記録を置いて止める）、
+  // 180 秒を超えて戻ったときに、後ろに回った時刻で終える。終わるときの saveRecord 1 回・router.replace より前は、変わらない
+  it('U8-UT-01: 後ろに回った（iPhone・iPad）：180 秒を超えて戻ったとき、後ろに回った時刻で終わる', async () => {
     const { h, os, touch } = await start();
     const save = saveSpy(h);
     await touch();
     await advance(2_000);
     await act(async () => os.goBackground('ios'));
+    expect(save).not.toHaveBeenCalled(); // 仮を置いて止めただけ（本物の保存は、終わるとき）
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    jest.setSystemTime(Date.now() + 181_000); // 後ろにいる間（タイマーは止まる）
+    await act(async () => os.comeBack('ios'));
     expect(save).toHaveBeenCalledTimes(1);
     expect(order(save as unknown as jest.Mock)).toBeLessThan(order(mockRouter.replace));
     expect(getLatestResult()).toMatchObject({ endReason: 'background' });
@@ -154,10 +160,13 @@ describe('U8-UT-02: 記録にしない遊び', () => {
   });
 });
 
-describe('U8-UT-03: 後ろに回った同じ呼び出しの中で saveRecord', () => {
-  it('U8-UT-03: 後ろに回った知らせの中（同期）で saveRecord が呼ばれ、router.replace より前', async () => {
+// 0.3.1（B-10）で変えた：後ろに回った同じ呼び出しの中で書き込みを頼む約束（R-02・RD-1）は、変わらない。
+// 頼む相手が、終わるときの saveRecord から、仮の記録の saveDraft になった（結果の画面へは、まだ移さない）。
+describe('U8-UT-03: 後ろに回った同じ呼び出しの中で、記録の書き込みを頼む（saveDraft）', () => {
+  it('U8-UT-03: 後ろに回った知らせの中（同期）で saveDraft が呼ばれる。結果の画面へは移らず、saveRecord はまだ呼ばれない', async () => {
     const { h, os, touch } = await start();
     const save = saveSpy(h);
+    const draft = jest.spyOn(h.records.service, 'saveDraft');
     await touch();
     await advance(1_000);
     let calledInside = -1;
@@ -165,10 +174,11 @@ describe('U8-UT-03: 後ろに回った同じ呼び出しの中で saveRecord', (
       os.emit('inactive'); // iPhone・iPad：先に inactive
       os.emit('background');
       // タイマーも約束の解決も進めていない、同じ呼び出しの中
-      calledInside = save.mock.calls.length;
+      calledInside = draft.mock.calls.length;
     });
     expect(calledInside).toBe(1);
-    expect(order(save as unknown as jest.Mock)).toBeLessThan(order(mockRouter.replace));
+    expect(save).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });
 

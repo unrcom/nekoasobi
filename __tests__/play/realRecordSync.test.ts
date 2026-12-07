@@ -102,15 +102,26 @@ describe('U8-IT-01: 送り直しの通信を遅らせた本物の上で、後ろ
     await touch();
     await advance(2_000);
     const before = countCalls(real.storage, 'setItem', KEY);
-    await act(async () => os.goBackground('ios')); // 後ろに回った知らせの同じ呼び出しの中で saveRecord
+    // 0.3.1（B-10）で変えた：後ろに回った知らせの同じ呼び出しの中で頼むのは、仮の記録（saveDraft）。結果の画面へは移さず、送りの通信にも並ばない
+    await act(async () => os.goBackground('ios'));
+    await act(async () => flush(40));
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(countCalls(real.storage, 'setItem', KEY)).toBeGreaterThan(before); // 通信の返事を進める前に、保存に届いた
+    const stored = JSON.parse(real.storage.disk.file(KEY) as string) as Array<{ clientId: string; draft?: boolean }>;
+    const drafts = stored.filter((r) => r.draft === true);
+    expect(drafts).toHaveLength(1); // 仮が、印つきで、端末に置かれた
+    expect(real.table.inserts).toHaveLength(1); // 仮は送らない（送りの通信は、前に始めた 1 件だけ）
+    // 180 秒を超えて戻ると、同じ clientId の本物が、仮を置き換えて、結果の画面へ。返事の前に kept
+    jest.setSystemTime(Date.now() + 181_000);
+    await act(async () => os.comeBack('ios'));
     await act(async () => flush(40));
     expect(mockRouter.replace).toHaveBeenCalledWith('/result');
-    expect(countCalls(real.storage, 'setItem', KEY)).toBeGreaterThan(before); // 通信の返事を進める前に、保存に届いた
-    const stored = JSON.parse(real.storage.disk.file(KEY) as string).map((r: { clientId: string }) => r.clientId);
     const result = getLatestResult();
     const clientId = result?.recorded ? result.record.clientId : '';
-    expect(clientId).not.toBe('');
-    expect(stored).toContain(clientId);
+    expect(clientId).toBe(drafts[0].clientId);
+    const storedAfter = JSON.parse(real.storage.disk.file(KEY) as string) as Array<{ clientId: string; draft?: boolean }>;
+    expect(storedAfter.filter((r) => r.clientId === clientId)).toHaveLength(1); // 二重にならない
+    expect(storedAfter.some((r) => r.draft === true)).toBe(false);
     expect(real.sync.recordState(clientId)).toBe('kept'); // 返事の前に kept
 
     real.table.onInsert = () => OK;

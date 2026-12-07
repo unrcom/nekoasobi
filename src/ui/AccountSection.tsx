@@ -2,11 +2,13 @@
  * AccountSection（S0・S9 のアカウントのまとまり。FR8.9・FR9.1・FR9.2・FR9.7。機能の仕様の 4.4 の表）。
  * 状態は AppState から渡してもらう（ここでは、押せるか・何を出すかの形だけを決める）。文は 1 か所の定数（`ACCOUNT_TEXT`。SD10）。
  *   S9  pending                  ボタンをすべて押せなくし、M11
- *   S9  anonymous                「記録を守る」（つなぐ）・「前の記録を戻す」・「記録とアカウントを消す」。結果の文があれば、まとまりの下に
+ *   S9  anonymous                「記録を守る」（見出し・説明・サインインのボタン）と「記録とアカウントを消す」だけ。結果の文があれば、まとまりの下に。
+ *                                サインインのボタンは `onRestore`（まとめる道。`restore_merge`）だけに結ぶ（0.3.1。OQ9。つなぐ道は S9 からは通らない）
  *   S9  linked                   「○○ のアカウントにつないでいます」とアドレス・「記録とアカウントを消す」だけ
- *   S9  つないでいる間・戻している間  ボタンをすべて押せなくし、M4 か M3（待つ間の文）
- *   S0                           「前の記録を戻す」だけ（Apple は iOS だけ）。はじめる・説明・わけの 1 行は WelcomeScreen
- * Android は Google だけと M30（Apple のボタンも Apple の文もない）。Apple と Google のボタンは、同じ大きさ（同じ部品・同じ種類）。
+ *   S9  サインインしている間      ボタンをすべて押せなくし、M3（待つ間の文）
+ *   S0                           「前に使っていたアカウントで入る」だけ（Apple は iOS だけ）。はじめる・説明・わけの 1 行は WelcomeScreen
+ * Android の S0 は Google だけと M30（Apple のボタンも Apple の文もない）。S9 に M30 は出さない（0.3.1。v1.0 は iOS だけ）。
+ * Apple と Google のボタンは、同じ大きさ（同じ部品・同じ種類）。Apple の公式のボタンは、S0・S9 とも `SIGN_IN`（文はシステムが出す）。
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -18,21 +20,25 @@ import { colors, fontSize, PROVIDER_BUTTON_HEIGHT, PROVIDER_BUTTON_RADIUS, spaci
 
 /** 文は、ここだけに置く（SD10） */
 export const ACCOUNT_TEXT = {
-  M3: '記録を戻しています',
+  /** M3：サインインしている間（S9 の「記録を守る」・S0 のサインイン） */
+  M3: 'サインインして、記録をまとめています',
+  /** M4：`link`（つなぐ）の待つ間。S9 のボタンは `link` を通さなくなったので、S9 からは出ない（サービスの `link` は残す） */
   M4: 'つないでいます',
   M11: '通信がつながると使えます',
-  M30: 'Apple のアカウントにつないだ記録は、Android では戻せません。',
+  M30: 'Apple でサインインした記録は、Android では使えません。',
   protectHeading: '記録を守る',
-  protectBoth: 'アプリを消したときや端末を替えたときに記録を戻すには、先に Apple か Google のアカウントにつないでおいてください。',
-  protectGoogleOnly: 'アプリを消したときや端末を替えたときに記録を戻すには、先に Google のアカウントにつないでおいてください。',
-  restoreHeading: '前の記録を戻す',
+  protectBoth:
+    'アプリを消したときや端末を替えたときに、同じ記録を使うには、Apple か Google のアカウントでサインインしておいてください。ほかの端末ですでにサインインしているアカウントなら、この端末の記録も、そのアカウントにまとめます。',
+  protectGoogleOnly:
+    'アプリを消したときや端末を替えたときに、同じ記録を使うには、Google のアカウントでサインインしておいてください。ほかの端末ですでにサインインしているアカウントなら、この端末の記録も、そのアカウントにまとめます。',
+  restoreHeading: '前に使っていたアカウントで入る',
   linkedApple: 'Apple のアカウントにつないでいます',
   linkedGoogle: 'Google のアカウントにつないでいます',
   appleRelay: '（Apple の転送用のアドレスです）',
   deleteButton: '記録とアカウントを消す',
   // Apple のボタンの文は、ここに書かない（公式のボタンがシステムの言葉で出す。本人の決め：メッセージ 2e58c9c1）
-  link: { google: 'Google のアカウントにつなぐ' },
-  restore: { google: 'Google で前の記録を戻す' },
+  /** Google のボタン（S9 の「記録を守る」・S0。押す前に、記録の有無を約束しない文） */
+  signIn: { google: 'Google でサインイン' },
 } as const;
 
 /** Apple でメールを非公開にしたときの転送用のアドレスか */
@@ -40,7 +46,7 @@ export function isAppleRelayAddress(email: string | undefined): boolean {
   return typeof email === 'string' && /@privaterelay\.appleid\.com$/i.test(email.trim());
 }
 
-/** 今の操作：none＝なし／linking＝つないでいる（M4）／restoring＝記録を戻している（M3）／deleting＝消している（S9a が出ている。ボタンを押せなくする） */
+/** 今の操作：none＝なし／linking＝つないでいる（M4）／restoring＝サインインして、まとめている・入っている（M3）／deleting＝消している（S9a が出ている。ボタンを押せなくする） */
 export type AccountActivity = 'none' | 'linking' | 'restoring' | 'deleting';
 
 export type AccountSectionProps = {
@@ -52,9 +58,9 @@ export type AccountSectionProps = {
   linkedProvider?: Provider;
   linkedEmail?: string;
   activity: AccountActivity;
-  /** 結果の文（M6・M7・M8・M9・M10）。まとまりの下に出す。ない・空なら出さない */
+  /** 結果の文（M6・M8・M9・M10・M63 など）。まとまりの下に出す。ない・空なら出さない */
   result?: { text: string; tone: 'error' | 'info' };
-  onLink: (provider: Provider) => void;
+  /** サインインのボタンを押したとき。S9 の「記録を守る」も、S0 のサインインも、これを呼ぶ（S9 は `restore_merge`・S0 は `restore_welcome` に結ぶのは呼び手） */
   onRestore: (provider: Provider) => void;
   onDelete: () => void;
   /** 真のとき、待つ間の文と結果の文を、このまとまりの中に出さない（S0 は、「はじめる」の上に自分で出す。mockups の S0） */
@@ -69,30 +75,31 @@ export type AccountSectionProps = {
 export function AccountSection(props: AccountSectionProps) {
   const { place, providers, phase, activity, result, testID = 'account-section' } = props;
   const hasApple = providers.includes('apple');
-  const androidNote = !hasApple; // Apple がない（Android）形では、M30 を出す
+  const androidNote = !hasApple; // Apple がない（Android）形では、S0 に M30 を出す（S9 には出さない）
   const pending = place === 'settings' && phase === 'pending';
   const busy = activity !== 'none';
   const allOff = pending || busy;
   const waiting = activity === 'linking' ? ACCOUNT_TEXT.M4 : activity === 'restoring' ? ACCOUNT_TEXT.M3 : undefined;
 
   /**
-   * サインインのボタン 1 つ。Apple は公式のボタン（つなぐ＝CONTINUE・戻す＝SIGN_IN。文は書かない）、Google はふつうのボタン。
-   * 2 つは、同じ高さ・同じ幅・同じ角の丸み（`PROVIDER_BUTTON_*`。UT-21）。
+   * サインインのボタン 1 つ。S0 は `restore`、S9 の「記録を守る」は `protect`（見分けの名前だけ違う。押したら、どちらも `onRestore`）。
+   * Apple は公式のボタン（どちらも SIGN_IN。文は書かない。0.3.1：S9 は CONTINUE をやめた。ボタンの文を「Google でサインイン」にそろえたため）、
+   * Google はふつうのボタン。2 つは、同じ高さ・同じ幅・同じ角の丸み（`PROVIDER_BUTTON_*`。UT-21）。
    */
-  const providerButton = (p: Provider, kind: 'link' | 'restore') => {
+  const providerButton = (p: Provider, kind: 'protect' | 'restore') => {
     const id = `${testID}-${kind}-${p}`;
-    const onPress = () => (kind === 'link' ? props.onLink(p) : props.onRestore(p));
+    const onPress = () => props.onRestore(p);
     if (p === 'apple') {
       return (
         <View key={p} style={styles.provider}>
-          <AppleButton kind={kind} disabled={allOff} onPress={onPress} testID={id} />
+          <AppleButton kind="restore" disabled={allOff} onPress={onPress} testID={id} />
         </View>
       );
     }
     return (
       <Button
         key={p}
-        label={ACCOUNT_TEXT[kind].google}
+        label={ACCOUNT_TEXT.signIn.google}
         variant="secondary"
         disabled={allOff}
         onPress={onPress}
@@ -102,6 +109,7 @@ export function AccountSection(props: AccountSectionProps) {
     );
   };
 
+  // S0 だけのまとまり（S9 には出さない）
   const restoreBlock = (
     <View style={styles.block}>
       <SubHeading>{ACCOUNT_TEXT.restoreHeading}</SubHeading>
@@ -152,9 +160,8 @@ export function AccountSection(props: AccountSectionProps) {
       <View style={styles.block}>
         <Text style={styles.body}>{ACCOUNT_TEXT.protectHeading}</Text>
         <Text style={styles.note}>{hasApple ? ACCOUNT_TEXT.protectBoth : ACCOUNT_TEXT.protectGoogleOnly}</Text>
-        {providers.map((p) => providerButton(p, 'link'))}
+        {providers.map((p) => providerButton(p, 'protect'))}
       </View>
-      {restoreBlock}
       {pending ? <StatusText text={ACCOUNT_TEXT.M11} testID={`${testID}-status`} /> : null}
       {waiting ? <StatusText text={waiting} testID={`${testID}-status`} /> : null}
       {result ? <ResultText result={result} testID={`${testID}-result`} /> : null}

@@ -36,15 +36,15 @@ describe('出し方の確かめ (BR2.1〜BR2.5, BR6.5)', () => {
     expect(make([spec({ count: 20 })]).agents).toHaveLength(20);
   });
 
-  it('BR2.2: puts the interval in 0 to 60 s, and the spread in 0 to the interval', () => {
+  it('BR2.2: puts the interval in 0 to 30 s, and the spread in 0 to the interval', () => {
     const lows = make([spec({ intervalSec: -1, spreadSec: -1 })]).agents[0];
     expect([lows.intervalSec, lows.spreadSec]).toEqual([0, 0]);
-    const high = make([spec({ intervalSec: 61, spreadSec: 100 })]).agents[0];
-    expect([high.intervalSec, high.spreadSec]).toEqual([60, 60]);
+    const high = make([spec({ intervalSec: 31, spreadSec: 100 })]).agents[0];
+    expect([high.intervalSec, high.spreadSec]).toEqual([30, 30]);
     const wide = make([spec({ intervalSec: 10, spreadSec: 20 })]).agents[0];
     expect([wide.intervalSec, wide.spreadSec]).toEqual([10, 10]);
-    const edge = make([spec({ intervalSec: 60, spreadSec: 60 })]).agents[0];
-    expect([edge.intervalSec, edge.spreadSec]).toEqual([60, 60]);
+    const edge = make([spec({ intervalSec: 30, spreadSec: 30 })]).agents[0];
+    expect([edge.intervalSec, edge.spreadSec]).toEqual([30, 30]);
   });
 
   it('BR2.3: puts the size and the speed in 0.5 to 2', () => {

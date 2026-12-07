@@ -13,6 +13,45 @@
  */
 import { fitSlider, indexFromX, stepCount, valueAt, type SliderSpec } from './sliderMath';
 
+/**
+ * 指の動きの向きの決め（B-33・FR4.4。0.3.1）。触れてから、最初に決められるだけ動いた区間で、縦か横かを 1 回だけ決める。
+ *   - 決める前：どちらの向きにも、`slop`（pt）に届くまで動いていない → 'undecided'（つまみは受け取らない）
+ *   - 最初の区間：縦の動き（|dy|）が横の動き（|dx|）より大きい → 'vertical'（縦のスクロール。つまみは動かさない）。
+ *     横の動きが縦の動き以上 → 'horizontal'（つまみの動き）
+ *   - いちど決めたら、次に `reset`（新しく触れたとき）するまで変えない（横に動かし始めたあとの縦ぶれ・縦に払い始めたあとの横ぶれで、向きは変わらない）
+ * 数（`slop`）は、触れた指のぶれ（1〜3 pt ほど）より大きく、ふつうの払いの最初の 1〜2 コマ（8〜16 pt）より小さい 6 pt。
+ */
+export const DIRECTION_SLOP_PT = 6;
+
+export type Direction = 'undecided' | 'horizontal' | 'vertical';
+
+export type DirectionGate = {
+  /** 新しく触れた（決めを消す） */
+  reset(): void;
+  /** 触れてからの動き（dx・dy は、触れた所からの合計。pt）を渡して、今の決めを返す。数でないときは決めない */
+  update(dx: number, dy: number): Direction;
+  current(): Direction;
+};
+
+export function createDirectionGate(slop: number = DIRECTION_SLOP_PT): DirectionGate {
+  let decided: Direction = 'undecided';
+  return {
+    reset() {
+      decided = 'undecided';
+    },
+    update(dx, dy) {
+      if (decided !== 'undecided') return decided;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return decided;
+      const across = Math.abs(dx);
+      const along = Math.abs(dy);
+      if (Math.max(across, along) < slop) return decided;
+      decided = along > across ? 'vertical' : 'horizontal';
+      return decided;
+    },
+    current: () => decided,
+  };
+}
+
 export type FinishReason = 'release' | 'terminate' | 'app_inactive' | 'disabled' | 'unmount';
 
 export type SliderDragDeps = {

@@ -7,7 +7,6 @@ import {
   formatPlayedAt,
   formatPlayedAtSpoken,
   normalizeMemo,
-  recentAverageMs,
   sortNewestFirst,
   type PlayRecord,
 } from '../../src/domain/records';
@@ -34,24 +33,8 @@ function makeRecord(overrides: Partial<PlayRecord>): PlayRecord {
   };
 }
 
-describe('recentAverageMs (FR6.1 直近3回の平均)', () => {
-  it('averages the three newest records, ignoring older ones', () => {
-    const records = [
-      makeRecord({ id: 'old', playedAt: new Date(2026, 9, 1).toISOString(), durationMs: 3_600_000 }),
-      makeRecord({ id: 'a', playedAt: new Date(2026, 10, 3, 20, 15).toISOString(), durationMs: 750_000 }),
-      makeRecord({ id: 'b', playedAt: new Date(2026, 10, 2, 19, 2).toISOString(), durationMs: 365_000 }),
-      makeRecord({ id: 'c', playedAt: new Date(2026, 10, 1, 21, 40).toISOString(), durationMs: 445_000 }),
-    ];
-    // (750 + 365 + 445) / 3 = 520 秒 = 8分40秒
-    expect(recentAverageMs(records)).toBe(520_000);
-    expect(formatDuration(recentAverageMs(records)!)).toBe('8分40秒');
-  });
-
-  it('returns null when there are fewer than three records', () => {
-    expect(recentAverageMs([])).toBeNull();
-    expect(recentAverageMs([makeRecord({}), makeRecord({ id: 'r2' })])).toBeNull();
-  });
-});
+// 0.3.1：直近 3 回の平均（`recentAverageMs`）は、記録の画面から外したので、関数ごと消した（B-08）。この関数の 2 つのテストも、消した（外した機能のテスト）。
+// 外したことの確かめは、`__tests__/stories/us1-tanaka.test.tsx` の AC1.7.2（平均の行も「3 回遊ぶと…」の文も出ない・平均の関数がない）
 
 describe('formatDuration (FR5.2 遊んだ時間の表示)', () => {
   it('formats minutes and zero-padded seconds', () => {

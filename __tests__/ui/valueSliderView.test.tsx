@@ -165,11 +165,15 @@ describe('ValueSlider：指の動き', () => {
   it('縦の動きが大きいとき、縦のスクロールより先に応答者にならない（横の動きが縦より大きいときだけ）', async () => {
     const { slider } = await mount(1);
     const capture = slider().props.onMoveShouldSetResponderCapture;
+    // 新しく触れるたびに、縦か横かの決めを消す（0.3.1：最初の区間で 1 回だけ決める。触れ方は `touches` が 1 本のとき）
+    const startAgain = () => slider().props.onStartShouldSetResponderCapture({ ...touch(X(5), 0), nativeEvent: { ...touch(X(5), 0).nativeEvent, touches: [{}] } });
     // PanResponder は touchHistory から dx・dy を出す。横だけ動いた入力と、縦だけ動いた入力で見る
+    startAgain();
     const horizontal = touch(X(5), 1);
     const m = horizontal.touchHistory.touchBank[0];
     m.currentPageX = m.startPageX + 30;
     expect(capture(horizontal)).toBe(true);
+    startAgain();
     const vertical = touch(X(5), 2);
     const v = vertical.touchHistory.touchBank[0];
     v.currentPageY = v.startPageY + 30;
@@ -206,8 +210,12 @@ describe('ValueSlider：押せない・消える', () => {
   it('disabled：状態は disabled。指を受けない（応答者にならない）。つまみ・埋めは押せない色', async () => {
     const { h, slider } = await mount(1, true);
     expect(slider().props.accessibilityState).toMatchObject({ disabled: true });
-    expect(slider().props.onStartShouldSetResponder()).toBe(false);
-    expect(slider().props.onMoveShouldSetResponder()).toBe(false);
+    // 0.3.1：触れただけ・動いたあとの「取る」受け口は、押せるときも付けない（縦のスクロールを邪魔しない）。取るのは、横と決まったときの先取りだけで、disabled では取らない
+    expect(slider().props.onStartShouldSetResponder).toBeUndefined();
+    expect(slider().props.onMoveShouldSetResponder).toBeUndefined();
+    const sideways = touch(X(5), 1);
+    sideways.touchHistory.touchBank[0].currentPageX += 30;
+    expect(slider().props.onMoveShouldSetResponderCapture(sideways)).toBe(false);
     await act(async () => {
       slider().props.onResponderGrant(touch(X(5)));
       slider().props.onResponderMove(touch(X(9), 2));

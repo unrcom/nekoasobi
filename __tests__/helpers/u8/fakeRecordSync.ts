@@ -10,6 +10,10 @@ import type { SaveOutcome, SaveResult } from '../../../src/account/types';
 export type FakeRecordSync = RecordSyncForPlay & {
   /** 受けた記録（順に） */
   saved: NewRecord[];
+  /** 受けた仮の記録（`saveDraft`。順に。B-10） */
+  drafts: NewRecord[];
+  /** 次の `saveDraft` の決め方。既定は `ok`。`'throw'` は同期で投げる・`'reject'` は約束が失敗 */
+  nextDraft: 'ok' | 'throw' | 'reject';
   /** 次の `saveRecord` の返事の決め方。既定は `kept`。`'throw'` は同期で投げる・`'reject'` は約束が失敗・`'never'` は返らない・`'unknown'` は型にない値 */
   next: SaveOutcome | 'throw' | 'reject' | 'never' | 'unknown';
   /** clientId ごとの今の状態（`recordState` の答え。なければ `unknown`） */
@@ -25,9 +29,18 @@ export function createFakeRecordSync(): FakeRecordSync {
   const listeners = new Set<(event: RecordSyncEvent) => void>();
   const fake: FakeRecordSync = {
     saved: [],
+    drafts: [],
+    nextDraft: 'ok',
     next: 'kept',
     states: new Map(),
     calls: [],
+    saveDraft(record) {
+      fake.calls.push('saveDraft');
+      fake.drafts.push(record);
+      if (fake.nextDraft === 'throw') throw new Error('draft-threw');
+      if (fake.nextDraft === 'reject') return Promise.reject(new Error('draft-rejected'));
+      return Promise.resolve();
+    },
     saveRecord(record) {
       fake.calls.push('saveRecord');
       fake.saved.push(record);

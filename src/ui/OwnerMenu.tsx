@@ -12,13 +12,14 @@ import { Button } from './controls';
 import { colors, fontSize, spacing } from './theme';
 
 type Props = {
-  playedMs: number;
+  /** 始めてから、メニューを開いた時刻までの時間（ミリ秒。`elapsedAtMenuMs`。B-14） */
+  elapsedMs: number;
   secondsLeft: number;
   onEnd: () => void;
   onResume: () => void;
 };
 
-export function OwnerMenu({ playedMs, secondsLeft, onEnd, onResume }: Props) {
+export function OwnerMenu({ elapsedMs, secondsLeft, onEnd, onResume }: Props) {
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" testID="owner-menu-overlay">
       <View style={styles.center} pointerEvents="box-none">
@@ -28,10 +29,10 @@ export function OwnerMenu({ playedMs, secondsLeft, onEnd, onResume }: Props) {
           </Text>
           <Text
             style={styles.body}
-            accessibilityLabel={`遊んだ時間 ${formatDurationSpoken(playedMs)}`}
+            accessibilityLabel={`遊んだ時間 ${formatDurationSpoken(elapsedMs)}`}
             testID="owner-menu-played-time"
           >
-            遊んだ時間　{formatDuration(playedMs)}
+            遊んだ時間　{formatDuration(elapsedMs)}
           </Text>
           <View style={styles.actions}>
             <Button label="遊びを終える" onPress={onEnd} variant="secondary" testID="owner-menu-end-button" />

@@ -23,13 +23,13 @@ describe('U3 初めの値（BR1.1・BR1.2・BR9.1。FR6.1）', () => {
     expect(defaults(TEST_CATALOG).preySetups.map((s) => s.kindId)).toEqual(TEST_CATALOG.map((k) => k.id));
   });
 
-  it('U3-BR1.1: 遊びの設定の初めの値は v0.2 と同じ（上限 5 分・いなくなってから 30 秒・飽き 10 秒・音オン・暗い）', () => {
+  it('U3-BR1.1: 遊びの設定の初めの値（上限 5 分・いなくなってから 30 秒・飽き 10 秒・音オン。背景は 0.3.1 から「白」）', () => {
     expect(defaults(TEST_CATALOG).playPreferences).toEqual({
       playCapMinutes: 5,
       absentEndSeconds: 30,
       boredSeconds: 10,
       soundOn: true,
-      background: 'dark',
+      background: 'light',
     });
   });
 
@@ -40,8 +40,8 @@ describe('U3 初めの値（BR1.1・BR1.2・BR9.1。FR6.1）', () => {
     expect(renamed.preySetups.map((s) => s.kindId)).toEqual(RENAMED_CATALOG.map((k) => k.id));
   });
 
-  it('U3-BR1.2: 範囲の外の初めの間（70 秒）は 60 秒に、ばらつきは間より長くならない（刻みにも合わせる）', () => {
-    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 70, defaultSpreadSec: 80 })).toMatchObject({ intervalSec: 60, spreadSec: 60 });
+  it('U3-BR1.2: 範囲の外の初めの間（70 秒）は 30 秒に、ばらつきは間より長くならない（刻みにも合わせる）', () => {
+    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 70, defaultSpreadSec: 80 })).toMatchObject({ intervalSec: 30, spreadSec: 30 });
     expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 1.3, defaultSpreadSec: 2 })).toMatchObject({ intervalSec: 1.5, spreadSec: 1.5 });
     expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 0, defaultSpreadSec: 3 })).toMatchObject({ intervalSec: 0, spreadSec: 0 });
   });

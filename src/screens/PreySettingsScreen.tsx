@@ -28,7 +28,7 @@ import { isRowInView } from '../preySetup/isRowInView';
 import { usePreviewEnv } from '../preySetup/previewEnv';
 import { intervalValueText, reappearText, scaleValueText, spreadValueText } from '../preySetup/rowText';
 import { createSetupLog, type SetupLog } from '../preySetup/setupLog';
-import { countValueText, SETUP_TEXT } from '../preySetup/setupTexts';
+import { countValueText, SETUP_TEXT, spreadEnds } from '../preySetup/setupTexts';
 import { apply, check, resetKind } from '../settings';
 import type { Change, ChangeReason } from '../settings/types';
 import { SCREEN_TEXT } from '../shell/screenTexts';
@@ -160,17 +160,11 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
 
   const previewWidth = Math.max(160, layout.contentWidth - spacing.md * 2);
   const previewHeight = layout.tablet ? PREVIEW_HEIGHT_TABLET : PREVIEW_HEIGHT_PHONE;
-  const sliderEnds = (pair: readonly [string, string]) => (
-    <View style={styles.ends}>
-      <Text style={styles.endText}>{pair[0]}</Text>
-      <Text style={styles.endText}>{pair[1]}</Text>
-    </View>
-  );
 
   return (
     <Screen testID="prey-settings">
       {debugOn ? <PreviewFpsMeter screen="S8" label={kindId} runningCount={runningCount} preyCount={1} isTablet={layout.tablet} windowMs={10_000} /> : null}
-      <ScrollView contentContainerStyle={styles.scroll} scrollEventThrottle={100} onScroll={onScroll} onLayout={onScrollLayout} testID="prey-settings-scroll">
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} scrollEventThrottle={100} onScroll={onScroll} onLayout={onScrollLayout} testID="prey-settings-scroll">
         <BackHeader label={SETUP_TEXT.s8Back} onPress={() => router.back()} buttonRef={backRef} testID="prey-settings-back" />
         <Heading testID="prey-settings-heading">{kind.name}</Heading>
         {notices.S8 ? <NoticeBanner text={SCREEN_TEXT.M32} testID="prey-settings-notice" /> : null}
@@ -222,6 +216,8 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           value={interval}
           disabled={loading}
           accessibilityLabel={SETUP_TEXT.intervalLabel}
+          label={SETUP_TEXT.intervalLabel}
+          ends={SETUP_TEXT.ends.interval}
           valueText={(v) => (loading ? LOADING_TEXT : intervalValueText(v))}
           onSliding={(v) => setIntervalDraft((d) => nextDraft(d, setup.intervalSec, v))}
           onChange={(v) => {
@@ -230,7 +226,6 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           }}
           testID="prey-settings-interval"
         />
-        {sliderEnds(SETUP_TEXT.ends.interval)}
         {m22('interval')}
 
         <ValueSlider
@@ -238,6 +233,8 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           value={spreadBlocked ? 0 : spreadValue}
           disabled={loading || spreadBlocked}
           accessibilityLabel={spreadBlocked ? SETUP_TEXT.spreadBlocked : SETUP_TEXT.spreadLabel}
+          label={SETUP_TEXT.spreadLabel}
+          ends={spreadEnds(setup.intervalSec)}
           valueText={(v) => (loading ? LOADING_TEXT : spreadValueText(v))}
           onSliding={(v) => setSpreadDraft((d) => nextDraft(d, setup.spreadSec, v))}
           onChange={(v) => {
@@ -258,6 +255,8 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           value={sizeShown}
           disabled={loading}
           accessibilityLabel={SETUP_TEXT.sizeLabel}
+          label={SETUP_TEXT.sizeLabel}
+          ends={SETUP_TEXT.ends.size}
           valueText={(v) => (loading ? LOADING_TEXT : scaleValueText(v))}
           onSliding={(v) => setSizeDraft((d) => nextDraft(d, repaired.sizeScale, v))}
           onChange={(v) => {
@@ -266,7 +265,6 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           }}
           testID="prey-settings-size"
         />
-        {sliderEnds(SETUP_TEXT.ends.size)}
         {m22('size')}
 
         <ValueSlider
@@ -274,6 +272,8 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           value={speedShown}
           disabled={loading}
           accessibilityLabel={SETUP_TEXT.speedLabel}
+          label={SETUP_TEXT.speedLabel}
+          ends={SETUP_TEXT.ends.speed}
           valueText={(v) => (loading ? LOADING_TEXT : scaleValueText(v))}
           onSliding={(v) => setSpeedDraft((d) => nextDraft(d, repaired.speedScale, v))}
           onChange={(v) => {
@@ -282,7 +282,6 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           }}
           testID="prey-settings-speed"
         />
-        {sliderEnds(SETUP_TEXT.ends.speed)}
         {m22('speed')}
 
         <Button label={SETUP_TEXT.resetButton} variant="secondary" onPress={reset} disabled={loading} testID="prey-settings-reset" />
@@ -297,6 +296,4 @@ const styles = StyleSheet.create({
   m18: { fontSize: fontSize.caption, color: colors.textMuted, marginVertical: spacing.sm },
   reappear: { fontSize: fontSize.body, color: colors.text, fontWeight: '600', marginTop: spacing.md },
   m33: { fontSize: fontSize.caption, color: colors.textMuted },
-  ends: { flexDirection: 'row', justifyContent: 'space-between' },
-  endText: { fontSize: fontSize.caption, color: colors.textMuted },
 });

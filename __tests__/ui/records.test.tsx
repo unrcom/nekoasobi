@@ -8,7 +8,6 @@ import React from 'react';
 import { AccessibilityInfo } from 'react-native';
 
 import type { ListedRecord, ListRecordsResult } from '../../src/account/recordSyncTypes';
-import * as domain from '../../src/domain/records';
 import { MEMO_MAX_LENGTH, type PlayRecord } from '../../src/domain/records';
 import { RECORDS_TEXT } from '../../src/shell/recordsTexts';
 import { RecordsScreen } from '../../src/screens/RecordsScreen';
@@ -98,20 +97,21 @@ describe('UT-13: S6 の表示（FR6.1〜FR6.3・FR8.8）', () => {
     focus.mockRestore();
   });
 
-  it('(d) 一覧は、U6 の返した並びのまま。直近 3 回の平均は、先頭から 3 件。メモと内わけが出る', async () => {
+  it('(d) 一覧は、U6 の返した並びのまま。メモと内わけが出る（0.3.1 から、直近 3 回の平均は出さない）', async () => {
     const rig = createRig();
     // 並びをわざと崩して返す：画面は並べ直さない（SD7）
     await mount(rig, ok([sent(three[1]), sent(three[0]), sent(three[2])]));
     expect(rows().map((r) => r.props.testID)).toEqual(['records-item-r2', 'records-item-r3', 'records-item-r1']);
-    expect(screen.getByTestId('records-average')).toHaveTextContent('直近3回の平均　8分40秒');
+    expect(screen.queryByTestId('records-average')).toBeNull();
     expect(screen.getByText('メモ：ミケとトラ')).toBeTruthy();
     expect(screen.getByTestId('records-split-r3')).toHaveTextContent(/ネコ.*12分.*人間/);
     expect(rig.records.reads.listRecords).toBe(1);
   });
 
-  it('3 回に満たないときは、平均の代わりに「3回遊ぶと平均が表示されます」', async () => {
+  it('3 回に満たないときも、「3回遊ぶと平均が表示されます」は出ない（0.3.1。B-08）', async () => {
     await mount(createRig(), ok([sent(three[0])]));
-    expect(screen.getByText(RECORDS_TEXT.averageNone)).toBeTruthy();
+    expect(screen.queryByText(/3回遊ぶと|平均/)).toBeNull();
+    expect(screen.getByTestId('records-item-r3')).toBeTruthy();
   });
 
   it('前の版の記録は「前の版（触った時間）」。カメラなしは「分けていません」。上限で終わった記録は「上限（○分）まで遊んだ」', async () => {
@@ -127,17 +127,17 @@ describe('UT-13: S6 の表示（FR6.1〜FR6.3・FR8.8）', () => {
     expect(screen.getByTestId('records-split-capped')).toHaveTextContent(/ネコ.*3分20秒.*人間.*1分40秒/);
   });
 
-  it('端末に置いている記録は、内わけの代わりに、行の右に M14。編集の頼みはなく、読み上げにも M14 が入る。平均には入る', async () => {
+  it('端末に置いている記録は、内わけを出さず、編集の頼みもない。0.3.1 から、行の右の「まだ送っていません」も、読み上げの M14 も出ない', async () => {
     const waiting = rec('w1', 5, 600_000);
     await mount(createRig(), ok([onDevice(waiting), ...three.map(sent)]));
-    expect(screen.getByTestId('records-pending-w1')).toHaveTextContent(RECORDS_TEXT.M14);
+    expect(screen.queryByTestId('records-pending-w1')).toBeNull();
+    expect(screen.queryByText(/まだ送っていません/)).toBeNull();
+    expect(screen.queryByLabelText(/まだ送っていません/)).toBeNull();
     expect(screen.queryByTestId('records-split-w1')).toBeNull();
     expect(screen.queryByTestId('records-no-split-w1')).toBeNull();
     expect(screen.queryByTestId('records-edit-w1')).toBeNull();
     expect(screen.getAllByText(RECORDS_TEXT.memoAdd)).toHaveLength(2); // メモのない送れた行（r2・r1）にだけ「メモを追加」。端末の行には出ない
-    expect(screen.getByLabelText(new RegExp(RECORDS_TEXT.M14))).toBeTruthy();
-    // 平均は、先頭の 3 件（端末の記録・r3・r2）：(600000+750000+365000)/3 = 571666 → 9分31秒
-    expect(screen.getByTestId('records-average')).toHaveTextContent('直近3回の平均　9分31秒');
+    expect(screen.queryByTestId('records-average')).toBeNull();
     // 送れた行には編集がある
     expect(screen.getByTestId('records-edit-r2')).toBeTruthy();
   });
@@ -209,12 +209,12 @@ describe('UT-13: S6 の M43（NFR4.4・NFR6.15）', () => {
     expect(screen.queryByText(/これまで|全部で|すべての記録/)).toBeNull();
   });
 
-  it('M43 は、押せない文（ボタンでも帯でもない）で、平均と同じ 1 つのまとまりの中にある', async () => {
+  it('M43 は、押せない文（ボタンでも帯でもない）で、一覧の上の 1 つのまとまりの中にある（0.3.1 から、平均は同じまとまりにない）', async () => {
     await mount(createRig(), ok(three.map(sent)));
     const notice = screen.getByTestId('records-M43');
     expect(screen.queryByRole('button', { name: RETENTION_NOTICE_TEXT })).toBeNull();
     expect(screen.getByTestId('records-header')).toContainElement(notice);
-    expect(screen.getByTestId('records-header')).toContainElement(screen.getByTestId('records-average'));
+    expect(screen.queryByTestId('records-average')).toBeNull();
   });
 });
 
@@ -229,12 +229,12 @@ describe('UT-14: S6 の側（RETENTION_NOTICE_ON が偽のとき）', () => {
 });
 
 describe('UT-15: （S6 の側）確かめられないメモの記録は、S6 に出ない', () => {
-  it('件数（PendingStatus）には入るが、一覧（listRecords）に入らない記録は、行にも M14 にも出ない', async () => {
+  it('件数（PendingStatus）には入るが、一覧（listRecords）に入らない記録は、行にも「まだ送っていません」にも出ない', async () => {
     const rig = createRig();
     rig.records.setStatus({ count: 3, hasFailed: false, blocked: false });
     await mount(rig, ok([]));
     expect(rows()).toHaveLength(0);
-    expect(screen.queryByText(RECORDS_TEXT.M14)).toBeNull();
+    expect(screen.queryByText(/まだ送っていません/)).toBeNull();
     expect(screen.getByText(RECORDS_TEXT.empty)).toBeTruthy();
   });
 });
@@ -316,8 +316,7 @@ describe('PT-16: S6 の行の数（NFR6.13）', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  it('記録 300 件とまだ送っていない 50 件（350 件）で開く：初めに作る行は 10 行以下。時計を進めても 350 より少ない。平均を出す関数は 1 回の読み込みで 1 回', async () => {
-    const average = jest.spyOn(domain, 'recentAverageMs');
+  it('記録 300 件とまだ送っていない 50 件（350 件）で開く：初めに作る行は 10 行以下。時計を進めても 350 より少ない（0.3.1：平均を出す関数をなくしたので、その回数の確かめは外した）', async () => {
     const list = [...many(50, 'p', true), ...many(300, 's', false)];
     await mount(createRig(), ok(list));
     expect(rowData()).toHaveLength(350);
@@ -325,7 +324,5 @@ describe('PT-16: S6 の行の数（NFR6.13）', () => {
     expect(rows().length).toBeGreaterThan(0);
     await act(async () => void jest.advanceTimersByTime(10_000));
     expect(rows().length).toBeLessThan(350);
-    expect(average).toHaveBeenCalledTimes(1);
-    average.mockRestore();
   });
 });

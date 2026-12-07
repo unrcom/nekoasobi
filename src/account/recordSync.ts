@@ -15,6 +15,10 @@
  *   AccountService が持ち主を変えるまで、その持ち主の記録は書かずに `discarded`
  * - `account_gone`（決まった「アカウントがない」。BR3.8）：残りを送らず、AccountService に知らせる（記録を捨てるのは AccountService の頼み）
  * 保存は、U3 の共有の包み（`padded`）を通す。AccountService を import しない（`SessionProvider` は、組み立てが渡す）。時計・タイマーは渡されたものだけ。
+ * - **仮の記録（`saveDraft`。B-10・0.3.1）**：遊びが後ろに回ったとき、遊びが続くかもしれないので、先に `draft: true` の印を付けて端末に置く。
+ *   **送らない**（`attempt` の先頭で止める。サーバーは、先に入った行を残す）。同じ clientId の `saveRecord` が置き換えて本物にする。
+ *   置き換えが来ないまま次の起動になったら、`init`・`reconcile`・`flushOwned` が、「この起動で書いた仮（`liveDraftId`）以外」の印を外す
+ *   （本物として送る）。一覧・件数には出さない
  */
 import type { NewRecord, PlayRecord } from '../domain/records';
 import type { PaddedStore } from '../settings/paddedStore';
@@ -156,12 +160,18 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
   let sending: Promise<unknown> = Promise.resolve();
 
   const all = (): PendingRecord[] => (loadState === 'ok' ? slot.get() : volatile);
+  /** この起動で書いた仮の clientId（遊びの途中の仮。起動のときに印を外さない）。本物に置き換わったら空にする */
+  let liveDraftId: string | undefined;
 
-  const status = (): PendingStatus => ({
-    count: all().length,
-    hasFailed: all().some((r) => r.failures >= MAX_RETRY_FAILURES),
-    blocked: loadState !== 'ok' || slot.isBlocked(),
-  });
+  /** 仮の記録は、件数・一覧に出さない（遊びの途中の置き場。起動時に本物になる） */
+  const status = (): PendingStatus => {
+    const shown = all().filter((r) => !r.draft);
+    return {
+      count: shown.length,
+      hasFailed: shown.some((r) => r.failures >= MAX_RETRY_FAILURES),
+      blocked: loadState !== 'ok' || slot.isBlocked(),
+    };
+  };
 
   const emit = (extra: { clientId?: string; state?: RecordState } = {}) => {
     const event: RecordSyncEvent = { ...extra, status: status() };
@@ -190,11 +200,28 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
     return 'volatile';
   };
 
+  /**
+   * 前の起動で置かれた仮（この起動で書いた仮ではないもの）の印を外す。仮のままの遊びは、もう続かないので、本物の記録として送る。
+   * 印を外す記録がなければ、書かない。読めている間だけ行う（読めない間は、ディスクの仮が見えない）
+   */
+  const promoteStaleDrafts = async (): Promise<void> => {
+    if (loadState !== 'ok') return;
+    if (!all().some((r) => r.draft && r.clientId !== liveDraftId)) return;
+    await mutateRecords((cur) =>
+      cur.map((r) => {
+        if (!r.draft || r.clientId === liveDraftId) return r;
+        const { draft: _draft, ...rest } = r;
+        return rest;
+      }),
+    );
+  };
+
   const init = async (): Promise<void> => {
     const read = await slot.load();
     if (read.status === 'ok') loadState = 'ok';
     else if (read.status === 'corrupt') loadState = 'corrupt'; // 触らない（上書きしない）。次の機会に読み直す
     else loadState = 'failed';
+    await promoteStaleDrafts();
     emit();
   };
   const ensureLoaded = (): Promise<void> => (initPromise ??= init());
@@ -211,6 +238,7 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
     loadState = 'ok';
     volatile = [];
     await slot.mutate(() => ({ next: merged }));
+    await promoteStaleDrafts();
     for (const id of hadVolatile) if (states.get(id) === 'unsaved') states.set(id, 'kept');
     const pendingDiscards = deferred;
     deferred = [];
@@ -243,6 +271,7 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
 
   /** 1 件を送ってみる（通信の列の中で呼ぶ） */
   const attempt = async (rec: PendingRecord): Promise<Attempt> => {
+    if (rec.draft) return 'kept'; // 仮の記録は送らない（本物になるまで。B-10）。失敗に数えない
     if (!rec.ownerUserId || rec.ownerUserId !== owner.userId) return 'kept'; // 持ち主が今のアカウントのときだけ送る（BR3.2）
     if (!(await net.isOnline())) return 'kept'; // 通信がなくて送らなかった：失敗に数えない
     const usable = await session.getUsable(false);
@@ -299,7 +328,8 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
           setState(id, 'discarded');
           return { clientId: id, outcome: 'discarded' };
         }
-        const entry: PendingRecord = { ...input, ownerUserId: owner.userId, failures: 0 };
+        const entry: PendingRecord = { ...input, ownerUserId: owner.userId, failures: 0 }; // 仮の印は付けない（同じ clientId の仮を、本物に置き換える）
+        if (liveDraftId === id) liveDraftId = undefined;
         setState(id, loadState === 'ok' ? 'kept' : 'unsaved'); // 返事の前に、記録の様子を更新する（C3）
         const written = await mutateRecords((cur) => [...cur.filter((r) => r.clientId !== id), entry]);
         if (written !== 'volatile' && written.status === 'rejected' && written.reason === 'reset_pending') {
@@ -332,6 +362,20 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
       } catch {
         // 投げない（U8 の遊びの終わりを止めない）
         return { clientId: id, outcome: 'failed' };
+      }
+    },
+
+    /** 仮の記録を置く。書き込みの頼みが、最初の非同期の仕事（`saveRecord` と同じ順）。通信しない・投げない */
+    async saveDraft(input: NewRecord): Promise<void> {
+      const id = input.clientId;
+      liveDraftId = id; // 同期で決める：このあとの `init`・`reconcile` が、この仮の印を外さないように
+      try {
+        await ensureLoaded();
+        if (!owner.accepting || (owner.userId !== undefined && closed.has(owner.userId))) return; // 受けない持ち主：書かない（本物のときは discarded）
+        const entry: PendingRecord = { ...input, ownerUserId: owner.userId, failures: 0, draft: true };
+        await mutateRecords((cur) => [...cur.filter((r) => r.clientId !== id), entry]);
+      } catch {
+        // 投げない（遊びを止めない）。仮が置けなかったときは、仮がないだけで、今までの道（本物の保存）は残る
       }
     },
 
@@ -485,6 +529,7 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
     async flushOwned() {
       await ensureLoaded();
       await reconcile();
+      await promoteStaleDrafts(); // 殺された遊びの仮が残っていて、まとめが止まらないように（この起動の仮は、そのまま）
       let allSent = true;
       await runSend(async () => {
         for (const rec of all().filter((r) => r.ownerUserId && r.ownerUserId === owner.userId)) {
@@ -516,7 +561,7 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
 
     async listRecords(): Promise<ListRecordsResult> {
       await ensureLoaded();
-      const local = all().filter((r) => !r.ownerUserId || r.ownerUserId === owner.userId);
+      const local = all().filter((r) => !r.draft && (!r.ownerUserId || r.ownerUserId === owner.userId)); // 仮は出さない
       const pendingOnly: ListedRecord[] = local
         .map((r) => ({ record: toPlayRecord(r), pendingOnDevice: true }))
         .sort((a, b) => newestFirst(a.record, b.record));

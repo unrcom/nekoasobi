@@ -254,6 +254,9 @@ export function createFakeRecords(): FakeRecords {
       counts.retry += 1;
     },
     status: () => status,
+    async saveDraft() {
+      // 仮の記録（B-10）：U7 の確かめでは使わない。何もしない
+    },
     async saveRecord(record) {
       counts.saveRecord += 1;
       saved.push(record);

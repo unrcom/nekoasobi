@@ -103,13 +103,14 @@ describe('U3 決まりの関数：押せるか・変える（LC1。BR2〜BR5・B
   });
 
   // ---- BR4・BR5（間・ばらつき・大きさ・速さ）-----------------------------------
-  it('U3-BR4.1: 間は 0 秒・0.5 秒・60 秒を受け付ける。60.5 秒は 60 秒に、1.25 秒は 1.5 秒になる（真ん中は大きいほう）', () => {
+  it('U3-BR4.1: 間は 0 秒・0.5 秒・30 秒を受け付ける。30.5 秒は 30 秒に、1.25 秒は 1.5 秒になる（真ん中は大きいほう）', () => {
     const s = base();
     const interval = (value: number) => apply(s, { type: 'setInterval', kindId: 'mouse', value }).preySetups[3].intervalSec;
     expect(interval(0)).toBe(0);
     expect(interval(0.5)).toBe(0.5);
-    expect(interval(60)).toBe(60);
-    expect(interval(60.5)).toBe(60);
+    expect(interval(30)).toBe(30);
+    expect(interval(30.5)).toBe(30);
+    expect(interval(60)).toBe(30);
     expect(interval(1.25)).toBe(1.5);
     expect(interval(-3)).toBe(0);
   });

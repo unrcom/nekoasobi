@@ -20,14 +20,18 @@ export function defaultPreySetup(kind: CatalogKind): PreySetup {
   return { kindId: kind.id, selected: true, count: 1, intervalSec, spreadSec, sizeScale: 1, speedScale: 1 };
 }
 
-/** 遊びの設定の初めの値は、v0.2 と同じ（上限 5 分・いなくなってから 30 秒・飽き 10 秒・音オン・暗い） */
+/**
+ * 遊びの設定の初めの値（上限 5 分・いなくなってから 30 秒・飽き 10 秒・音オン・背景は白）。
+ * 背景は、v0.2〜0.3.0 までは「暗い」だったが、0.3.1 で「白」（`'light'`）にした（B-37・FR4.7）。
+ * 効くのは、設定の保存がない端末だけ。保存してある背景（「暗い」を含む）は、読むときにそのまま使い、変えない（AC2.7.1）。
+ */
 export function defaultPlayPreferences(): PlayPreferences {
   return {
     playCapMinutes: PLAY_CAP_DEFAULT,
     absentEndSeconds: ABSENT_END_DEFAULT,
     boredSeconds: BORED_DEFAULT,
     soundOn: true,
-    background: 'dark',
+    background: 'light',
   };
 }
 

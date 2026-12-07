@@ -7,7 +7,7 @@
  */
 
 /** 守る値（NFR10.2・FR12）。 */
-export const EXPECTED_VERSION = '0.3.0';
+export const EXPECTED_VERSION = '0.3.1';
 /** ホーム画面と、ストアに出す名前（FR12.1）。 */
 export const DISPLAY_NAME = 'ネコあそび';
 /**
@@ -112,13 +112,13 @@ export function checkMinSdk(appJson: unknown): Issue[] {
   return [];
 }
 
-/** 向きと画面（NFR7.3）。 */
+/** 向きと画面（NFR7.3）。iPad で遊びの間の向きの固定を効かせるため、全画面で使う（requireFullScreen が true。0.3.1・B-11） */
 export function checkOrientation(appJson: unknown): Issue[] {
   const expo = expoOf(appJson);
   const issues: Issue[] = [];
   if (expo.orientation !== 'default') issues.push({ rule: 'orientation', message: 'orientation が default でない' });
   if (obj(expo.ios).supportsTablet !== true) issues.push({ rule: 'orientation', message: 'ios.supportsTablet が true でない' });
-  if (obj(expo.ios).requireFullScreen !== false) issues.push({ rule: 'orientation', message: 'ios.requireFullScreen が false でない' });
+  if (obj(expo.ios).requireFullScreen !== true) issues.push({ rule: 'orientation', message: 'ios.requireFullScreen が true でない' });
   return issues;
 }
 

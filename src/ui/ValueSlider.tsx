@@ -4,13 +4,20 @@
  * 動かし終えたとき（離す・取り消される・後ろに回る・disabled になる・部品が消える）、動かした中身が変わっていれば onChange(値) をちょうど 1 回。
  * 流れは `sliderDrag.ts`（React に依存しない）。ここは、PanResponder の受け口・見た目・読み上げ（adjustable・increment・decrement・矢印キー）を付ける。
  * 毎コマのアニメーション（reanimated・requestAnimationFrame）は持たない。つまみは、index が変わったときだけ動く（部品の中の状態だけを描き直す）。
+ *
+ * 0.3.1（S8 の直し。B-30〜B-33）：
+ *   - 名前と今の値を、見える文字で出す（`label`。値は動かしている間も同じ動きで変わる）。両端の文字は `ends`。見える文字は、読み上げからは外す
+ *     （同じことは、adjustable の名前・値で読まれる）。
+ *   - 触れただけでは応答者にならない。触れてから最初の区間で、横の動きが縦以上のときだけつまみの動きにする。縦が大きければ縦のスクロール
+ *     （つまみは動かさず、保存も頼まない）。向きの決めは `createDirectionGate`（`sliderDrag.ts`）。
+ *   - 左右に余白を置く（`SLIDER_EDGE_MARGIN`）。つまみが両端で欠けず、画面の縁（OS の戻る動き）に指をかけずに済む。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, PanResponder, StyleSheet, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+import { AppState, PanResponder, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 
-import { createSliderDrag } from './sliderDrag';
+import { createDirectionGate, createSliderDrag } from './sliderDrag';
 import { fitSlider, stepCount, valueAt } from './sliderMath';
-import { colors, MIN_TOUCH } from './theme';
+import { colors, fontSize, MIN_TOUCH, spacing } from './theme';
 import type { LogSink } from '../shell/logSink';
 
 export type ValueSliderProps = {
@@ -24,14 +31,24 @@ export type ValueSliderProps = {
   onChange: (value: number) => void;
   disabled?: boolean;
   accessibilityLabel: string;
-  /** 読み上げる今の値の文（例：「1.5 倍」）。なければ数字 */
+  /** 見える名前（左上）。渡すと、名前と今の値の行を出す。なければ行を出さない */
+  label?: string;
+  /** 両端の文字（左＝最小・右＝最大）。なければ出さない */
+  ends?: readonly [string, string];
+  /** 読み上げる今の値の文（例：「1.5 倍」）。なければ数字。見える値の文も、これと同じ */
   valueText?: (value: number) => string;
   /** コールバックが投げたとき `slider_callback_threw` を出す出し口（SD8） */
   log?: LogSink;
   testID?: string;
 };
 
-const THUMB = 28;
+/** つまみの大きさ（pt） */
+export const SLIDER_THUMB = 28;
+/**
+ * トラックの左右の余白（pt。0.3.1。OQ5）。つまみの半分（14 pt）より大きく、画面の縁から引き込みを避けるぶんを含める。
+ * 実機（iPad・iPhone・moto）で足りるかを見る。足りなければ、ここだけを直す。
+ */
+export const SLIDER_EDGE_MARGIN = 24;
 
 export function ValueSlider(props: ValueSliderProps) {
   const { min, max, step, value, disabled = false } = props;
@@ -42,6 +59,8 @@ export function ValueSlider(props: ValueSliderProps) {
   /** 動かしている間の index（動かしていないとき undefined）。変わったときだけ描き直す */
   const [dragIndex, setDragIndex] = useState<number | undefined>(undefined);
   const [layoutWidth, setLayoutWidth] = useState(0);
+  /** 触れてからの最初の区間で、縦か横かを決める（B-33） */
+  const gate = useMemo(() => createDirectionGate(), []);
 
   const drag = useMemo(
     () =>
@@ -68,22 +87,32 @@ export function ValueSlider(props: ValueSliderProps) {
   // 部品が消えたとき（動かしている途中に画面が閉じる・振り分けが変わる）も、終わらせる
   useEffect(() => () => drag.finish('unmount'), [drag]);
 
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => !latest.current.disabled,
-        onMoveShouldSetPanResponder: () => !latest.current.disabled,
-        // 横の動きが縦より大きいときだけ、縦のスクロールより先に応答者になる
-        onMoveShouldSetPanResponderCapture: (_e, g) => !latest.current.disabled && Math.abs(g.dx) > Math.abs(g.dy),
-        // 動かしている間は、ほかの JS の部品に応答者を取られない
-        onPanResponderTerminationRequest: () => !drag.isActive(),
-        onPanResponderGrant: (e) => drag.grant(e.nativeEvent.locationX),
-        onPanResponderMove: (e) => drag.move(e.nativeEvent.locationX),
-        onPanResponderRelease: () => drag.finish('release'),
-        onPanResponderTerminate: () => drag.finish('terminate'),
-      }),
-    [drag],
-  );
+  const handlers = useMemo(() => {
+    const responder = PanResponder.create({
+      // 新しく触れたとき、縦か横かの決めを消す（応答者にはならない）
+      onStartShouldSetPanResponderCapture: () => {
+        gate.reset();
+        return false;
+      },
+      // 触れてからの最初の区間で、横の動きが縦以上と決まったときだけ、縦のスクロールより先に応答者になる
+      onMoveShouldSetPanResponderCapture: (_e, g) => !latest.current.disabled && gate.update(g.dx, g.dy) === 'horizontal',
+      // 動かしている間は、ほかの JS の部品に応答者を取られない
+      onPanResponderTerminationRequest: () => !drag.isActive(),
+      onPanResponderGrant: (e) => {
+        if (gate.current() === 'vertical') return; // 縦と決まった触れ方は、つまみの動きにしない（動かさず、保存も頼まない）
+        drag.grant(e.nativeEvent.locationX);
+      },
+      onPanResponderMove: (e) => drag.move(e.nativeEvent.locationX),
+      onPanResponderRelease: () => drag.finish('release'),
+      onPanResponderTerminate: () => drag.finish('terminate'),
+    });
+    // 触れただけ・動いたあとの「取る」受け口（bubble）は付けない：触れただけでは応答者にならず、縦のスクロールを邪魔しない（B-33）。
+    // 取るのは、最初の区間で横と決まったときの先取り（capture）だけ。
+    const { onStartShouldSetResponder: _start, onMoveShouldSetResponder: _move, ...rest } = responder.panHandlers as Record<string, unknown>;
+    void _start;
+    void _move;
+    return rest;
+  }, [drag, gate]);
 
   const fitted = fitSlider(value, spec);
   const shown = dragIndex !== undefined ? dragIndex : fitted.index;
@@ -108,45 +137,80 @@ export function ValueSlider(props: ValueSliderProps) {
     else if (key === 'ArrowLeft' || key === 'ArrowDown') drag.stepBy(-1);
   };
 
+  const id = props.testID;
+  const { label, ends } = props;
   return (
-    <View
-      accessibilityRole="adjustable"
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityValue={{ min, max, now: shownValue, text }}
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      accessibilityState={{ disabled }}
-      onAccessibilityAction={onAccessibilityAction}
-      testID={props.testID}
-      style={styles.hit}
-      onLayout={onLayout}
-      {...(responder.panHandlers as object)}
-      {...({ onKeyDown, focusable: !disabled } as object)}
-    >
-      <View style={styles.track} pointerEvents="none">
-        <View style={[styles.fill, disabled && styles.fillDisabled, { width: ratio * layoutWidth }]} />
+    <View style={styles.block} testID={id ? `${id}-block` : undefined}>
+      {label !== undefined ? (
+        // 見える名前と値。読み上げは、下の adjustable の名前と値が受け持つ（二重に読まない）
+        <View style={styles.header} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID={id ? `${id}-header` : undefined}>
+          <Text style={styles.name} testID={id ? `${id}-name` : undefined}>
+            {label}
+          </Text>
+          <Text style={styles.valueText} testID={id ? `${id}-value` : undefined}>
+            {text}
+          </Text>
+        </View>
+      ) : null}
+      <View style={styles.edge} testID={id ? `${id}-edge` : undefined}>
         <View
-          style={[styles.thumb, disabled && styles.thumbDisabled, { left: Math.max(0, ratio * layoutWidth - THUMB / 2) }]}
-          testID={props.testID ? `${props.testID}-thumb` : undefined}
-        />
+          accessibilityRole="adjustable"
+          accessibilityLabel={props.accessibilityLabel}
+          accessibilityValue={{ min, max, now: shownValue, text }}
+          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+          accessibilityState={{ disabled }}
+          onAccessibilityAction={onAccessibilityAction}
+          testID={id}
+          style={styles.hit}
+          onLayout={onLayout}
+          {...(handlers as object)}
+          {...({ onKeyDown, focusable: !disabled } as object)}
+        >
+          <View style={styles.track} pointerEvents="none">
+            <View style={[styles.fill, disabled && styles.fillDisabled, { width: ratio * layoutWidth }]} />
+            <View
+              style={[styles.thumb, disabled && styles.thumbDisabled, { left: ratio * layoutWidth - SLIDER_THUMB / 2 }]}
+              testID={id ? `${id}-thumb` : undefined}
+            />
+          </View>
+        </View>
       </View>
+      {ends ? (
+        <View style={styles.ends} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID={id ? `${id}-ends` : undefined}>
+          <Text style={styles.endText} testID={id ? `${id}-end-min` : undefined}>
+            {ends[0]}
+          </Text>
+          <Text style={styles.endText} testID={id ? `${id}-end-max` : undefined}>
+            {ends[1]}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  block: { alignSelf: 'stretch' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.sm, marginTop: spacing.sm },
+  name: { flexShrink: 1, fontSize: fontSize.body, color: colors.text, fontWeight: '600' },
+  valueText: { fontSize: fontSize.body, color: colors.text, fontWeight: '600' },
+  /** トラックの左右の余白。つまみが両端で欠けず、画面の縁に指をかけない（B-31・B-32）。つまみの半分より大きい */
+  edge: { paddingHorizontal: SLIDER_EDGE_MARGIN, overflow: 'visible' },
   /** 押せる範囲は 44 pt 以上 */
-  hit: { minHeight: MIN_TOUCH, justifyContent: 'center' },
-  track: { height: 8, borderRadius: 4, backgroundColor: colors.border, justifyContent: 'center' },
+  hit: { minHeight: MIN_TOUCH, justifyContent: 'center', overflow: 'visible' },
+  track: { height: 8, borderRadius: 4, backgroundColor: colors.border, justifyContent: 'center', overflow: 'visible' },
   fill: { position: 'absolute', left: 0, height: 8, borderRadius: 4, backgroundColor: colors.primary },
   fillDisabled: { backgroundColor: colors.disabledText },
   thumb: {
     position: 'absolute',
-    width: THUMB,
-    height: THUMB,
-    borderRadius: THUMB / 2,
+    width: SLIDER_THUMB,
+    height: SLIDER_THUMB,
+    borderRadius: SLIDER_THUMB / 2,
     backgroundColor: colors.primary,
     borderWidth: 2,
     borderColor: colors.surface,
   },
   thumbDisabled: { backgroundColor: colors.disabledText },
+  ends: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: SLIDER_EDGE_MARGIN },
+  endText: { fontSize: fontSize.caption, color: colors.textMuted },
 });

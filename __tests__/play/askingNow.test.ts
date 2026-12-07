@@ -40,7 +40,7 @@ describe('askingNow（SD4・D11。Android だけ）', () => {
   });
 
   it('createPauseState：頼んでいない・off・後ろに回っていない、から始まる（呼ぶたびに別の物）', () => {
-    expect(createPauseState()).toEqual({ requestedAt: null, status: 'off', pausedAt: null });
+    expect(createPauseState()).toEqual({ requestedAt: null, status: 'off', pausedAt: null, pausedKind: null });
     expect(createPauseState()).not.toBe(createPauseState());
   });
 });

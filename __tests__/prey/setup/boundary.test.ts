@@ -60,8 +60,9 @@ describe('U9 UT-04: スライダーの表（SLIDER_SPECS）と U3 の決まり�
     expect(spreadSpec(-3).max).toBe(0);
   });
 
-  it('U9 UT-04: 範囲・刻みは U3 の定数と同じ（0〜60 秒・0.5 秒刻み、0.5〜2 倍・0.1 倍刻み）', () => {
-    expect(SLIDER_SPECS.interval).toEqual({ min: 0, max: 60, step: 0.5 });
+  it('U9 UT-04: 範囲・刻みは U3 の定数と同じ（0〜30 秒・0.5 秒刻み、0.5〜2 倍・0.1 倍刻み。0.3.1 で間の最大を 60 から 30 に）', () => {
+    expect(SLIDER_SPECS.interval).toEqual({ min: 0, max: 30, step: 0.5 });
+    expect(SLIDER_SPECS.spread).toEqual({ min: 0, max: 30, step: 0.5 });
     expect(SLIDER_SPECS.size).toEqual({ min: 0.5, max: 2, step: 0.1 });
     expect(SLIDER_SPECS.speed).toEqual({ min: 0.5, max: 2, step: 0.1 });
   });

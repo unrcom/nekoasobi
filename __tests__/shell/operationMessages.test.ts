@@ -31,16 +31,26 @@ describe('UT-10: 結果の表（SD5）', () => {
     expect(messageFor(failed('restore_welcome', 'server_error'))).toEqual(err('M9'));
   });
 
+  // 0.3.1（B-02）：email_exists は、サインインする 3 つの操作で M63。「はじめる」と「消す」には出ない
+  it('email_exists：restore_welcome・link・restore_merge は M63。start・delete は、今までのそのほかの文', () => {
+    for (const kind of ['restore_welcome', 'link', 'restore_merge'] as const) expect(messageFor(failed(kind, 'email_exists'))).toEqual(err('M63'));
+    expect(messageFor(failed('start', 'email_exists'))).toEqual(err('M8'));
+    expect(messageFor(failed('delete', 'email_exists'))).toEqual(err('M25'));
+  });
+
   it('M42 は M2・M8・M9 とは別の文。「はじめる」のとき rate_limited の M2 とも違う', () => {
     const texts = [MESSAGES.M2, MESSAGES.M8, MESSAGES.M9, MESSAGES.M42];
     expect(new Set(texts).size).toBe(4);
-    expect(MESSAGES.M42).toBe('いまは前の記録を戻せません。1 時間ほどたってから、もう一度お試しください');
+    // 0.3.1（OQ6）：「前の記録を戻せません」をやめた言い方
+    expect(MESSAGES.M42).toBe('いまはサインインできません。1 時間ほどたってから、もう一度お試しください');
   });
 
-  it('link：できたらつないだ図に。network は M8、already_linked は M7、そのほかは M10', () => {
+  // 0.3.1（OQ6・B-02）：M7 をやめた（S9 は `link` を通らない）ので、already_linked は「そのほか」の M10。email_exists は M63
+  it('link：できたらつないだ図に。network は M8、email_exists は M63、already_linked・そのほかは M10', () => {
     expect(messageFor(ok('link'))).toEqual({ tone: 'none', effect: 'show_linked' });
     expect(messageFor(failed('link', 'network'))).toEqual(err('M8'));
-    expect(messageFor(failed('link', 'already_linked'))).toEqual(err('M7'));
+    expect(messageFor(failed('link', 'email_exists'))).toEqual(err('M63'));
+    expect(messageFor(failed('link', 'already_linked'))).toEqual(err('M10'));
     expect(messageFor(failed('link', 'server_error'))).toEqual(err('M10'));
   });
 

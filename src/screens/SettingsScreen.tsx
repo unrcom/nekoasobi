@@ -3,7 +3,8 @@
  * 並び（フォーカスの順。interaction-spec §5）：「< ホーム」（初めのフォーカス）→ 見出し「設定」→ （知らせの帯 M32・M56）→ 遊び → 音と背景 → アカウント → このアプリについて。
  * 設定は、変えたらすぐ画面の値を変えて保存を頼む（`updateSettings`。WF2）。選べるか・次の値は、U3 の `check`・`apply` で決める（ここで範囲を持たない）。
  * 保存できなかったとき、頼んだ項目の下に M22。印を保存できていない端末で断られたときは M56（読み上げの関数では読まない。止めない）。
- * アカウント（`AccountSection`）は、つなぐ・前の記録を戻す・消すの 3 つのボタンが、押した同期でまとめて押せなくなり（1 つの latch。`usePressOnce`）、
+ * アカウント（`AccountSection`）は、「記録を守る」のサインイン・消すのボタンが、押した同期でまとめて押せなくなり（1 つの latch。`usePressOnce`）、
+ * 「記録を守る」は、まとめる道（`restoreIntoLinked`）だけに結ぶ（0.3.1。OQ9。つなぐ道 `link` は S9 から通らない。サービスには残す）。
  * 操作が走っている間は、結果が返るまで「< ホーム」・Android の戻る・スワイプを止める（FR9.7）。結果の文は、この画面を開いたあとの操作のものだけ。
  * 「記録とアカウントを消す」は、S9a のダイアログを開く（操作はまだ始めない）。「消す」を押して、初めて U6 の `deleteAccount` を呼ぶ。
  * 消せたら、U6 が not_started にして、Navigation が S0 へ移す（この画面は外れる。戻る先は残らない）。U6 を直接呼ばない：すべて AccountContext の関数を通る。
@@ -40,7 +41,7 @@ import { colors, fontSize, spacing } from '../ui/theme';
 /** M22 を出す項目の名前（`updateSettings` に渡す `field`。画面ごとに、この名前の下に出す） */
 const FIELD = { playCap: 'playCap', absentEnd: 'absentEnd', bored: 'bored', sound: 'sound', background: 'background' } as const;
 
-type Action = { kind: 'link'; provider: Provider } | { kind: 'restore'; provider: Provider } | { kind: 'delete'; appleReauth: boolean };
+type Action = { kind: 'restore'; provider: Provider } | { kind: 'delete'; appleReauth: boolean };
 
 export type SettingsScreenProps = {
   /** 「< ホーム」・見出しなどへフォーカスを移すとき、端末の取っ手を取る関数（初めは `findNodeHandle`。端末の部品のないテストが差しかえる） */
@@ -77,9 +78,8 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
           : 'none'
     : 'none';
 
-  // 3 つのボタン（つなぐ・戻す・消す）は 1 つの latch を分け合う（どれかを押した同期で、まとめて押せなくなる）
+  // ボタン（「記録を守る」のサインイン・消す）は 1 つの latch を分け合う（どれかを押した同期で、まとめて押せなくなる）
   const { press, pressing } = usePressOnce((action: Action) => {
-    if (action.kind === 'link') return account.link(action.provider);
     if (action.kind === 'restore') return account.restoreIntoLinked(action.provider);
     return account.deleteAccount(action.appleReauth);
   });
@@ -146,7 +146,7 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
   return (
     <Screen testID="settings">
       <BackHeader label={SETTINGS_TEXT.back} onPress={() => router.back()} disabled={busy} testID="settings-back" buttonRef={backRef} />
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} testID="settings-scroll">
         <Heading testID="settings-heading">{SETTINGS_TEXT.heading}</Heading>
 
         {notices.S9 ? <NoticeBanner text={SCREEN_TEXT.M32} testID="settings-M32" /> : null}
@@ -215,7 +215,6 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
           result={accountResult}
           linkedFocusRef={linkedRef}
           deleteButtonRef={deleteRef}
-          onLink={(provider) => press({ kind: 'link', provider })}
           onRestore={(provider) => press({ kind: 'restore', provider })}
           onDelete={() => setDialogOpen(true)}
           testID="settings-account"

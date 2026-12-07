@@ -290,11 +290,12 @@ describe('スライダー（WF6。FR5.2・FR5.3・FR5.5・FR5.6。PT-08・UT-09�
 
   it('U9 FT-WF6-1: 間を 12 秒から 3 秒にすると、ばらつき（5 秒）も 3 秒に下がる。間を 12 秒に戻しても、3 秒のまま（知らせも出ない）', async () => {
     const { r } = await mount();
-    await drag('prey-settings-interval', 12 * 2.5, 7.5); // 12 秒 → 3 秒
+    // 幅 150 pt・0〜30 秒なので 1 秒 = 5 pt（0.3.1 で間の最大が 60 から 30 になり、2.5 pt から変わった）
+    await drag('prey-settings-interval', 12 * 5, 3 * 5); // 12 秒 → 3 秒
     expect(savedMouse(r).intervalSec).toBe(3);
     expect(savedMouse(r).spreadSec).toBe(3);
     expect(value('prey-settings-spread').max).toBe(3);
-    await drag('prey-settings-interval', 7.5, 12 * 2.5);
+    await drag('prey-settings-interval', 3 * 5, 12 * 5);
     expect(savedMouse(r).intervalSec).toBe(12);
     expect(savedMouse(r).spreadSec).toBe(3);
     expect(screen.queryByTestId('prey-select-error')).toBeNull();

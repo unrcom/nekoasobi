@@ -44,8 +44,8 @@ export type CA7 = Expect<Equal<LoginRestore, 'none' | 'decrypted' | 'discarded'>
 export type CA7b = Expect<Equal<ReturnType<AccountService['loginRestore']>, LoginRestore>>;
 // C-B1・C-B5：記録の様子は 6 つ（unsaved を含む）
 export type CB1 = Expect<Equal<RecordState, 'sent' | 'kept' | 'failed' | 'discarded' | 'unsaved' | 'unknown'>>;
-// C-B6：U8 が使う口は 3 つだけ
-export type CB6 = Expect<Equal<keyof RecordSyncForPlay, 'saveRecord' | 'recordState' | 'subscribe'>>;
+// C-B6：U8 が使う口は 4 つだけ（0.3.1 の B-10 で、仮の記録の `saveDraft` を足した）
+export type CB6 = Expect<Equal<keyof RecordSyncForPlay, 'saveRecord' | 'saveDraft' | 'recordState' | 'subscribe'>>;
 export type CB2 = Expect<Equal<RecordSyncEvent['status'], PendingStatus>>;
 // 組み立ての約束（C-S3・C-S4）：聞き手の登録・前面・通信が戻ったとき
 export type CS3 = Expect<Has<AccountService, 'onDeviceDeleted' | 'checkOnOpen' | 'checkOnForeground' | 'onNetworkRestored'>>;

@@ -108,12 +108,14 @@ describe('UT-28: S2 の表示（FR11.1・FR8.7）', () => {
   it.each([
     [['string'], '選んでいる獲物：紐（1 種類）'],
     [['string', 'mouse', 'kedama'], '選んでいる獲物：紐・ネズミ・けだま（3 種類）'],
-    [['string', 'tail', 'teaser', 'mouse'], '選んでいる獲物：紐・しっぽ ほか 2 種類（4 種類）'],
-    [TEST_CATALOG.map((k) => k.id), '選んでいる獲物：紐・しっぽ ほか 5 種類（7 種類）'],
+    // 0.3.1（B-06）：4 種類から「ほか ○ 種類」だけ（「（○ 種類）」を付けない）
+    [['string', 'tail', 'teaser', 'mouse'], '選んでいる獲物：紐・しっぽ ほか 2 種類'],
+    [TEST_CATALOG.map((k) => k.id), '選んでいる獲物：紐・しっぽ ほか 5 種類'],
   ])('要約の書き方：%j', async (ids, expected) => {
     const rig = createRig();
     await mount(rig, { settings: withSelected(ids) });
     expect(screen.getByTestId('home-prey-summary')).toHaveTextContent(expected);
+    expect(screen.getByTestId('home-prey-summary').props.children).toBe(expected); // 文字そのまま（余りがない）
   });
 
   it('M32：S7・S8・S9 に印が残っている間は、要約の下に「設定を読めませんでした」。要約はそのまま出す。印がなければ出ない', async () => {
@@ -346,8 +348,8 @@ describe('UT-28: S2 の文を作る関数（homeTexts）', () => {
     expect(preySummaryLine([])).toBeUndefined();
     expect(preySummaryLine(['紐'])).toBe('選んでいる獲物：紐（1 種類）');
     expect(preySummaryLine(['紐', 'ネズミ', 'けだま'])).toBe('選んでいる獲物：紐・ネズミ・けだま（3 種類）');
-    expect(preySummaryLine(['a', 'b', 'c', 'd'])).toBe('選んでいる獲物：a・b ほか 2 種類（4 種類）');
-    expect(preySummaryLine(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('選んでいる獲物：a・b ほか 5 種類（7 種類）');
+    expect(preySummaryLine(['a', 'b', 'c', 'd'])).toBe('選んでいる獲物：a・b ほか 2 種類');
+    expect(preySummaryLine(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('選んでいる獲物：a・b ほか 5 種類');
   });
 
   it('selectedPreyNames：種類の一覧の並びで、「✓」のものだけ。設定にあっても一覧にない id・一覧にあっても設定にない id は数えない', () => {

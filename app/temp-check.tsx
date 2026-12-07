@@ -44,7 +44,7 @@ const LONG_TEXT = 'x'.repeat(3000);
 function longestSettings(): DeviceSettings {
   const base = defaults(PREY_KINDS);
   return {
-    preySetups: base.preySetups.map((s, i) => ({ ...s, selected: i < 2, count: 20, intervalSec: 60, spreadSec: 60, sizeScale: 2, speedScale: 2 })),
+    preySetups: base.preySetups.map((s, i) => ({ ...s, selected: i < 2, count: 20, intervalSec: 30, spreadSec: 30, sizeScale: 2, speedScale: 2 })),
     playPreferences: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light' },
   };
 }
@@ -107,7 +107,7 @@ export default function TempCheck() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Heading testID="temp-check-heading">実機の確かめ（一時）</Heading>
         <Text style={styles.note}>
           TEMP-U3-CHECK・TEMP-U6-CHECK。確かめが終わったら消します。{Platform.OS} / つないでいる試し：{projectRef()}

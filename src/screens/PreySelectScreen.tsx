@@ -143,7 +143,7 @@ export function PreySelectScreen({ focusHandleOf }: PreySelectScreenProps) {
   return (
     <Screen testID="prey-select">
       {debugOn ? <PreviewFpsMeter screen="S7" label="previews" runningCount={runningCount} preyCount={PREY_KINDS.length} isTablet={layout.tablet} windowMs={null} /> : null}
-      <ScrollView scrollEventThrottle={100} onScroll={onScroll} onLayout={onScrollLayout} contentContainerStyle={styles.scroll} testID="prey-select-scroll">
+      <ScrollView showsVerticalScrollIndicator={false} scrollEventThrottle={100} onScroll={onScroll} onLayout={onScrollLayout} contentContainerStyle={styles.scroll} testID="prey-select-scroll">
         <BackHeader label={SETUP_TEXT.s7Back} onPress={() => router.back()} buttonRef={backRef} testID="prey-select-back" />
         <Heading testID="prey-select-heading">{SETUP_TEXT.s7Heading}</Heading>
         {notices.S7 ? <NoticeBanner text={SCREEN_TEXT.M32} testID="prey-select-notice" /> : null}

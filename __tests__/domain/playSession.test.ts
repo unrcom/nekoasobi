@@ -14,6 +14,7 @@ import {
   catTouch,
   catWatchedMs,
   closeMenu,
+  elapsedAtMenuMs,
   elapsedMs,
   endByBackground,
   endByOwner,
@@ -26,7 +27,6 @@ import {
   observeLook,
   openMenu,
   outcomeOf,
-  playedMs,
   shiftAfterPause,
   startSession,
   tick,
@@ -428,7 +428,7 @@ describe('U8-FT-11: 記録にするか・記録の値（WF5）', () => {
     let s = catTouch(begin({ playCapMinutes: null }), T0 + 10 * S);
     s = catTouch(s, T0 + 60 * S);
     s = endByOwner(s, T0 + 100 * S);
-    expect(playedMs(s)).toBe(50 * S);
+    expect(s.lastTouchAt! - s.firstTouchAt!).toBe(50 * S); // 最初〜最後のタッチは 50 秒。大きい数字には使わない
     expect(elapsedMs(s)).toBe(100 * S);
     expect(outcomeOf(s)).toEqual({
       recorded: true,
@@ -485,23 +485,23 @@ describe('U8-FT-11: 記録にするか・記録の値（WF5）', () => {
 });
 
 describe('飼い主メニュー（FR3.2・FR4.5）', () => {
-  it('U8-FT-02: 最後に触ってから時間がたって「α」を描いても、遊んだ時間は最後のタッチまで。メニューを開いている間は終わらない', () => {
+  it('U8-FT-02: 最後に触ってから時間がたって「α」を描いても、遊んだ時間は始めてからメニューを開くまで（B-14）。メニューを開いている間は終わらない', () => {
     let s = catTouch(begin(), T0);
     s = catTouch(s, T0 + 60 * S);
     s = openMenu(tick(s, T0 + 80 * S), T0 + 80 * S);
     expect(s.phase).toBe('menu');
-    expect(playedMs(s)).toBe(60 * S);
+    expect(elapsedAtMenuMs(s, T0 + 80 * S)).toBe(80 * S);
     expect(s.lastTouchAt).toBe(T0 + 60 * S);
     for (let t = T0 + 81 * S; t <= T0 + 85 * S; t += S) s = tick(s, t);
     expect(s.phase).toBe('menu');
   });
 
-  it('U8-FT-02: メニューの後ろのタッチは遊んだ時間に数えるが、10 秒の自動の閉じ方は戻さない。閉じると、触っていれば遊び中に戻る', () => {
+  it('U8-FT-02: メニューの後ろのタッチは、メニューの遊んだ時間（開いた時刻で止まる）を変えず、10 秒の自動の閉じ方も戻さない。閉じると、触っていれば遊び中に戻る', () => {
     let s = openMenu(begin(), T0 + 5 * S); // まだ触られていない
     s = catTouch(s, T0 + 8 * S);
     s = catTouch(s, T0 + 12 * S);
     expect(s.phase).toBe('menu');
-    expect(playedMs(s)).toBe(4 * S);
+    expect(elapsedAtMenuMs(s, T0 + 12 * S)).toBe(5 * S);
     expect(menuSecondsLeft(s, T0 + 12 * S)).toBe(3);
     s = tick(s, T0 + 5 * S + MENU_AUTO_CLOSE_MS);
     expect(s.phase).toBe('playing');

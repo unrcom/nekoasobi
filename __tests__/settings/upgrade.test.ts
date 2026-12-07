@@ -99,7 +99,7 @@ describe('U3 読み替えの結果（BR10。例 1・例 2）', () => {
 
   it('U3-BR10.7: v0.1 の保存にない値（上限・飽き）は初めの値で、知らせは出さない。途切れの長さは捨てる', () => {
     const { result } = convertLegacy(JSON.stringify({ preyCount: 5, idleSeconds: 120, lookGraceSeconds: 30 }), TEST_CATALOG);
-    expect(result.settings.playPreferences).toEqual({ playCapMinutes: 5, absentEndSeconds: 120, boredSeconds: 10, soundOn: true, background: 'dark' });
+    expect(result.settings.playPreferences).toEqual({ playCapMinutes: 5, absentEndSeconds: 120, boredSeconds: 10, soundOn: true, background: 'light' }); // 背景の保存がない v0.1 の値は初めの値。0.3.1 で初めの値が「白」になった
     expect(result.notice).toBe(false);
   });
 

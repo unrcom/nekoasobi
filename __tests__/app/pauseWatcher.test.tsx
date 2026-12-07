@@ -3,13 +3,17 @@
  * 遊びの状態は本物の `playSession.ts`、AppState・LookFeed・時計は偽物。後ろにいる間の時間は、タイマーを進めず時計だけ進める
  * （Android は後ろにいる間タイマーが止まる）。`finish` は、`update` が遊びの終わりに呼ぶものを数えて確かめる。
  * 本物の OS が後ろに回ったアプリを止めること・本物の許可のダイアログは、この偽物では確かめられない（Build and Test）。
+ *
+ * 0.3.1（B-10）：iPad・iPhone で `onAway`（仮の記録を置く頼み）がある形は、いちばん下の `B-10:` の describe。
+ * `onAway` を渡さない形（上の U8-UT-13 の (9)・U8-FT-07 など）は、「その場で終える」今までの道（Android の通常の後ろ・前の形）の確かめとして残す。
+ * 本物の画面（`app/play.tsx`）は、いつも `onAway` を渡す。
  */
 import { act, render } from '@testing-library/react-native';
 import React from 'react';
 import { AppState } from 'react-native';
 
 import { catTouch, endByOwner, openMenu, outcomeOf, startSession, tick, type PlaySession } from '../../src/domain/playSession';
-import { createPauseState } from '../../src/play/askingNow';
+import { BACKGROUND_RESUME_WINDOW_MS, createPauseState } from '../../src/play/askingNow';
 import { PauseWatcher } from '../../src/play/PauseWatcher';
 import { PlayLookBridge } from '../../src/play/PlayLookBridge';
 import { createLogSink } from '../../src/shell/logSink';
@@ -19,7 +23,11 @@ import { feed, running } from '../helpers/u8/fakeLookFeed';
 
 const T0 = 1_700_000_000_000;
 
-function rig(os: DeviceKind, prefs: { playCapMinutes: number | null; absentEndSeconds: number } = { playCapMinutes: null, absentEndSeconds: 30 }) {
+function rig(
+  os: DeviceKind,
+  prefs: { playCapMinutes: number | null; absentEndSeconds: number } = { playCapMinutes: null, absentEndSeconds: 30 },
+  onAway?: (endedAtAway: PlaySession) => void,
+) {
   const appState = createU8AppState();
   jest.spyOn(AppState, 'addEventListener').mockImplementation(appState.addEventListener as never);
   const box = { session: startSession(T0, prefs), clock: T0, finishes: 0 };
@@ -33,7 +41,7 @@ function rig(os: DeviceKind, prefs: { playCapMinutes: number | null; absentEndSe
   const controls = { requestPermission: () => undefined };
   const view = (look: LookFeed) => (
     <>
-      <PauseWatcher platform={os} pause={pause} getSession={() => box.session} update={update} now={() => box.clock} />
+      <PauseWatcher platform={os} pause={pause} getSession={() => box.session} update={update} onAway={onAway} now={() => box.clock} />
       <PlayLookBridge
         look={look}
         controls={controls}
@@ -284,5 +292,213 @@ describe('U8-FT-08: Android の許可（D11 を SD4 が置きかえた形。1 �
     expect(r.appState.listenerCount()).toBe(1);
     await v.unmount();
     expect(r.appState.listenerCount()).toBe(0);
+  });
+});
+
+describe('B-10: iPad・iPhone で後ろに回ったとき、終えずに止めて、仮の記録を置く（onAway あり。AC1.4.1・AC1.4.2）', () => {
+  const N = BACKGROUND_RESUME_WINDOW_MS;
+
+  it('B-10: 待ち時間は 180 秒（人間の決め）', () => {
+    expect(N).toBe(180_000);
+  });
+
+  it('B-10: background で、遊びを終えず、同じ呼び出しの中で onAway を 1 回（その時刻で区切った遊び）。pausedAt・pausedKind が残る', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    r.touch();
+    let calledInside = -1;
+    await r.send(() => {
+      r.appState.goBackground('ios');
+      calledInside = away.mock.calls.length; // タイマーも約束の解決も進めていない、同じ呼び出しの中
+    });
+    expect(calledInside).toBe(1);
+    expect(r.box.finishes).toBe(0);
+    expect(r.box.session.phase).not.toBe('ended');
+    expect(r.pause.pausedAt).toBe(T0 + 1_000);
+    expect(r.pause.pausedKind).toBe('away');
+    const passed = away.mock.calls[0][0] as PlaySession;
+    expect(passed.phase).toBe('ended');
+    expect(passed.endReason).toBe('background');
+    expect(passed.endedAt).toBe(T0 + 1_000);
+  });
+
+  it('B-10: inactive だけでは、何もしない。inactive → active も何もしない（onAway なし・pausedAt なし）', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    await r.send(() => r.appState.emit('inactive'));
+    await r.send(() => r.appState.emit('active'));
+    expect(away).not.toHaveBeenCalled();
+    expect(r.pause.pausedAt).toBeNull();
+    expect(r.box.finishes).toBe(0);
+    expect(r.box.session.startedAt).toBe(T0);
+  });
+
+  it('B-10: 180 秒以内に active：終えず、後ろにいた長さぶん、遊びの時刻をずらして続ける。pausedAt・pausedKind は消える', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    r.touch();
+    await r.send(() => r.appState.goBackground('ios'));
+    r.away(100_000);
+    await r.send(() => r.appState.comeBack('ios'));
+    expect(r.box.finishes).toBe(0);
+    expect(r.box.session.phase).not.toBe('ended');
+    expect(r.box.session.startedAt).toBe(T0 + 100_000); // 後ろにいた 100 秒は、遊んだ時間に入らない
+    expect(r.pause.pausedAt).toBeNull();
+    expect(r.pause.pausedKind).toBeNull();
+    expect(away).toHaveBeenCalledTimes(1);
+  });
+
+  it('B-10: ちょうど 180 秒で active：続く（180 秒「以内」）。180 秒と 1 ミリ秒では、続かない', async () => {
+    const edge = rig('ios', undefined, jest.fn());
+    await render(edge.view(feed('running')));
+    await edge.play(1_000);
+    edge.touch();
+    await edge.send(() => edge.appState.goBackground('ios'));
+    edge.away(N);
+    await edge.send(() => edge.appState.comeBack('ios'));
+    expect(edge.box.finishes).toBe(0);
+    expect(edge.box.session.startedAt).toBe(T0 + N);
+  });
+
+  it('B-10: 180 秒を超えて active：後ろに回った時刻で終える（background）。終わるのは 1 回。後ろにいた間は入らない', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    r.touch();
+    await r.send(() => r.appState.goBackground('ios'));
+    r.away(N + 1);
+    await r.send(() => r.appState.comeBack('ios'));
+    expect(r.box.finishes).toBe(1);
+    expect(r.box.session.endReason).toBe('background');
+    expect(r.box.session.endedAt).toBe(T0 + 1_000); // 後ろに回った時刻（戻った時刻ではない）
+    const outcome = outcomeOf(r.box.session);
+    expect(outcome.recorded && outcome.durationMs).toBe(1_000);
+    expect(r.pause.pausedAt).toBeNull();
+  });
+
+  it('B-10: background のまま（active が来ない）：終わらず、仮が 1 回置かれたまま。時計が進んでも、遊びは終わらない', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    r.touch();
+    await r.send(() => r.appState.goBackground('ios'));
+    r.away(10 * 60_000);
+    await r.send(() => jest.advanceTimersByTime(10 * 60_000));
+    expect(away).toHaveBeenCalledTimes(1);
+    expect(r.box.finishes).toBe(0);
+    expect(r.pause.pausedAt).toBe(T0 + 1_000);
+  });
+
+  it('B-10: background が続けて来ても、仮は 1 回。active と background を短い間隔で繰り返すと、そのたびに仮を置き直す（終わらない）', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    r.touch();
+    await r.send(() => {
+      r.appState.emit('inactive');
+      r.appState.emit('background');
+      r.appState.emit('background'); // 続けて来ても（止めている間は）無視
+    });
+    expect(away).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 3; i += 1) {
+      r.away(2_000);
+      await r.send(() => r.appState.emit('active'));
+      await r.play(500);
+      await r.send(() => r.appState.goBackground('ios'));
+    }
+    expect(away).toHaveBeenCalledTimes(4); // 最初の 1 回＋戻って、また後ろに回った 3 回
+    expect(r.box.finishes).toBe(0);
+    expect(r.pause.pausedKind).toBe('away');
+  });
+
+  it('B-10: 上限をすでに過ぎていたときは、仮にせず、その上限のわけで、その場で終える', async () => {
+    const away = jest.fn();
+    const r = rig('ios', { playCapMinutes: 1, absentEndSeconds: 30 }, away);
+    await render(r.view(feed('running')));
+    await r.play(10_000);
+    r.away(100_000); // tick が来ないまま 110 秒
+    await r.send(() => r.appState.goBackground('ios'));
+    expect(away).not.toHaveBeenCalled();
+    expect(r.box.session.endReason).toBe('playCap');
+    expect(r.box.session.endedAt).toBe(T0 + 60_000);
+    expect(r.box.finishes).toBe(1);
+  });
+
+  it('B-10: 飼い主メニューを開いたまま後ろに回っても、止めて仮を置く。戻ると、メニューを開いた時刻も、後ろにいた長さぶんずれる', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    r.touch();
+    r.box.session = openMenu(r.box.session, r.box.clock);
+    const openedAt = r.box.session.menuOpenedAt as number;
+    await r.send(() => r.appState.goBackground('ios'));
+    expect(away).toHaveBeenCalledTimes(1);
+    expect(r.box.finishes).toBe(0);
+    r.away(60_000);
+    await r.send(() => r.appState.comeBack('ios'));
+    expect(r.box.session.phase).toBe('menu');
+    expect(r.box.session.menuOpenedAt).toBe(openedAt + 60_000);
+  });
+
+  it('B-10: onAway が投げても、止めて待つ（遊びは終わらない・pausedAt は残る）', async () => {
+    const away = jest.fn(() => {
+      throw new Error('draft-threw');
+    });
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    r.touch();
+    await r.send(() => r.appState.goBackground('ios'));
+    expect(away).toHaveBeenCalledTimes(1);
+    expect(r.box.finishes).toBe(0);
+    expect(r.pause.pausedKind).toBe('away');
+  });
+
+  it('B-10: Android は変わらない：通常の後ろは、onAway を使わず、その場で終える。許可を聞く間は終えず、180 秒を超えて戻っても続く（pausedKind は asking）', async () => {
+    const away = jest.fn();
+    const normal = rig('android', undefined, away);
+    await render(normal.view(feed('running')));
+    await normal.play(1_000);
+    await normal.send(() => normal.appState.goBackground('android'));
+    expect(away).not.toHaveBeenCalled();
+    expect(normal.box.session.endReason).toBe('background');
+    expect(normal.box.finishes).toBe(1);
+  });
+
+  it('B-10: Android・許可を聞く間：後ろにいた長さが 180 秒を超えても終えず、ずらして続ける（今までどおり。asking は長さで分けない）', async () => {
+    const away = jest.fn();
+    const r = rig('android', undefined, away);
+    await render(r.view(feed('asking')));
+    await r.play(1_000);
+    await r.send(() => r.appState.goBackground('android'));
+    expect(r.pause.pausedKind).toBe('asking');
+    r.away(N * 3);
+    await r.send(() => r.appState.comeBack('android'));
+    expect(away).not.toHaveBeenCalled();
+    expect(r.box.finishes).toBe(0);
+    expect(r.box.session.startedAt).toBe(T0 + N * 3);
+  });
+
+  it('B-10: 触っていない遊び（記録にならない）でも、止めて待つ。180 秒以内に戻れば続き、超えれば background で終わる', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(1_000);
+    await r.send(() => r.appState.goBackground('ios'));
+    expect(r.box.finishes).toBe(0);
+    r.away(N + 1);
+    await r.send(() => r.appState.comeBack('ios'));
+    expect(r.box.finishes).toBe(1);
+    expect(outcomeOf(r.box.session).recorded).toBe(false);
   });
 });

@@ -25,14 +25,13 @@ const IOS = ['apple', 'google'] as const;
 const ANDROID = ['google'] as const;
 
 function section(props: Partial<AccountSectionProps> = {}) {
-  const calls = { link: [] as string[], restore: [] as string[], del: 0 };
+  const calls = { restore: [] as string[], del: 0 };
   const element = (
     <AccountSection
       place="settings"
       providers={IOS}
       phase="anonymous"
       activity="none"
-      onLink={(p) => void calls.link.push(p)}
       onRestore={(p) => void calls.restore.push(p)}
       onDelete={() => void (calls.del += 1)}
       {...props}
@@ -47,15 +46,19 @@ const flat = (node: { props: { style?: unknown } }) => StyleSheet.flatten(node.p
 const APPLE_SIGN_IN = 'apple-native-0';
 const APPLE_CONTINUE = 'apple-native-1';
 
+// 0.3.1（B-03・OQ9）：S9 の「つなぐ」2 つ＋「戻す」2 つを、「記録を守る」の 2 つ（Apple・Google。まとめる道だけ）にした。変えた理由：S9 のボタンを 1 つにするため
 describe('UT-21: Apple・Google のボタン（iOS の形と Android の形）', () => {
-  it('iOS：S9 のつなぐ 2 つと、戻す 2 つ。Apple は公式のボタン（つなぐ＝CONTINUE・戻す＝SIGN_IN）、Google はふつうのボタン。M30 は出ない', async () => {
+  it('iOS：S9 は「記録を守る」の 2 つだけ（Apple・Google）。Apple は公式のボタン（SIGN_IN）、Google はふつうのボタン。つなぐ・戻すのボタンはない。M30 は出ない', async () => {
     const { element } = section();
     await render(element);
-    for (const id of ['account-section-link-apple', 'account-section-link-google', 'account-section-restore-apple', 'account-section-restore-google']) {
+    for (const id of ['account-section-protect-apple', 'account-section-protect-google']) {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
-    expect(screen.getByTestId(APPLE_CONTINUE)).toBeTruthy(); // つなぐ
-    expect(screen.getByTestId(APPLE_SIGN_IN)).toBeTruthy(); // 前の記録を戻す
+    for (const id of ['account-section-link-apple', 'account-section-link-google', 'account-section-restore-apple', 'account-section-restore-google']) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+    expect(screen.getByTestId(APPLE_SIGN_IN)).toBeTruthy();
+    expect(screen.queryByTestId(APPLE_CONTINUE)).toBeNull();
     expect(screen.queryByText(ACCOUNT_TEXT.M30)).toBeNull();
     expect(screen.getByText(ACCOUNT_TEXT.protectBoth)).toBeTruthy();
   });
@@ -65,7 +68,7 @@ describe('UT-21: Apple・Google のボタン（iOS の形と Android の形）',
     await render(element);
     expect(screen.queryByText(/Apple のアカウントにつなぐ/)).toBeNull();
     expect(screen.queryByText(/Apple で前の記録を戻す/)).toBeNull();
-    for (const id of [APPLE_CONTINUE, APPLE_SIGN_IN]) {
+    for (const id of [APPLE_SIGN_IN]) {
       const apple = screen.getByTestId(id);
       expect(apple.props.children).toBeUndefined(); // 文を子として渡していない
       expect(apple.props.buttonStyle).toBe(2); // BLACK（白地に合う）。色は公式の決まりから選ぶだけ
@@ -76,21 +79,17 @@ describe('UT-21: Apple・Google のボタン（iOS の形と Android の形）',
     }
   });
 
-  it('UT-21: iOS：Apple と Google のボタンは、同じ高さ・同じ幅・同じ角の丸み（つなぐ・戻すとも）', async () => {
+  it('UT-21: iOS：Apple と Google のボタンは、同じ高さ・同じ幅・同じ角の丸み（S9 の「記録を守る」）', async () => {
     const { element } = section();
     await render(element);
-    const apple = flat(screen.getByTestId(APPLE_CONTINUE));
-    for (const id of ['account-section-link-google', 'account-section-restore-google']) {
-      const google = flat(screen.getByTestId(id));
-      expect(google.width).toBe(apple.width);
-      expect(google.minHeight).toBe(apple.height);
-      expect(google.borderRadius).toBe(screen.getByTestId(APPLE_CONTINUE).props.cornerRadius);
-    }
-    expect(flat(screen.getByTestId(APPLE_SIGN_IN))).toEqual(apple);
-    expect(screen.getByTestId(APPLE_SIGN_IN).props.cornerRadius).toBe(screen.getByTestId(APPLE_CONTINUE).props.cornerRadius);
+    const apple = flat(screen.getByTestId(APPLE_SIGN_IN));
+    const google = flat(screen.getByTestId('account-section-protect-google'));
+    expect(google.width).toBe(apple.width);
+    expect(google.minHeight).toBe(apple.height);
+    expect(google.borderRadius).toBe(screen.getByTestId(APPLE_SIGN_IN).props.cornerRadius);
   });
 
-  it('iOS：S0 は「前の記録を戻す」の 2 つ（つなぐ・消すはない）。Apple は SIGN_IN。同じ大きさ', async () => {
+  it('iOS：S0 は「前に使っていたアカウントで入る」の 2 つ（記録を守る・消すはない）。Apple は SIGN_IN。同じ大きさ', async () => {
     const { element } = section({ place: 'welcome', phase: undefined });
     await render(element);
     expect(screen.getByTestId('account-section-restore-apple')).toBeTruthy();
@@ -102,16 +101,18 @@ describe('UT-21: Apple・Google のボタン（iOS の形と Android の形）',
     expect(flat(screen.getByTestId('account-section-restore-google')).minHeight).toBe(flat(screen.getByTestId(APPLE_SIGN_IN)).height);
   });
 
-  it('Android：Apple のボタンも Apple の文もなく、Google だけと M30（S0・S9 とも）。文は定数 1 か所', async () => {
+  it('Android：Apple のボタンも Apple の文もなく、Google だけ。M30 は S0 にだけ出る（S9 には出ない。0.3.1）。文は定数 1 か所', async () => {
     for (const place of ['welcome', 'settings'] as const) {
       const { element } = section({ place, providers: ANDROID, phase: place === 'settings' ? 'anonymous' : undefined });
       const view = await render(element);
       expect(screen.queryByTestId('account-section-link-apple')).toBeNull();
       expect(screen.queryByTestId('account-section-restore-apple')).toBeNull();
+      expect(screen.queryByTestId('account-section-protect-apple')).toBeNull();
       expect(screen.queryByTestId(APPLE_SIGN_IN)).toBeNull();
       expect(screen.queryByTestId(APPLE_CONTINUE)).toBeNull();
-      expect(screen.getByTestId('account-section-restore-google')).toBeTruthy();
-      expect(screen.getByText(ACCOUNT_TEXT.M30)).toBeTruthy();
+      expect(screen.getByTestId(place === 'settings' ? 'account-section-protect-google' : 'account-section-restore-google')).toBeTruthy();
+      if (place === 'welcome') expect(screen.getByText(ACCOUNT_TEXT.M30)).toBeTruthy();
+      else expect(screen.queryByText(ACCOUNT_TEXT.M30)).toBeNull();
       expect(screen.queryByText(/Apple で前の記録/)).toBeNull();
       if (place === 'settings') expect(screen.getByText(ACCOUNT_TEXT.protectGoogleOnly)).toBeTruthy();
       await view.unmount();
@@ -121,18 +122,18 @@ describe('UT-21: Apple・Google のボタン（iOS の形と Android の形）',
   it('providers が空なら、サインインのボタンを出さない（S9 の消すボタンは出る）', async () => {
     const { element } = section({ providers: [] });
     await render(element);
-    expect(screen.queryByTestId('account-section-link-google')).toBeNull();
+    expect(screen.queryByTestId('account-section-protect-google')).toBeNull();
     expect(screen.queryByTestId('account-section-restore-google')).toBeNull();
     expect(screen.getByTestId('account-section-delete')).toBeTruthy();
   });
 
-  it('押すと、その相手を渡して 1 回呼ぶ。「記録とアカウントを消す」は赤い文字と枠', async () => {
+  it('押すと、その相手を渡して 1 回呼ぶ（S9 のどちらのボタンも onRestore）。「記録とアカウントを消す」は赤い文字と枠', async () => {
     const { element, calls } = section();
     await render(element);
-    await act(async () => screen.getByTestId(APPLE_CONTINUE).props.onPress()); // 公式のボタンを押す
-    await fireEvent.press(screen.getByTestId('account-section-restore-google'));
+    await act(async () => screen.getByTestId(APPLE_SIGN_IN).props.onPress()); // 公式のボタンを押す
+    await fireEvent.press(screen.getByTestId('account-section-protect-google'));
     await fireEvent.press(screen.getByTestId('account-section-delete'));
-    expect(calls).toEqual({ link: ['apple'], restore: ['google'], del: 1 });
+    expect(calls).toEqual({ restore: ['apple', 'google'], del: 1 });
     const del = screen.getByTestId('account-section-delete');
     expect(flat(del)).toMatchObject({ borderColor: colors.error });
     expect(screen.getByText(ACCOUNT_TEXT.deleteButton)).toHaveStyle({ color: colors.error });
@@ -144,16 +145,15 @@ describe('AccountSection：状態ごとの見た目（機能の仕様の 4.4 の
     const { element, calls } = section({ phase: 'pending' });
     await render(element);
     expect(screen.getByText(ACCOUNT_TEXT.M11)).toBeTruthy();
-    for (const id of ['link-apple', 'link-google', 'restore-apple', 'restore-google', 'delete']) {
+    for (const id of ['protect-apple', 'protect-google', 'delete']) {
       const b = screen.getByTestId(`account-section-${id}`);
       expect(b.props.accessibilityState).toMatchObject({ disabled: true });
       await fireEvent.press(b);
     }
     // 公式のボタンは「押せない」を持たない：指を受けず（pointerEvents none）、押されても何もしない
-    expect(screen.getByTestId('account-section-link-apple').props.pointerEvents).toBe('none');
-    await act(async () => screen.getByTestId(APPLE_CONTINUE).props.onPress());
+    expect(screen.getByTestId('account-section-protect-apple').props.pointerEvents).toBe('none');
     await act(async () => screen.getByTestId(APPLE_SIGN_IN).props.onPress());
-    expect(calls).toEqual({ link: [], restore: [], del: 0 });
+    expect(calls).toEqual({ restore: [], del: 0 });
   });
 
   it('つないでいる間・戻している間：すべて押せず、M4 か M3 を出す', async () => {
@@ -164,7 +164,7 @@ describe('AccountSection：状態ごとの見た目（機能の仕様の 4.4 の
       const { element } = section({ activity });
       const view = await render(element);
       expect(screen.getByText(text)).toBeTruthy();
-      for (const id of ['link-apple', 'link-google', 'restore-apple', 'restore-google', 'delete']) {
+      for (const id of ['protect-apple', 'protect-google', 'delete']) {
         expect(screen.getByTestId(`account-section-${id}`).props.accessibilityState).toMatchObject({ disabled: true });
       }
       await view.unmount();
@@ -180,7 +180,7 @@ describe('AccountSection：状態ごとの見た目（機能の仕様の 4.4 の
   it('anonymous で操作がないとき、すべて押せる。結果の文（まちがい）があれば出す', async () => {
     const { element } = section({ result: { text: 'つながりませんでした。通信を確かめて、もう一度お試しください', tone: 'error' } });
     await render(element);
-    expect(screen.getByTestId('account-section-link-google').props.accessibilityState).toMatchObject({ disabled: false });
+    expect(screen.getByTestId('account-section-protect-google').props.accessibilityState).toMatchObject({ disabled: false });
     expect(screen.getByLabelText('エラー：つながりませんでした。通信を確かめて、もう一度お試しください')).toBeTruthy();
   });
 

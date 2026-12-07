@@ -1,6 +1,6 @@
 /**
  * U6 RecordSync の外への約束の型（GA の C-A6・C-B1〜C-B6）。U8 は `import type` して使う。
- * U8 が使う口は `RecordSyncForPlay`（`saveRecord`・`recordState`・`subscribe`）だけ（XT-10）。
+ * U8 が使う口は `RecordSyncForPlay`（`saveRecord`・`saveDraft`・`recordState`・`subscribe`）だけ（XT-10。`saveDraft` は 0.3.1 の B-10 で足した）。
  * 型だけを置く（実行時のコードはない）。
  */
 import type { NewRecord, PlayRecord } from '../domain/records';
@@ -34,6 +34,11 @@ export type ListRecordsResult =
 export type RecordSyncForPlay = {
   /** 投げない。消す・捨てる列が待っていても `discarded`（C-B3）。書き込みは、送り直しの通信の待ちの後ろに並ばない（C-B4） */
   saveRecord(record: NewRecord): Promise<SaveResult>;
+  /**
+   * 仮の記録を端末に置く（B-10・0.3.1）。**送らない**。同じ clientId の `saveRecord` が置き換えて本物にする。
+   * 置き換えが来ないまま次の起動になったら、仮の印が外れて、本物として送られる。投げない。通信しない。一覧・件数に出さない
+   */
+  saveDraft(record: NewRecord): Promise<void>;
   /** 端末の保存・通信を待たず、メモリから返す（C-B1） */
   recordState(clientId: string): RecordState;
   subscribe(listener: (event: RecordSyncEvent) => void): () => void;

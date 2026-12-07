@@ -76,7 +76,7 @@ export function selectedTotal(settings: DeviceSettings): number {
   return settings.preySetups.reduce((sum, s) => sum + (s.selected ? s.count : 0), 0);
 }
 
-/** 文字が最も長くなる、決まりを満たす設定（「✓」は 2 つで合計 40・7 種類とも間 60・ばらつき 60・2 倍・遊びは最長の値） */
+/** 文字が最も長くなる、決まりを満たす設定（「✓」は 2 つで合計 40・7 種類とも間 30・ばらつき 30・2 倍・遊びは最長の値。間の最大は 0.3.1 で 60 から 30 に） */
 export function longestSettings(): DeviceSettings {
   const base = defaults(TEST_CATALOG);
   return {
@@ -84,8 +84,8 @@ export function longestSettings(): DeviceSettings {
       ...s,
       selected: i < 2,
       count: 20,
-      intervalSec: 60,
-      spreadSec: 60,
+      intervalSec: 30,
+      spreadSec: 30,
       sizeScale: 2,
       speedScale: 2,
     })),
@@ -102,9 +102,9 @@ export function shortestSettings(): DeviceSettings {
   };
 }
 
-/** いちばん大きい設定（7 種類とも 20 匹・間 60・ばらつき 60・2 倍）の保存の文字（合計 140 なので、読むと 50 匹に減らされる） */
+/** いちばん大きい設定（7 種類とも 20 匹・間 30・ばらつき 30・2 倍）の保存の文字（合計 140 なので、読むと 50 匹に減らされる） */
 export function longestStoredText(): string {
   const prey: Record<string, Record<string, unknown>> = {};
-  for (const k of TEST_CATALOG) prey[k.id] = { count: 20, intervalSec: 60, spreadSec: 60, sizeScale: 2, speedScale: 2 };
+  for (const k of TEST_CATALOG) prey[k.id] = { count: 20, intervalSec: 30, spreadSec: 30, sizeScale: 2, speedScale: 2 };
   return storedText({ prey, play: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120 } });
 }

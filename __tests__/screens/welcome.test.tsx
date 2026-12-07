@@ -58,7 +58,7 @@ const label = (id: string) => screen.getByTestId(id).props.accessibilityLabel as
 const disabled = (id: string) => Boolean(screen.getByTestId(id).props.accessibilityState?.disabled) || Boolean(screen.getByTestId(id).props['aria-disabled']);
 
 describe('S0 の表示（FR7.6・FR8.2）', () => {
-  it('見出し「ネコあそび」・説明・カメラの説明（本人の言葉のまま）・プライバシーポリシー・「はじめる」・前の記録を戻す', async () => {
+  it('見出し「ネコあそび」・説明・カメラの説明（本人の言葉のまま）・プライバシーポリシー・「はじめる」・前に使っていたアカウントで入る', async () => {
     const rig = createRig({ platform: 'ios' });
     await mount(rig);
     expect(screen.getByRole('header', { name: 'ネコあそび' })).toBeTruthy();
@@ -70,7 +70,9 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
     for (const item of WELCOME_TEXT.cameraItems) expect(screen.getByText(item)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'プライバシーポリシー' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'はじめる' })).toBeTruthy();
-    expect(screen.getByText('前に Apple・Google のアカウントにつないでいた方：')).toBeTruthy();
+    // 0.3.1（OQ6）：S0 の前の 1 行・見出しの言い方を変えた（変えた理由：「前の記録を戻す」をやめるため）
+    expect(screen.getByText('前に Apple・Google でサインインしていた方（新しい端末や、入れ直したあと）：')).toBeTruthy();
+    expect(screen.getByText('前に使っていたアカウントで入る')).toBeTruthy();
     // 見出しにフォーカス（初めのフォーカス）
     expect(screen.getByTestId('welcome-heading')).toBeTruthy();
   });
@@ -100,7 +102,7 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
 
   it('U8-UT-23: M54 の文は、本人の決めたとおり（「つないでも進まないときは、アプリを終了して、開き直してください。」を含む）', () => {
     expect(WELCOME_TEXT.M54).toBe(
-      '前に使っていたアカウントの処理が、途中で止まっています。終わるまで、新しくはじめることも、前の記録を戻すこともできません。インターネットにつなぐと、自動で進みます。つないでも進まないときは、アプリを終了して、開き直してください。ふだんの遊びには、インターネットは要りません。',
+      '前に使っていたアカウントの処理が、途中で止まっています。終わるまで、新しくはじめることも、前に使っていたアカウントで入ることもできません。インターネットにつなぐと、自動で進みます。つないでも進まないときは、アプリを終了して、開き直してください。ふだんの遊びには、インターネットは要りません。',
     );
   });
 
@@ -167,7 +169,7 @@ describe('UT-21: S0 の Apple・Google のボタン', () => {
     expect(screen.queryByTestId('welcome-account-restore-apple')).toBeNull();
     expect(screen.getByTestId('welcome-account-restore-google')).toBeTruthy();
     expect(screen.getByText(ACCOUNT_TEXT.M30)).toBeTruthy();
-    expect(screen.getByText('前に Google のアカウントにつないでいた方：')).toBeTruthy();
+    expect(screen.getByText('前に Google でサインインしていた方（新しい端末や、入れ直したあと）：')).toBeTruthy();
     expect(screen.queryByText(/Apple/, { exact: false })).toBe(screen.queryByText(ACCOUNT_TEXT.M30)); // Apple の文は M30 だけ
   });
 });
@@ -219,7 +221,7 @@ describe('PT-10: 「はじめる」を押した直後（結果の前）', () => 
     expect(rig.account.counts.start).toBe(2);
   });
 
-  it('戻している間：「記録を戻しています」を「はじめる」の上に出して 1 回読み上げ、3 つとも押せない。「はじめる」は押しても U6 を呼ばない', async () => {
+  it('サインインしている間：M3（「サインインして、記録をまとめています」）を「はじめる」の上に出して 1 回読み上げ、3 つとも押せない。「はじめる」は押しても U6 を呼ばない', async () => {
     const rig = createRig();
     const hold = rig.account.holdNextOperation('restore_welcome');
     await mount(rig);

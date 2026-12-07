@@ -11,22 +11,29 @@
 import type { OperationRead } from './boundary';
 
 /** 文の ID。文の本文は `MESSAGES`。番号の台帳は `code-summary.md` の 6.5 */
-export type MessageId = 'M2' | 'M5' | 'M6' | 'M7' | 'M8' | 'M9' | 'M10' | 'M25' | 'M29' | 'M37' | 'M38' | 'M39' | 'M42';
+export type MessageId = 'M2' | 'M5' | 'M6' | 'M8' | 'M9' | 'M10' | 'M25' | 'M29' | 'M37' | 'M38' | 'M39' | 'M42' | 'M63';
 
+/**
+ * 0.3.1 の文の直し（計画の「画面の文の案」。OQ6）：
+ *  - 「前の記録を戻す」の言い方は、どの文にも残さない（M6・M9・M29・M42）
+ *  - M7（つなぎ先がすでに別の記録につながっている）は、出さなくなった：S9 のボタンは、まとめる道（`restore_merge`）だけを通る。
+ *    `link` の `already_linked` は、S9 からは来ない（来ても、「そのほか」の M10 になる。無害）
+ *  - M63（B-02）：同じメールのアカウントが別のサインインにもうある（`email_exists`）。押し直しても直らないことと、どうすればよいかを書く
+ */
 export const MESSAGES: Readonly<Record<MessageId, string>> = {
   M2: 'いまは新しく始められません。1 時間ほどたってから、もう一度お試しください',
   M5: 'このアカウントには記録がありません。「はじめる」で始めてください',
-  M6: 'このアカウントには記録がありませんでした。この端末の記録をつなぎました',
-  M7: 'このアカウントは、ほかの記録につながっています。『前の記録を戻す』を使うと、この端末の記録もまとめて入れられます',
+  M6: 'サインインして、この端末の記録をこのアカウントにつなぎました',
   M8: 'つながりませんでした。通信を確かめて、もう一度お試しください',
-  M9: '記録を戻せませんでした。もう一度お試しください',
+  M9: 'サインインして記録をまとめられませんでした。もう一度お試しください',
   M10: 'つなげませんでした。もう一度お試しください',
   M25: '消せませんでした。もう一度お試しください',
-  M29: '前の記録を戻しました',
+  M29: 'サインインして、記録をまとめました',
   M37: 'Apple のつながりを外すために、もう一度 Apple でサインインしてください',
   M38: 'Apple のつながりは外しましたが、記録とアカウントを消せませんでした。もう一度お試しください',
   M39: 'つないでいる Apple のアカウントと違います。同じアカウントでサインインしてください',
-  M42: 'いまは前の記録を戻せません。1 時間ほどたってから、もう一度お試しください',
+  M42: 'いまはサインインできません。1 時間ほどたってから、もう一度お試しください',
+  M63: '同じメールのアカウントが、別のサインイン（Apple か Google）で、もうあります。押し直しても、つながりません。最初に使ったサインインで、サインインしてください',
 };
 
 /** 次の振る舞い：to_home＝S2 へ／show_linked＝つないだ図にする／to_welcome_reset＝S0 へ（設定を初めの値に）／stay＝画面に残る／keep＝出している文を変えない／route＝文を出さず、route が決める */
@@ -60,13 +67,13 @@ const TABLE: Readonly<Record<'start' | 'restore_welcome' | 'link' | 'restore_mer
   start: { success: { effect: 'to_home' }, byError: { rate_limited: 'M2', network: 'M8' }, other: 'M8' },
   restore_welcome: {
     success: { effect: 'to_home' },
-    byError: { network: 'M8', not_linked: 'M5', rate_limited: 'M42' },
+    byError: { network: 'M8', not_linked: 'M5', rate_limited: 'M42', email_exists: 'M63' },
     other: 'M9',
   },
-  link: { success: { effect: 'show_linked' }, byError: { network: 'M8', already_linked: 'M7' }, other: 'M10' },
+  link: { success: { effect: 'show_linked' }, byError: { network: 'M8', email_exists: 'M63' }, other: 'M10' },
   restore_merge: {
     success: { effect: 'show_linked', byNotice: { restored: 'M29', linked_no_records: 'M6' } },
-    byError: { network: 'M8', incomplete: 'M9' },
+    byError: { network: 'M8', incomplete: 'M9', email_exists: 'M63' },
     other: 'M9',
   },
   delete: {

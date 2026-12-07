@@ -13,24 +13,27 @@ import type {
 } from '../../src/account/recordSyncTypes';
 import type { LoginRestore, StorageKind } from '../../src/account/types';
 
-/** U8 が使う口は、この 3 つだけ（C-B6） */
-type PlayPort = Pick<RecordSync, 'saveRecord' | 'recordState' | 'subscribe'>;
+/** U8 が使う口は、この 4 つだけ（C-B6。0.3.1 の B-10 で、仮の記録の `saveDraft` を足した） */
+type PlayPort = Pick<RecordSync, 'saveRecord' | 'saveDraft' | 'recordState' | 'subscribe'>;
 
 describe('U6 types contract', () => {
-  it('U6-XT-10: the narrow port U8 uses is assignable from the full RecordSync, and has exactly three members', () => {
+  it('U6-XT-10: the narrow port U8 uses is assignable from the full RecordSync, and has exactly four members', () => {
     const play: RecordSyncForPlay = {
       async saveRecord(record) {
         return { clientId: record.clientId, outcome: 'kept' };
+      },
+      async saveDraft() {
+        // 仮の記録（B-10）
       },
       recordState: () => 'unknown',
       subscribe: () => () => undefined,
     };
     const narrow: PlayPort = play;
-    expect(Object.keys(narrow).sort()).toEqual(['recordState', 'saveRecord', 'subscribe']);
+    expect(Object.keys(narrow).sort()).toEqual(['recordState', 'saveDraft', 'saveRecord', 'subscribe']);
 
-    // 3 つのメンバーの名前が変わったら、この代入が型の誤りになる
-    const names: Array<keyof PlayPort> = ['saveRecord', 'recordState', 'subscribe'];
-    expect(names).toHaveLength(3);
+    // 4 つのメンバーの名前が変わったら、この代入が型の誤りになる
+    const names: Array<keyof PlayPort> = ['saveRecord', 'saveDraft', 'recordState', 'subscribe'];
+    expect(names).toHaveLength(4);
     // @ts-expect-error U8 の口に、U6 の中の約束（持ち主を入れる）は入っていない
     const notThere: PlayPort['assignOwner'] = undefined;
     expect(notThere).toBeUndefined();

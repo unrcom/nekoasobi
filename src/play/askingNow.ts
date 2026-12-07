@@ -26,12 +26,20 @@ export type PauseState = {
   requestedAt: number | null;
   /** 今の LookFeed の status（知らない値は off のつもりで読む） */
   status: LookStatus;
-  /** 許可を聞いている間に後ろに回った時刻（いなければ null。ある間は tick が何もしない） */
+  /** 後ろに回った時刻（いなければ null。ある間は tick が何もしない）。許可を聞いている間（Android）と、iPad・iPhone の後ろに回った間 */
   pausedAt: number | null;
+  /**
+   * 止めた理由。`asking`：許可を聞いている間（Android。戻ったら、いつでも続ける）／`away`：iPad・iPhone で後ろに回った間
+   * （戻るまでが `BACKGROUND_RESUME_WINDOW_MS` 以内なら続け、超えたら `pausedAt` で終える。仮の記録を置いてある。B-10）
+   */
+  pausedKind: 'asking' | 'away' | null;
 };
 
+/** iPad・iPhone で後ろに回ったあと、この長さ以内に前面に戻ったら、遊びを続ける（ミリ秒。人間の決め：180 秒 = 3 分。B-10・0.3.1） */
+export const BACKGROUND_RESUME_WINDOW_MS = 180_000;
+
 export function createPauseState(): PauseState {
-  return { requestedAt: null, status: 'off', pausedAt: null };
+  return { requestedAt: null, status: 'off', pausedAt: null, pausedKind: null };
 }
 
 export function askingNow(platform: AskingPlatform, status: string, requestedAt: number | null, now: number): boolean {

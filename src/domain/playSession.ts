@@ -362,10 +362,17 @@ export function shiftAfterPause(s: PlaySession, deltaMs: number): PlaySession {
   };
 }
 
-/** 遊んだ時間（最初〜最後のタッチ）。触られていなければ 0。メニューの表示に使う。 */
-export function playedMs(s: PlaySession): number {
-  if (s.firstTouchAt === null || s.lastTouchAt === null) return 0;
-  return s.lastTouchAt - s.firstTouchAt;
+/**
+ * 飼い主メニューに出す「遊んだ時間」（B-14。FR3.4）：始めてから、メニューを開いた時刻までの時間（ミリ秒）。
+ * 結果の大きい数字（`elapsedMs` = endedAt − startedAt）と同じ数え方で、終わりの時刻がメニューを開いた時刻になるだけ。
+ * メニューを開いている間は、開いた時刻で止まる（now が進んでも変わらない）。メニューが開いていないときは now までを数える。
+ * ネコの数・触った回数には関係しない（触られなくても、見られなくても、始めてからの時間は進む）。
+ * 負の数・数でない値は 0 にする（時計の戻り・壊れた入力でも、画面に NaN を出さない）。
+ */
+export function elapsedAtMenuMs(s: PlaySession, now: number): number {
+  const until = s.menuOpenedAt ?? now;
+  const elapsed = until - s.startedAt;
+  return Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
 }
 
 /**

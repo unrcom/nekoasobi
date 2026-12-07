@@ -1,6 +1,9 @@
 /**
  * U9 の画面に出す文（`mockups.md` の §5。新しい M の番号は足さない）。M22・M32 は U7 の `shell/screenTexts.ts` から読む。
  */
+import { INTERVAL_MAX } from '../settings/constants';
+import { secondsText } from './rowText';
+
 export const SETUP_TEXT = {
   /** S7 */
   s7Heading: '獲物を選ぶ',
@@ -37,11 +40,19 @@ export const SETUP_TEXT = {
   spreadBlocked: 'ばらつき、プラスマイナス 0 秒、押せません。間がすぐのときは、ばらつきはありません',
   /** スライダーの両端の言葉 */
   ends: {
-    interval: ['すぐ', '60 秒'],
+    interval: ['すぐ', `${INTERVAL_MAX} 秒`],
+    /** ばらつきの左端（最小）。右端（最大）は、今の「間」の秒数（`spreadEnds`） */
+    spreadMin: '0 秒',
     size: ['小さい', '大きい'],
     speed: ['ゆっくり', '速い'],
   },
 } as const;
+
+/** 「ばらつき」の両端の文字（0.3.1。FR4.1）：左は最小の 0 秒、右は最大＝今の「間」の秒数（ばらつきは間より長くならない） */
+export function spreadEnds(intervalSec: number): readonly [string, string] {
+  const sec = Number.isFinite(intervalSec) && intervalSec > 0 ? intervalSec : 0;
+  return [SETUP_TEXT.ends.spreadMin, `${secondsText(sec)} 秒`];
+}
 
 export function totalLine(kinds: number, total: number): string {
   return `選んでいる獲物：${kinds} 種類・合計 ${total} 匹`;

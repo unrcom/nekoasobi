@@ -123,9 +123,12 @@ function readPreySetup(kind: Catalog[number], raw: Record<string, unknown> | und
   const id = kind.id;
   const selected = boolField(d.selected)(ownValue(raw, 'selected'), `${id}.selected`, repaired);
   const count = snappedField(d.count, COUNT_MIN, COUNT_MAX, 1)(ownValue(raw, 'count'), `${id}.count`, repaired);
-  const intervalSec = snappedField(d.intervalSec, INTERVAL_MIN, INTERVAL_MAX, SECONDS_STEP)(ownValue(raw, 'intervalSec'), `${id}.intervalSec`, repaired);
+  // 0.3.1：v0.3.0 までに保存した 30 秒より長い値（間の最大は 60 → 30）は、知らせなしで 30 秒に切りつめる（「直した」に数えない。AC2.1.2）。
+  // 数でない・負などの壊れた値は、今までどおり「直した」（初めの値・端の値にして知らせる）
+  const capOld = (value: unknown): unknown => (isFiniteNumber(value) && value > INTERVAL_MAX ? INTERVAL_MAX : value);
+  const intervalSec = snappedField(d.intervalSec, INTERVAL_MIN, INTERVAL_MAX, SECONDS_STEP)(capOld(ownValue(raw, 'intervalSec')), `${id}.intervalSec`, repaired);
   // ばらつきは間より長くならない（BR4.2・BR9.5）。間が 0 なら 0
-  const rawSpread = ownValue(raw, 'spreadSec');
+  const rawSpread = capOld(ownValue(raw, 'spreadSec'));
   let spreadSec: number;
   if (!isFiniteNumber(rawSpread)) {
     repaired.push(`${id}.spreadSec`);

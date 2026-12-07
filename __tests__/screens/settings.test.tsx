@@ -87,7 +87,7 @@ describe('S9 の表示（FR7.1〜FR7.3・FR11.6・FR12.3）', () => {
     expect(screen.getAllByText(SETTINGS_TEXT.M20)).toHaveLength(2);
     expect(screen.queryByText(SETTINGS_TEXT.M21)).toBeNull();
     expect(screen.getByTestId('settings-sound').props.accessibilityState.checked).toBe(true);
-    expect(screen.getByTestId('settings-background-dark').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByTestId('settings-background-light').props.accessibilityState.checked).toBe(true); // 初めの値は「白」（0.3.1。B-37）
     expect(screen.getByRole('link', { name: SETTINGS_TEXT.privacy })).toBeTruthy();
     expect(screen.getByRole('link', { name: SETTINGS_TEXT.support })).toBeTruthy();
     expect(screen.getByTestId('settings-version')).toHaveTextContent('版 v0.3.0 (13)');
@@ -142,10 +142,10 @@ describe('UT-11: （S9 の側）設定の保存', () => {
     await fireEvent.press(screen.getByTestId('settings-absent-120'));
     await fireEvent.press(screen.getByTestId('settings-bored-60'));
     await fireEvent.press(screen.getByTestId('settings-sound'));
-    await fireEvent.press(screen.getByTestId('settings-background-light'));
+    await fireEvent.press(screen.getByTestId('settings-background-dark')); // 初めの値が「白」になったので、変える先は「暗い」（0.3.1）
     await flush();
     const last = rig.settings.saved[rig.settings.saved.length - 1].playPreferences;
-    expect(last).toMatchObject({ absentEndSeconds: 120, boredSeconds: 60, soundOn: false, background: 'light' });
+    expect(last).toMatchObject({ absentEndSeconds: 120, boredSeconds: 60, soundOn: false, background: 'dark' });
     expect(rig.settings.saved).toHaveLength(4);
     expect(screen.getByTestId('settings-absent-120').props.accessibilityState.checked).toBe(true);
   });
@@ -240,41 +240,43 @@ describe('CT-14: （C-S5）M56', () => {
 });
 
 describe('アカウントのまとまり（FR8.9・FR9.1〜FR9.8）', () => {
-  it('pending：ボタンは全部押せず、M11。anonymous：つなぐ・戻す・消すが押せる', async () => {
+  // 0.3.1（B-03・OQ9）：S9 のサインインのボタンは「記録を守る」の 1 つ。つなぐ道（`link`）は通らない。変えた理由：S9 の 2 つのボタンを 1 つにしたため
+  it('pending：ボタンは全部押せず、M11。anonymous：「記録を守る」・消すが押せる', async () => {
     const rig = createRig();
     await mount(rig, { view: { phase: 'pending' } });
     expect(screen.getByText(ACCOUNT_TEXT.M11)).toBeTruthy();
-    expect(disabled('settings-account-link-google')).toBe(true);
-    expect(disabled('settings-account-restore-google')).toBe(true);
+    expect(disabled('settings-account-protect-google')).toBe(true);
+    expect(screen.queryByTestId('settings-account-link-google')).toBeNull();
+    expect(screen.queryByTestId('settings-account-restore-google')).toBeNull();
     expect(disabled('settings-account-delete')).toBe(true);
   });
 
-  it('Android：Google だけと M30（Apple のボタンも文もない）', async () => {
+  it('Android：Google だけ（Apple のボタンも文もない）。S9 に M30 は出ない（0.3.1。S0 にだけ残す）', async () => {
     const rig = createRig({ platform: 'android' });
     await mount(rig, { providers: ['google'] });
     expect(screen.queryByTestId('apple-native-0')).toBeNull();
     expect(screen.queryByTestId('apple-native-1')).toBeNull();
-    expect(screen.getByText(ACCOUNT_TEXT.M30)).toBeTruthy();
+    expect(screen.queryByText(ACCOUNT_TEXT.M30)).toBeNull();
     expect(screen.getByText(ACCOUNT_TEXT.protectGoogleOnly)).toBeTruthy();
   });
 
-  it('「つなぐ」：すぐ全部のボタンが押せなくなり、M4。「< ホーム」・戻るボタン・スワイプを止める。2 度目の押しは頼みにならない', async () => {
+  it('「記録を守る」：すぐ全部のボタンが押せなくなり、M3。「< ホーム」・戻るボタン・スワイプを止める。2 度目の押しは頼みにならない。つなぐ道（link）は通らない', async () => {
     const rig = createRig();
-    const hold = rig.account.holdNextOperation('link');
+    const hold = rig.account.holdNextOperation('restore_merge');
     await mount(rig);
     const back = jest.spyOn(BackHandler, 'addEventListener');
-    await fireEvent.press(screen.getByTestId('settings-account-link-google'));
-    await fireEvent.press(screen.getByTestId('settings-account-link-google'));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
     await flush();
-    expect(rig.account.counts.link).toBe(1);
-    expect(screen.getByTestId('settings-account-status')).toHaveTextContent(ACCOUNT_TEXT.M4);
-    expect(disabled('settings-account-link-google')).toBe(true);
-    expect(disabled('settings-account-restore-google')).toBe(true);
+    expect(rig.account.counts.restoreIntoLinked).toBe(1);
+    expect(rig.account.counts.link).toBeUndefined();
+    expect(screen.getByTestId('settings-account-status')).toHaveTextContent(ACCOUNT_TEXT.M3);
+    expect(disabled('settings-account-protect-google')).toBe(true);
     expect(disabled('settings-account-delete')).toBe(true);
     expect(disabled('settings-back')).toBe(true);
     expect(back).toHaveBeenCalledWith('hardwareBackPress', expect.any(Function));
     expect(mockNavigation.setOptions).toHaveBeenCalledWith({ gestureEnabled: false });
-    await act(async () => hold.finish(succeeded('link')));
+    await act(async () => hold.finish(succeeded('restore_merge', 'restored')));
     await flush();
     expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({ gestureEnabled: true });
     expect(disabled('settings-back')).toBe(false);
@@ -284,11 +286,11 @@ describe('アカウントのまとまり（FR8.9・FR9.1〜FR9.8）', () => {
   it('つないだあと：「つないでいます」の文へフォーカス。アドレス・Apple の転送用の文は、転送用のときだけ', async () => {
     const focus = jest.spyOn(AccessibilityInfo, 'setAccessibilityFocus').mockImplementation(() => undefined);
     const rig = createRig();
-    const hold = rig.account.holdNextOperation('link');
+    const hold = rig.account.holdNextOperation('restore_merge');
     await mount(rig);
-    await fireEvent.press(screen.getByTestId('settings-account-link-google'));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
     focus.mockClear();
-    await act(async () => hold.finish(succeeded('link')));
+    await act(async () => hold.finish(succeeded('restore_merge', 'restored')));
     await act(async () => rig.account.setView({ phase: 'linked', linkedProvider: 'google', linkedEmail: 'a@example.com' }));
     await flush();
     expect(screen.getByText(ACCOUNT_TEXT.linkedGoogle)).toBeTruthy();
@@ -301,28 +303,30 @@ describe('アカウントのまとまり（FR8.9・FR9.1〜FR9.8）', () => {
     focus.mockRestore();
   });
 
+  // 変えた理由：S9 の「つなぐ」の失敗の表（M7）は、S9 が `link` を通らなくなったので、まとめる道（restore_merge）の失敗の表にした
   it.each([
     ['network', 'M8'],
-    ['already_linked', 'M7'],
-    ['server_error', 'M10'],
-  ] as const)('「つなぐ」の失敗 %s は %s（まとまりの下）。サインインをやめたら何も出さない', async (errorKind, id) => {
+    ['email_exists', 'M63'],
+    ['incomplete', 'M9'],
+    ['server_error', 'M9'],
+  ] as const)('「記録を守る」の失敗 %s は %s（まとまりの下）。サインインをやめたら何も出さない', async (errorKind, id) => {
     const rig = createRig();
     await mount(rig);
-    rig.account.nextResult('link', failed('link', errorKind));
-    await fireEvent.press(screen.getByTestId('settings-account-link-google'));
+    rig.account.nextResult('restore_merge', failed('restore_merge', errorKind));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
     await flush();
     expect(screen.getByTestId('settings-account-result')).toHaveTextContent(MESSAGES[id], { exact: false });
-    rig.account.nextResult('link', failed('link', 'cancelled'));
-    await fireEvent.press(screen.getByTestId('settings-account-link-google'));
+    rig.account.nextResult('restore_merge', failed('restore_merge', 'cancelled'));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
     await flush();
     expect(screen.queryByTestId('settings-account-result')).toBeNull();
   });
 
-  it('「前の記録を戻す」：M3。戻せたら M29（つないだ図）。どこにもつながっていなければ M6', async () => {
+  it('「記録を守る」：M3。まとめられたら M29（つないだ図）。どこにもつながっていなければ M6', async () => {
     const rig = createRig();
     const hold = rig.account.holdNextOperation('restore_merge');
     await mount(rig);
-    await fireEvent.press(screen.getByTestId('settings-account-restore-google'));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
     await flush();
     expect(screen.getByTestId('settings-account-status')).toHaveTextContent(ACCOUNT_TEXT.M3);
     await act(async () => hold.finish(succeeded('restore_merge', 'linked_no_records')));
@@ -352,8 +356,8 @@ describe('アカウントのまとまり（FR8.9・FR9.1〜FR9.8）', () => {
     await act(async () => undefined);
     await act(async () => rig.account.setView({ readStatus: 'ok', phase: 'anonymous' }));
     await flush();
-    rig.account.nextResult('link', failed('link', 'network'));
-    await fireEvent.press(screen.getByTestId('settings-account-link-google'));
+    rig.account.nextResult('restore_merge', failed('restore_merge', 'network'));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
     await flush();
     expect(screen.getByTestId('settings-account-result')).toHaveTextContent(MESSAGES.M8, { exact: false });
     await act(async () => setShow(false));
@@ -370,14 +374,14 @@ describe('UT-09: （S9 の側）待つ間は戻れない・PT-12: （S9 の側�
       const rig = createRig();
       const hold = rig.account.holdNextOperation('restore_merge');
       await mount(rig);
-      await fireEvent.press(screen.getByTestId('settings-account-restore-google'));
+      await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
       await act(async () => jest.advanceTimersByTime(29_000));
       expect(screen.getByTestId('settings-account-status')).toHaveTextContent(ACCOUNT_TEXT.M3);
       expect(disabled('settings-account-delete')).toBe(true);
       await act(async () => hold.finish(failed('restore_merge', 'network')));
       await flush();
       expect(screen.getByTestId('settings-account-result')).toHaveTextContent(MESSAGES.M8, { exact: false });
-      expect(disabled('settings-account-link-google')).toBe(false);
+      expect(disabled('settings-account-protect-google')).toBe(false);
       expect(disabled('settings-back')).toBe(false);
     } finally {
       jest.useRealTimers();
@@ -386,12 +390,12 @@ describe('UT-09: （S9 の側）待つ間は戻れない・PT-12: （S9 の側�
 
   it('PT-12: 後ろに回している間に結果が返っても、読み上げは 0 回。前面に戻ると 1 回。さらに 2 回切りかえても 1 回のまま', async () => {
     const rig = createRig();
-    const hold = rig.account.holdNextOperation('link');
+    const hold = rig.account.holdNextOperation('restore_merge');
     await mount(rig);
-    await fireEvent.press(screen.getByTestId('settings-account-link-google'));
+    await fireEvent.press(screen.getByTestId('settings-account-protect-google'));
     const before = rig.spoken.length;
     await act(async () => rig.appState.emit('background'));
-    await act(async () => hold.finish(failed('link', 'network')));
+    await act(async () => hold.finish(failed('restore_merge', 'network')));
     await flush();
     expect(rig.spoken.slice(before)).toEqual([]);
     expect(screen.getByTestId('settings-account-result')).toHaveTextContent(MESSAGES.M8, { exact: false });
@@ -548,13 +552,14 @@ describe('UT-12: （S9 の側）消したあと', () => {
     const rig = createRig();
     await mount(rig);
     await fireEvent.press(screen.getByTestId('settings-absent-120'));
-    await fireEvent.press(screen.getByTestId('settings-background-light'));
+    await fireEvent.press(screen.getByTestId('settings-background-dark')); // 初めの値（白）と違う値にしてから消す（0.3.1）
     await flush();
     expect(screen.getByTestId('settings-absent-120').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByTestId('settings-background-dark').props.accessibilityState.checked).toBe(true);
     await act(async () => rig.account.deviceDeleted());
     await flush();
     expect(screen.getByTestId('settings-absent-30').props.accessibilityState.checked).toBe(true);
-    expect(screen.getByTestId('settings-background-dark').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByTestId('settings-background-light').props.accessibilityState.checked).toBe(true);
   });
 });
 

@@ -22,7 +22,8 @@ export const COUNT_MIN = 1;
 export const COUNT_MAX = 20;
 
 export const INTERVAL_MIN = 0;
-export const INTERVAL_MAX = 60;
+/** 「間」の最大（秒）。v0.3.1 で 60 から 30 に（B-36・FR4.6）。「ばらつき」の最大も同じ数（間より長くならない）。読むとき、これより大きい保存の値は 30 に切りつめる */
+export const INTERVAL_MAX = 30;
 export const SECONDS_STEP = 0.5;
 
 export const SCALE_MIN = 0.5;

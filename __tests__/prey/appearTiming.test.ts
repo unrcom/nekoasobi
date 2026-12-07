@@ -51,10 +51,10 @@ function cycleOnce(w: World, rand: () => number, now: number): { now: number; wa
 describe('出てくる時刻 (FR3.4, FR5.3)', () => {
   it('BR1.1・BR1.2・BR1.6: waits exactly the interval after it has fully left, and appears at the first frame at or after that time', () => {
     const rand = seeded(3);
-    const w = oneWorld('string', 60, 0, rand);
+    const w = oneWorld('string', 30, 0, rand);
     const a = w.agents[0];
     expect(a.phase).toBe('waiting');
-    // 最初の待ちは 0〜60 秒の中。出る時刻まで、1 秒おきに進めても出てこない
+    // 最初の待ちは 0〜30 秒の中。出る時刻まで、1 秒おきに進めても出てこない
     const firstAt = a.nextAppearAt!;
     for (let t = 1_000; t < firstAt; t += 1_000) {
       stepWorld(w, tablet, t, rand);
@@ -62,24 +62,24 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
     }
     stepWorld(w, tablet, firstAt, rand);
     expect(a.phase).toBe('out');
-    // 画面の外へ出きったら、そのときから 60 秒を数える
+    // 画面の外へ出きったら、そのときから 30 秒を数える
     forceStringLeave(a);
     const leftAt = firstAt + STEP_MS;
     stepWorld(w, tablet, leftAt, rand);
     expect(a.phase).toBe('waiting');
-    expect(a.nextAppearAt).toBe(leftAt + 60_000);
-    stepWorld(w, tablet, leftAt + 59_999, rand);
+    expect(a.nextAppearAt).toBe(leftAt + 30_000);
+    stepWorld(w, tablet, leftAt + 29_999, rand);
     expect(a.phase).toBe('waiting');
-    stepWorld(w, tablet, leftAt + 60_000, rand);
+    stepWorld(w, tablet, leftAt + 30_000, rand);
     expect(a.phase).toBe('out');
   });
 
   it('BR1.1・BR1.6: every kind waiting with an empty screen do not appear before their time, and appear in the next frame when the clock jumps', () => {
-    const specs = PREY_KINDS.map((k) => spec(k.id, 60, 0));
+    const specs = PREY_KINDS.map((k) => spec(k.id, 30, 0));
     const w = createWorld({ specs, field: tablet, isTablet: true, now: 0, rand: () => 0.5 });
     expect(w.agents).toHaveLength(PREY_KINDS.length);
-    expect(w.agents.every((a) => a.nextAppearAt === 30_000)).toBe(true);
-    stepWorld(w, tablet, 29_999, () => 0.5);
+    expect(w.agents.every((a) => a.nextAppearAt === 15_000)).toBe(true);
+    stepWorld(w, tablet, 14_999, () => 0.5);
     expect(w.agents.every((a) => a.phase === 'waiting')).toBe(true);
     // アプリが後ろに回って時刻が大きく飛んだ。出る時刻を過ぎていれば、次のコマで出る
     stepWorld(w, tablet, 1_000_000, () => 0.5);
@@ -87,12 +87,12 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
   });
 
   it('BR1.6: does not appear while the clock goes back, and appears when the time comes', () => {
-    const w = oneWorld('mouse', 60, 0, () => 0.5);
-    stepWorld(w, tablet, 29_000, () => 0.5);
+    const w = oneWorld('mouse', 30, 0, () => 0.5);
+    stepWorld(w, tablet, 14_000, () => 0.5);
     stepWorld(w, tablet, 100, () => 0.5);
-    stepWorld(w, tablet, 20_000, () => 0.5);
+    stepWorld(w, tablet, 10_000, () => 0.5);
     expect(w.agents[0].phase).toBe('waiting');
-    stepWorld(w, tablet, 30_000, () => 0.5);
+    stepWorld(w, tablet, 15_000, () => 0.5);
     expect(w.agents[0].phase).toBe('out');
   });
 
@@ -155,9 +155,9 @@ describe('出てくる時刻 (FR3.4, FR5.3)', () => {
       expect(a.nextAppearAt).toBeGreaterThanOrEqual(0);
       expect(a.nextAppearAt).toBeLessThanOrEqual(interval * 1_000);
     }
-    // 間 0 秒は最初のコマで出る。間 60 秒でも、最初の待ちは 60 秒を超えない
+    // 間 0 秒は最初のコマで出る。間 30 秒（最大）でも、最初の待ちは 30 秒を超えない
     expect(oneWorld(kindId, 0, 0, () => 0.999).agents[0].nextAppearAt).toBe(0);
-    expect(oneWorld(kindId, 60, 0, () => 0.999).agents[0].nextAppearAt).toBeLessThanOrEqual(60_000);
+    expect(oneWorld(kindId, 30, 0, () => 0.999).agents[0].nextAppearAt).toBeLessThanOrEqual(30_000);
   });
 
   it('BR1.7: speed 2x, the bored multiplier and the speed boost after a touch do not change the waits', () => {

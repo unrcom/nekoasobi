@@ -67,6 +67,8 @@ export type AccountErrorKind =
   | 'account_gone'
   | 'invalid_request'
   | 'server_error'
+  /** 同じメールのアカウントが、別のサインイン（Apple・Google）で、もうある（Auth の `email_exists`。0.3.1 の B-02） */
+  | 'email_exists'
   | 'network'
   | 'cancelled'
   | 'busy';
@@ -78,7 +80,7 @@ export type AccountOperationKind = 'start' | 'link' | 'restore_welcome' | 'resto
 /**
  * 操作の結果の知らせ。
  * - linked_no_records：まとめる先がなく、つないだ（M6）
- * - restored：前の記録を戻した（M29）
+ * - restored：サインインして、記録をまとめた（M29）
  * - unfinished_delete：置いていた記録のアカウントに入り直したら、消すのが済んでいなかった（SD8 の (b)。文は U7）
  */
 export type AccountNotice = 'none' | 'linked_no_records' | 'restored' | 'unfinished_delete';
@@ -95,6 +97,12 @@ export type PendingRecord = NewRecord & {
   ownerUserId?: string;
   /** 自動の送り直しが続けて失敗した数。3 以上で「保存できていない」 */
   failures: number;
+  /**
+   * 仮の記録（B-10・0.3.1）：遊びが後ろに回ったとき、遊びが続くかもしれないので、先に端末に置いた記録。**送らない**
+   * （サーバーは、先に入った行を残すので、短い記録が残ってしまう）。同じ clientId の本物（`saveRecord`）に置き換わるか、
+   * 次の起動で印が外れて、本物として送られる。
+   */
+  draft?: true;
 };
 
 /** 遊びの記録を保存した結果（U8 が文を決める） */

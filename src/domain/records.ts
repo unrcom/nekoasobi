@@ -86,7 +86,6 @@ export function addHits(counts: HitCounts, kinds: readonly string[]): HitCounts 
 }
 
 export const MEMO_MAX_LENGTH = 200;
-export const RECENT_AVERAGE_COUNT = 3;
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'] as const;
 
@@ -95,18 +94,7 @@ export function sortNewestFirst(records: readonly PlayRecord[]): PlayRecord[] {
   return [...records].sort((a, b) => Date.parse(b.playedAt) - Date.parse(a.playedAt));
 }
 
-/**
- * 直近3回の遊んだ時間の平均（ミリ秒、四捨五入）。新しい記録のネコの時間だけで出す（FR9.2）。
- * 前の版の記録（isLegacyRecord）と、ネコの時間が 0 の記録は、一覧には残すが平均には入れない。
- * 対象が3件に満たないときは null（画面では「3回遊ぶと平均が表示されます」）。
- */
-export function recentAverageMs(records: readonly PlayRecord[]): number | null {
-  const eligible = sortNewestFirst(records).filter((r) => !r.isLegacyRecord && r.catDurationMs > 0);
-  if (eligible.length < RECENT_AVERAGE_COUNT) return null;
-  const recent = eligible.slice(0, RECENT_AVERAGE_COUNT);
-  const total = recent.reduce((sum, r) => sum + r.catDurationMs, 0);
-  return Math.round(total / RECENT_AVERAGE_COUNT);
-}
+// 0.3.1：直近 3 回の平均（`recentAverageMs`）は、記録の画面から外したので（B-08）、この関数と数 `RECENT_AVERAGE_COUNT` も消した（ほかに使う所がない）
 
 /**
  * 結果画面・記録一覧で大きく出す数字（ミリ秒。FR4.1・FR9.1。v0.2 ループバック2）。

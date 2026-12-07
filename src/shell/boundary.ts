@@ -28,6 +28,7 @@ const ERROR_KINDS: readonly AccountErrorKind[] = [
   'account_gone',
   'invalid_request',
   'server_error',
+  'email_exists',
   'network',
   'cancelled',
   'busy',

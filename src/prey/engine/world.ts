@@ -26,6 +26,7 @@ import {
   type VisibleRect,
   type World,
 } from '../types';
+import { INTERVAL_MAX } from '../../settings/constants';
 import { createWarned, finiteOr, isUsableSize, show, warnedOf, warnOnce } from './guards';
 import { bindNotes, drainNotes } from './notes';
 import { RIPPLE_LIFE_MS } from './ripple';
@@ -35,7 +36,7 @@ const MAX_DT = 0.05;
 
 /** 範囲（BR2.1〜BR2.3） */
 const COUNT_MAX = 20;
-const INTERVAL_MAX_SEC = 60;
+const INTERVAL_MAX_SEC = INTERVAL_MAX;
 const SCALE_MIN = 0.5;
 const SCALE_MAX = 2;
 

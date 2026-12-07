@@ -30,6 +30,17 @@ export function decideLayout(width: unknown, height: unknown): Layout {
   };
 }
 
+/**
+ * 「遊ぶ前に」（S2a）の並べ方（B-13。FR3.3）。
+ * `side`：絵を左・文とボタンを右に分けて並べる。縦の高さをつめる。タブレットでない端末の横向き（iPhone の横）だけ。
+ * `stack`：上から順に積む（今までの並べ方）。縦向き・タブレットは、高さが足りるので、こちら。
+ */
+export type GuideArrangement = 'side' | 'stack';
+
+export function guideArrangement(layout: Pick<Layout, 'tablet' | 'landscape'>): GuideArrangement {
+  return layout.landscape && !layout.tablet ? 'side' : 'stack';
+}
+
 export function useLayout(): Layout {
   const { width, height } = useWindowDimensions();
   return decideLayout(width, height);

@@ -771,7 +771,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   /**
    * 操作の前の確かめ：状態を読めない起動・片付けを待つ間は `network`（UT-07）。決めてよいメモがあれば、先にメモで決める（NFR5.5。確かめられなければ `network`）。
    * 状態の種類が合わなければ `invalid_request`（メモで決めて変わったときは `account_gone`。画面は、状態を見て S0 へ）。
-   * まとめの「続きが要る」メモがあるときは、S9 の「前の記録を戻す」（`restore_merge`）だけが進める。ほかの操作は `incomplete`（NFR5.5・NFR5.6）
+   * まとめの「続きが要る」メモがあるときは、S9 の「記録を守る」（`restore_merge`）だけが進める。ほかの操作は `incomplete`（NFR5.5・NFR5.6）
    */
   const prelude = async (kind: AccountOperationKind, allowed: readonly AccountPhase[]): Promise<AccountOperation | undefined> => {
     if (readStatus() === 'unreadable' || cleanup !== undefined) return fail(kind, 'network');
@@ -1132,7 +1132,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       });
     },
 
-    /** S0 の「前の記録を戻す」（WF5。BR5.1〜BR5.4）。つながっているかを確かめてから、Auth にサインインする */
+    /** S0 の「前に使っていたアカウントで入る」（WF5。BR5.1〜BR5.4）。つながっているかを確かめてから、Auth にサインインする */
     restoreFromWelcome(provider) {
       return beginOp('restore_welcome', async () => {
         const early = await prelude('restore_welcome', ['not_started', 'gone']);
@@ -1178,7 +1178,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
     },
 
     /**
-     * S9 の「前の記録を戻す」（まとめる。WF6。BR6.1〜BR6.9）。anonymous のときだけ：
+     * S9 の「記録を守る」（まとめる。WF6。0.3.1 から、S9 のサインインは、これだけを通る。BR6.1〜BR6.9）。anonymous のときだけ：
      * 送れていない記録を全部送る → サインインする → 「まとめている」メモ → まとめる頼み → 同じしるしでまとめた先にサインイン → メモを消す
      */
     restoreIntoLinked(provider) {

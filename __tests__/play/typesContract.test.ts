@@ -12,10 +12,11 @@ const ALL_STATES: readonly RecordState[] = ['sent', 'kept', 'failed', 'discarded
 describe('U8-UT-08: RecordSyncForPlay の型', () => {
   it('U8-UT-08: recordState を欠く偽物は、型の確かめが落ちる（@ts-expect-error）。3 つの口がそろった偽物は通る', () => {
     // @ts-expect-error recordState がないので、RecordSyncForPlay に入らない
-    const lacking: RecordSyncForPlay = { saveRecord: async (r) => ({ clientId: r.clientId, outcome: 'kept' }), subscribe: () => () => undefined };
+    const lacking: RecordSyncForPlay = { saveRecord: async (r) => ({ clientId: r.clientId, outcome: 'kept' }), saveDraft: async () => undefined, subscribe: () => () => undefined };
     expect(lacking).toBeDefined();
     const whole: RecordSyncForPlay = createFakeRecordSync();
     expect(typeof whole.saveRecord).toBe('function');
+    expect(typeof whole.saveDraft).toBe('function');
     expect(typeof whole.recordState).toBe('function');
     expect(typeof whole.subscribe).toBe('function');
   });

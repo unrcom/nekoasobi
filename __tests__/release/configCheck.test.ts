@@ -23,12 +23,12 @@ function good() {
   return {
     expo: {
       name: 'CATCHA',
-      version: '0.3.0',
+      version: '0.3.1',
       orientation: 'default',
       icon: './assets/icon/icon-light.png',
       ios: {
         supportsTablet: true,
-        requireFullScreen: false,
+        requireFullScreen: true,
         buildNumber: '18',
         usesAppleSignIn: true,
         icon: {
@@ -61,7 +61,7 @@ function good() {
     },
   };
 }
-const goodPkg = () => ({ name: 'catcha', version: '0.3.0' });
+const goodPkg = () => ({ name: 'catcha', version: '0.3.1' });
 
 function clone<T>(x: T): T {
   return JSON.parse(JSON.stringify(x));
@@ -73,8 +73,12 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     expect(issues).toEqual([]);
   });
 
-  test('見本：版がずれると失敗する（app.json と package.json が違う・0.3.0 でない）', () => {
+  test('見本：版がずれると失敗する（app.json と package.json が違う・0.3.1 でない）', () => {
     expect(checkVersion(good(), { version: '0.2.0' }).length).toBeGreaterThan(0);
+    // 前の版（0.3.0）のままでは、守る版（0.3.1）に合わない
+    const previous = clone(good());
+    previous.expo.version = '0.3.0';
+    expect(checkVersion(previous, { version: '0.3.0' }).map((i) => i.rule)).toEqual(['version']);
     const old = clone(good());
     old.expo.version = '0.2.0';
     expect(checkVersion(old, { version: '0.2.0' }).map((i) => i.rule)).toEqual(['version']);
@@ -117,7 +121,7 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     const orient = clone(good());
     orient.expo.orientation = 'portrait';
     orient.expo.ios.supportsTablet = false;
-    orient.expo.ios.requireFullScreen = true as never;
+    orient.expo.ios.requireFullScreen = false as never;
     expect(checkOrientation(orient)).toHaveLength(3);
   });
 

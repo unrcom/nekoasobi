@@ -11,6 +11,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { usePlay } from '../src/state/AppStateProvider';
 import { Button, Heading } from '../src/ui/controls';
+import { guideArrangement, useLayout } from '../src/ui/layout';
 import { colors, fontSize, spacing } from '../src/ui/theme';
 
 const GUIDE_COUNTDOWN_SECONDS = 5;
@@ -112,26 +113,59 @@ export default function GuideScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secondsLeft]);
 
+  // B-13：iPhone の横向き（タブレットでない横向き）は、絵を左・文とボタンを右に並べて、ふつうの文字の大きさなら、ずらさずに 1 画面に入れる。
+  // 縦向き・タブレット・文字を大きくしたときは、上から積む（高さが足りないときは、ずらせる。切れない）
+  const side = guideArrangement(useLayout()) === 'side';
+  const intro = (
+    <>
+      <Heading testID="guide-heading">遊ぶ前に</Heading>
+      <Text style={[styles.body, side && styles.bodySide]} testID="guide-alpha-text">
+        遊び中に終えるときは、画面に指で「α」を描いてください
+      </Text>
+    </>
+  );
+  const rest = (
+    <>
+      {/* FR8.1：カメラで見分けるので、床置き・立てかけのどちらでもよい */}
+      <Text style={[styles.body, side && styles.bodySide]} testID="guide-placement">
+        端末は、床に置いても、立てかけても、どちらでも遊べます。カメラでネコを見分けます。
+      </Text>
+      <View style={[styles.row, side && styles.rowSide]}>
+        <Text style={[styles.body, side && styles.bodySide]} accessibilityLiveRegion="polite" testID="guide-countdown">
+          {secondsLeft} 秒後に始まります
+        </Text>
+        <Button label="すぐ始める" onPress={start} testID="guide-start-button" />
+      </View>
+    </>
+  );
+
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.topBar}>
         <Button label="< 戻る" onPress={() => router.back()} variant="link" testID="guide-back-button" />
       </View>
-      {/* 横向きの低い画面でも、ボタンが下の端で切れないよう、中身をスクロールできる形にする（Q-H） */}
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} testID="guide-scroll">
-        <Heading testID="guide-heading">遊ぶ前に</Heading>
-        <Text style={styles.body}>遊び中に終えるときは、画面に指で「α」を描いてください</Text>
-        <AlphaDrawing />
-        {/* FR8.1：カメラで見分けるので、床置き・立てかけのどちらでもよい */}
-        <Text style={styles.body} testID="guide-placement">
-          端末は、床に置いても、立てかけても、どちらでも遊べます。カメラでネコを見分けます。
-        </Text>
-        <View style={styles.row}>
-          <Text style={styles.body} accessibilityLiveRegion="polite" testID="guide-countdown">
-            {secondsLeft} 秒後に始まります
-          </Text>
-          <Button label="すぐ始める" onPress={start} testID="guide-start-button" />
-        </View>
+      {/* 高さが足りないとき（文字を大きくしたときなど）でも、ボタンが下の端で切れないよう、中身をスクロールできる形にする（Q-H） */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, side && styles.contentSide]}
+        showsVerticalScrollIndicator={false}
+        testID="guide-scroll"
+      >
+        {side ? (
+          <>
+            <AlphaDrawing />
+            <View style={styles.sideText} testID="guide-side-text">
+              {intro}
+              {rest}
+            </View>
+          </>
+        ) : (
+          <>
+            {intro}
+            <AlphaDrawing />
+            {rest}
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -142,6 +176,12 @@ const styles = StyleSheet.create({
   topBar: { paddingHorizontal: spacing.md, paddingTop: spacing.sm, alignItems: 'flex-start' },
   scroll: { flex: 1 },
   content: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.lg },
+  /** 横向きの電話：絵を左・文を右。上下の余白と間を、縦をつめるため 24 → 16 にする */
+  contentSide: { flexDirection: 'row', padding: spacing.md, gap: spacing.lg },
+  /** 右の列：残りの幅を使い、文は左にそろえる */
+  sideText: { flex: 1, gap: spacing.md, alignItems: 'flex-start' },
   body: { fontSize: fontSize.body, color: colors.text, textAlign: 'center' },
+  bodySide: { textAlign: 'left' },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', justifyContent: 'center' },
+  rowSide: { justifyContent: 'flex-start' },
 });

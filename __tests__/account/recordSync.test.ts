@@ -831,3 +831,133 @@ describe('U6 UT-04 持ち主の頼み（discardOwner・discardExcept・clearOwne
     expect((await h.sync.saveRecord(record('b2'))).outcome).toBe('discarded');
   });
 });
+
+// 0.3.1（B-10）：仮の記録（saveDraft）。遊びが後ろに回ったとき、遊びが続くかもしれないので、先に端末へ置く。送らない。
+// サーバーは、同じ (user_id, client_id) の 2 回目を「できた」とするだけで、先に入った行を残す（`0001_records.sql`・`replyMapper.ts` 155 行）。
+// だから、仮を送ると、あとの長い本物が書き換えられない。仮は、本物に置き換わるか、次の起動で本物になるまで、送らない。
+describe('U6 B-10: 仮の記録（saveDraft）', () => {
+  const drafted = (id: string, durationMs = 20_000) => record(id, '2026-01-01T00:00:00.000Z', { durationMs, elapsedMs: durationMs });
+  const onDisk = (h: ReturnType<typeof createHarness>) =>
+    JSON.parse(h.storage.disk.file(KEY) as string) as Array<{ clientId: string; draft?: boolean; durationMs: number; ownerUserId?: string }>;
+
+  it('B-10: 仮は、draft の印つきで端末に書かれ、送らない（通信がある・使えるセッションがあっても）。件数・一覧に出ない', async () => {
+    const h = createHarness();
+    await h.sync.saveDraft(drafted('d1'));
+    expect(onDisk(h)).toEqual([expect.objectContaining({ clientId: 'd1', draft: true, durationMs: 20_000, ownerUserId: USER_A })]);
+    expect(h.table.inserts).toHaveLength(0);
+    expect(h.sync.status()).toEqual({ count: 0, hasFailed: false, blocked: false });
+    const listed = await h.sync.listRecords();
+    expect(listed.ok && listed.records).toEqual([]);
+    expect(h.sync.recordState('d1')).toBe('unknown'); // 記録の様子（S5 の保存の文）には、まだ出ない
+  });
+
+  it('B-10: retry・flushOwned も、仮を送らない（attempt の先頭で止まる）。失敗に数えない。まとめの前の送りは、この起動の仮が残るので false（遊びの途中は、S9 を開けない）', async () => {
+    const h = createHarness();
+    await h.sync.saveDraft(drafted('d1'));
+    await h.sync.retry();
+    expect(await h.sync.flushOwned()).toBe(false);
+    await h.sync.retry();
+    expect(h.table.inserts).toHaveLength(0);
+    expect(h.sync.pendingRecords()[0]).toMatchObject({ clientId: 'd1', failures: 0, draft: true });
+  });
+
+  it('B-10: 同じ clientId の saveRecord が、仮を置き換える。列は 1 件で、仮の印がなく、中身は新しい（二重にならない）。送られるのは本物 1 回', async () => {
+    const h = createHarness();
+    await h.sync.saveDraft(drafted('c1', 20_000));
+    h.net.online = false;
+    expect(await h.sync.saveRecord(drafted('c1', 90_000))).toEqual({ clientId: 'c1', outcome: 'kept' });
+    expect(onDisk(h)).toHaveLength(1);
+    expect(onDisk(h)[0]).toMatchObject({ clientId: 'c1', durationMs: 90_000 });
+    expect('draft' in onDisk(h)[0]).toBe(false);
+    h.net.online = true;
+    await h.sync.retry();
+    expect(h.table.inserts.map((r) => [r.client_id, r.duration_ms])).toEqual([['c1', 90_000]]);
+    expect(h.sync.pendingRecords()).toHaveLength(0);
+  });
+
+  it('B-10: 後ろに回って戻り、また後ろに回ると、同じ clientId の仮を置き直す（列は 1 件のまま）', async () => {
+    const h = createHarness();
+    await h.sync.saveDraft(drafted('d1', 20_000));
+    await h.sync.saveDraft(drafted('d1', 45_000));
+    expect(onDisk(h)).toHaveLength(1);
+    expect(onDisk(h)[0]).toMatchObject({ clientId: 'd1', draft: true, durationMs: 45_000 });
+  });
+
+  it('B-10: 殺されて、次の起動：仮の印が外れて本物になり、送り直しで 1 回送られる。送られた仮の中身は、置いたときのまま', async () => {
+    const first = createHarness();
+    await first.sync.saveDraft(drafted('d1', 20_000));
+    const second = createHarness({ storage: first.storage.restart() });
+    await second.sync.init();
+    expect(second.sync.pendingRecords()).toHaveLength(1);
+    expect('draft' in second.sync.pendingRecords()[0]).toBe(false);
+    expect(second.sync.status().count).toBe(1);
+    await second.sync.retry();
+    expect(second.table.inserts.map((r) => [r.client_id, r.duration_ms])).toEqual([['d1', 20_000]]);
+    expect(second.sync.pendingRecords()).toHaveLength(0);
+  });
+
+  it('B-10: この起動で書いた仮は、起動の「仮の印を外す」で外さない（遊びの途中の仮を、送ってしまわない）。前の起動の仮だけ外れる', async () => {
+    const first = createHarness();
+    await first.sync.saveDraft(drafted('old', 20_000));
+    const second = createHarness({ storage: first.storage.restart() });
+    await second.sync.saveDraft(drafted('now', 5_000)); // この起動の最初の呼び出し（init もここで走る）
+    const byId = Object.fromEntries(second.sync.pendingRecords().map((r) => [r.clientId, r]));
+    expect('draft' in byId.old).toBe(false);
+    expect(byId.now.draft).toBe(true);
+    await second.sync.retry();
+    await second.sync.flushOwned();
+    expect(second.table.inserts.map((r) => r.client_id)).toEqual(['old']); // この起動の仮は、送られない
+    expect(second.sync.pendingRecords().map((r) => r.clientId)).toEqual(['now']);
+  });
+
+  it('B-10: 読めなかった起動でも、次に読めたとき（retry の reconcile）に、前の起動の仮の印が外れる。flushOwned の先頭でも外れる（まとめが止まらない）', async () => {
+    const first = createHarness();
+    await first.sync.saveDraft(drafted('d1', 20_000));
+    const storage = first.storage.restart();
+    storage.faults.rejectGet.add(KEY); // この起動は、記録のキーが読めない
+    const second = createHarness({ storage });
+    await second.sync.init();
+    expect(second.sync.status().blocked).toBe(true);
+    storage.faults.rejectGet.delete(KEY);
+    await second.sync.retry(); // 読み直せた：ディスクの仮が見え、印が外れる
+    expect(second.sync.pendingRecords().filter((r) => r.draft)).toHaveLength(0);
+    expect(second.table.inserts.map((r) => r.client_id)).toEqual(['d1']);
+  });
+
+  it('B-10: 本物に置き換わらなかった前の遊びの仮（同じ起動の中で、新しい仮に代わった）は、flushOwned の先頭で本物になって送られる（まとめが仮で止まらない）。今の遊びの仮は、そのまま', async () => {
+    const h = createHarness();
+    await h.sync.saveDraft(drafted('p1', 20_000)); // 遊びの画面が、本物を置かずに外れた（まれ）
+    await h.sync.saveDraft(drafted('p2', 5_000)); // 次の遊びの仮（今の仮）
+    expect(await h.sync.flushOwned()).toBe(false); // 今の遊びの仮が残る（遊びの途中は、S9 を開けない）
+    expect(h.table.inserts.map((r) => r.client_id)).toEqual(['p1']);
+    expect(h.sync.pendingRecords().map((r) => [r.clientId, r.draft === true])).toEqual([['p2', true]]);
+  });
+
+  it('B-10: 受けない持ち主（accepting: false）のときは、仮を書かない。持ち主を変える・捨てる道は、仮にも効く', async () => {
+    const closed = createHarness({ owner: { userId: USER_A, accepting: false } });
+    await closed.sync.saveDraft(drafted('d1'));
+    expect(closed.sync.pendingRecords()).toHaveLength(0);
+
+    const h = createHarness({ userId: undefined, owner: { accepting: true } });
+    await h.sync.saveDraft(drafted('d2'));
+    expect(h.sync.pendingRecords()[0].ownerUserId).toBeUndefined();
+    await h.sync.assignOwner(USER_A);
+    expect(h.sync.pendingRecords()[0]).toMatchObject({ ownerUserId: USER_A, draft: true });
+    await h.sync.discardAll('device_deleted');
+    expect(JSON.parse(h.storage.disk.file(KEY) as string)).toEqual([]);
+  });
+
+  it('B-10: 仮を置くときの最初の非同期の仕事は、端末への書き込み（通信を待たない）。送り直しの通信が返らなくても、書き込みが届く', async () => {
+    const h = createHarness();
+    h.net.online = false;
+    await h.sync.saveRecord(drafted('slow'));
+    h.net.online = true;
+    h.table.onInsert = () => new Promise<TableReply>(() => undefined) as unknown as TableReply; // 通信が返らない
+    void h.sync.retry();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const before = countCalls(h.storage, 'setItem', KEY);
+    await h.sync.saveDraft(drafted('d1'));
+    expect(countCalls(h.storage, 'setItem', KEY)).toBeGreaterThan(before);
+    expect(onDisk(h).some((r) => r.clientId === 'd1' && r.draft)).toBe(true);
+  });
+});

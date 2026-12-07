@@ -169,6 +169,8 @@ export function mapAuth(op: AuthOp, reply: AuthReply): Mapped {
   const { status, code } = reply;
   if (code !== undefined) {
     if (code === 'identity_already_exists' && op === 'link_identity') return { type: 'kind', kind: 'already_linked' };
+    // 同じメールのアカウントが、別のサインイン（Apple・Google）で、もうある（0.3.1 の B-02）。押し直しても直らない。サインインする 2 つの道だけ
+    if (code === 'email_exists' && (op === 'link_identity' || op === 'id_token_sign_in')) return { type: 'kind', kind: 'email_exists' };
     if (GONE_AUTH_CODES.has(code) && (op === 'refresh' || op === 'get_user')) return { type: 'gone' };
     if (op === 'id_token_sign_in' && (code === 'signup_disabled' || code === 'user_not_found')) {
       return { type: 'kind', kind: 'not_linked' }; // その ID がどこにもつながっておらず、作るのを断られた（BR2.4）[assumption：番号は未確認]

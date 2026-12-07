@@ -16,18 +16,18 @@ import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, BackHandler, Dimensions, StyleSheet, Text, View } from 'react-native';
 
 import type { StrokeEnd } from '../src/domain/alphaGesture';
 import type { LookFeed } from '../src/domain/lookSession';
 import {
   catTouch,
   closeMenu,
+  elapsedAtMenuMs,
   endByOwner,
   menuSecondsLeft,
   openMenu,
   outcomeOf,
-  playedMs,
   startSession,
   tick,
   type PlaySession,
@@ -35,6 +35,7 @@ import {
 import { addHits, createClientId, type HitCounts, type NewRecord } from '../src/domain/records';
 import { createPauseState } from '../src/play/askingNow';
 import { buildRecord } from '../src/play/buildRecord';
+import { lockFor } from '../src/play/orientationLock';
 import { PauseWatcher } from '../src/play/PauseWatcher';
 import { PlayLookBridge } from '../src/play/PlayLookBridge';
 import { toPlayInput, type DeviceSettings } from '../src/settings';
@@ -51,21 +52,6 @@ const TICK_MS = 250;
 /** カメラでの見分けを使うか。NFR1 の映像不送信は LookDetection.tsx 側で守られている。 */
 const CAMERA_ENABLED = true;
 const KNOWN_OUTCOMES: ReadonlySet<string> = new Set(['sent', 'kept', 'failed', 'discarded']);
-
-function lockFor(orientation: ScreenOrientation.Orientation): ScreenOrientation.OrientationLock {
-  switch (orientation) {
-    case ScreenOrientation.Orientation.PORTRAIT_UP:
-      return ScreenOrientation.OrientationLock.PORTRAIT_UP;
-    case ScreenOrientation.Orientation.PORTRAIT_DOWN:
-      return ScreenOrientation.OrientationLock.PORTRAIT_DOWN;
-    case ScreenOrientation.Orientation.LANDSCAPE_LEFT:
-      return ScreenOrientation.OrientationLock.LANDSCAPE_LEFT;
-    case ScreenOrientation.Orientation.LANDSCAPE_RIGHT:
-      return ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT;
-    default:
-      return ScreenOrientation.OrientationLock.DEFAULT;
-  }
-}
 
 /** ログの出し口が投げても、遊びと結果は変えない（SD6） */
 function safeReport(log: LogSink, event: LogEvent, fields?: LogFields): void {
@@ -104,7 +90,7 @@ function useOrientationLock(log: LogSink): () => void {
     released.current = false;
     try {
       ScreenOrientation.getOrientationAsync()
-        .then((o) => (released.current ? undefined : ScreenOrientation.lockAsync(lockFor(o)).then(() => released.current && unlock())))
+        .then((o) => (released.current ? undefined : ScreenOrientation.lockAsync(lockFor(o, Dimensions.get('window'))).then(() => released.current && unlock())))
         .catch(() => safeReport(log, 'orientation_lock_failed', { place: 'play', kind: 'lock' }));
     } catch {
       safeReport(log, 'orientation_lock_failed', { place: 'play', kind: 'lock' });
@@ -168,6 +154,13 @@ export default function PlayScreen() {
   /** 指が触れた回数（「α」は引く。FR5.1）と、獲物の種類ごとのヒット数（FR5.3）。 */
   const tapCountRef = useRef(0);
   const hitCountsRef = useRef<HitCounts>({});
+  /**
+   * 後ろに回ったときに置く仮の記録の clientId（遊び 1 回につき 1 つ。B-10）。`finish` が同じものを使い、本物の記録が仮を置き換える（二重にしない）。
+   * 仮を置いていない遊びは、空のまま（`finish` が作る）
+   */
+  const draftIdRef = useRef<string | null>(null);
+  /** 置いた仮の記録そのもの。`finish` を通らずに画面が外れたとき、これを本物として保存に頼む（仮のまま残して、サインインのまとめを止めない） */
+  const draftRecordRef = useRef<NewRecord | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   /**
    * ネコが「映っている」だけ（見ていない）か（FR6.1・FR6.2）。「見ているか」が分からない端末（カメラが使えない・Android など）では
@@ -184,15 +177,18 @@ export default function PlayScreen() {
   );
 
   const startSave = useCallback(
-    (record: NewRecord) => {
+    (record: NewRecord, options: { leaving?: boolean } = {}) => {
       const clientId = record.clientId;
+      // 画面が外れるとき（`finish` を通らない）は、結果の画面がない。返事は結果に書かない（書く先がない）
+      const leaving = options.leaving === true;
       const onThrew = (error: unknown) => {
-        safeReport(log, 'save_threw', { place: 'play', kind: errorKind(error) });
-        settle(clientId, 'threw', false);
+        safeReport(log, 'save_threw', { place: leaving ? 'leave' : 'play', kind: errorKind(error) });
+        if (!leaving) settle(clientId, 'threw', false);
       };
       try {
         // 待たない。S5 への移りは、返事より前（SD1）
         Promise.resolve(records.saveRecord(record)).then((result) => {
+          if (leaving) return;
           const outcome: unknown = result?.outcome;
           if (typeof outcome === 'string' && KNOWN_OUTCOMES.has(outcome)) {
             settle(clientId, outcome as SaveReply, false);
@@ -209,6 +205,9 @@ export default function PlayScreen() {
     [log, records, settle],
   );
 
+  const startSaveRef = useRef(startSave);
+  startSaveRef.current = startSave;
+
   const finish = useCallback(
     (ended: PlaySession) => {
       if (finished.current) return;
@@ -220,8 +219,9 @@ export default function PlayScreen() {
       const outcome = outcomeOf(ended);
       const endInfo = { endReason: ended.endReason ?? undefined, cameraMode: ended.cameraMode, noDetectAfterLimit: ended.noDetectAfterLimit };
       if (outcome.recorded) {
-        // clientId は、ここで 1 回だけ作る（S5 の付け直しでも同じ。R-05）
-        const record = buildRecord(outcome, createClientId(), tapCountRef.current, hitCountsRef.current);
+        // clientId は、遊び 1 回につき 1 つ（S5 の付け直しでも同じ。R-05）。後ろに回って仮を置いていたら、その clientId を使う
+        // （同じ clientId の本物が、端末の列の仮を置き換える。二重にしない。B-10）
+        const record = buildRecord(outcome, draftIdRef.current ?? createClientId(), tapCountRef.current, hitCountsRef.current);
         setLatestResult({ recorded: true, record, ...endInfo });
         startSave(record);
       } else {
@@ -231,6 +231,27 @@ export default function PlayScreen() {
       router.replace('/result');
     },
     [releaseOrientation, router, startSave],
+  );
+
+  /**
+   * iPad・iPhone で後ろに回ったとき（`PauseWatcher` が、同じ呼び出しの中で呼ぶ）：その時刻までの記録を、仮として端末に置く（B-10）。
+   * 待たない・投げない。記録にならない遊び（触っていない・見られていない）は、置かない。置けなくても、遊びは止めて待つ
+   */
+  const saveAwayDraft = useCallback(
+    (endedAtAway: PlaySession) => {
+      const outcome = outcomeOf(endedAtAway);
+      if (!outcome.recorded) return;
+      if (draftIdRef.current === null) draftIdRef.current = createClientId();
+      const record = buildRecord(outcome, draftIdRef.current, tapCountRef.current, hitCountsRef.current);
+      draftRecordRef.current = record;
+      const onThrew = (error: unknown) => safeReport(log, 'save_threw', { place: 'draft', kind: errorKind(error) });
+      try {
+        Promise.resolve(records.saveDraft(record)).catch(onThrew);
+      } catch (error) {
+        onThrew(error);
+      }
+    },
+    [log, records],
   );
 
   const update = useCallback(
@@ -244,6 +265,19 @@ export default function PlayScreen() {
       if (s.phase === 'ended') finish(s);
     },
     [finish],
+  );
+
+  /**
+   * `finish` を通らずに画面が外れたとき、仮の記録を本物にする（同じ clientId の `saveRecord`。待たない・投げない）。
+   * 仮のままだと、この起動の間は送られず、サインインのまとめが「送れていない記録がある」で止まる（確認の指摘 R-01）
+   */
+  useEffect(
+    () => () => {
+      const draft = draftRecordRef.current;
+      if (finished.current || draft === null) return;
+      startSaveRef.current(draft, { leaving: true });
+    },
+    [],
   );
 
   useEffect(() => {
@@ -301,7 +335,7 @@ export default function PlayScreen() {
         遊び中
       </Text>
       {/* 後ろに回った知らせを聞く（S3・S4 が出ている間だけ。SD4・WF7） */}
-      <PauseWatcher platform={platform} pause={pauseRef.current} getSession={getSession} update={update} />
+      <PauseWatcher platform={platform} pause={pauseRef.current} getSession={getSession} update={update} onAway={saveAwayDraft} />
       {/* カメラでの見分け（FR1〜FR3）。断られた・使えない端末では、結果が一度も来ないので、見分けなしと同じに遊べる（FR3.2） */}
       <LookDetectionHost enabled={CAMERA_ENABLED}>
         {(look, controls) => (
@@ -344,7 +378,7 @@ function OwnerMenuHost({ getSession, onEnd, onResume }: { getSession: () => Play
     return () => clearInterval(timer);
   }, []);
   const session = getSession();
-  return <OwnerMenu playedMs={playedMs(session)} secondsLeft={menuSecondsLeft(session, now)} onEnd={onEnd} onResume={onResume} />;
+  return <OwnerMenu elapsedMs={elapsedAtMenuMs(session, now)} secondsLeft={menuSecondsLeft(session, now)} onEnd={onEnd} onResume={onResume} />;
 }
 
 /**

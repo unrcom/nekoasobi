@@ -26,7 +26,8 @@ const MANY_FROM = 4;
 
 /**
  * 要約の文。名前は、並んだ順（PreyCatalog の並び。S7 と同じ）。
- * 3 種類まで：全部を「・」でつなぎ、「（○ 種類）」を付ける。4 種類から：初めの 2 つを「・」でつなぎ、「 ほか ○ 種類（○ 種類）」を付ける。
+ * 3 種類まで：全部を「・」でつなぎ、「（○ 種類）」を付ける。4 種類から：初めの 2 つを「・」でつなぎ、「 ほか ○ 種類」（○ ＝ 全部の数 − 2）を付ける。
+ * 4 種類から、「（○ 種類）」は付けない（0.3.1。B-06：「ほか 5 種類（7 種類）」が、数を二重に言って分かりにくかった）。
  * 0 種類は出さない（`undefined`。U3 の BR-2.3 で、選んでいる獲物はいつも 1 つ以上ある）。
  */
 export function preySummaryLine(names: readonly string[]): string | undefined {
@@ -34,7 +35,7 @@ export function preySummaryLine(names: readonly string[]): string | undefined {
   if (count === 0) return undefined;
   if (count < MANY_FROM) return `${SUMMARY_LEAD}${names.join('・')}（${count} 種類）`;
   const head = names.slice(0, NAMES_SHOWN_WHEN_MANY).join('・');
-  return `${SUMMARY_LEAD}${head} ほか ${count - NAMES_SHOWN_WHEN_MANY} 種類（${count} 種類）`;
+  return `${SUMMARY_LEAD}${head} ほか ${count - NAMES_SHOWN_WHEN_MANY} 種類`;
 }
 
 /** 「✓」の獲物の名前を、種類の一覧（`kinds`）の並びで取り出す。設定にない種類・一覧にない id は、数えない */

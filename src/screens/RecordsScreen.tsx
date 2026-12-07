@@ -1,10 +1,11 @@
 /**
  * S6 記録（RecordsScreen。WF5・Step 21）。route が home のときの、S2 から開く画面（`app/records.tsx` が返す）。
- * 並び（フォーカスの順。interaction-spec §5）：「< ホーム」（初めのフォーカス）→ 見出し「記録」→ 平均 → M43 → 一覧
+ * 並び（フォーカスの順。interaction-spec §5）：「< ホーム」（初めのフォーカス）→ 見出し「記録」→ M43 → 一覧
  * （空のときは、まだ記録がありません → ネコを遊ばせる → M13）。
- * 一覧は、U6 の `listRecords()` が返した並びのまま出す（並べ直さない・数を切らない。SD7）。端末に置いている記録は、内わけの代わりに M14 を行の右に出し、
- * メモの編集はしない（サーバーの番号がないため。WF5 の 4）。直近 3 回の平均は、読み込みの 1 回につき 1 回だけ作る（PT-16）。
- * 一覧の上（平均と M43）は 1 つの要素にまとめ、`ListHeaderComponent` に渡す。行は初めに 10 行まで作る（PT-16）。
+ * 一覧は、U6 の `listRecords()` が返した並びのまま出す（並べ直さない・数を切らない。SD7）。端末に置いている記録は、内わけを出さず、
+ * メモの編集はしない（サーバーの番号がないため。WF5 の 4）。
+ * 0.3.1：「まだ送っていません」（M14。行の右・読み上げ）と、直近 3 回の平均（「3回遊ぶと平均が表示されます」を含む）は、出さない・計算しない（B-05・B-08）。
+ * 一覧の上（M43）は 1 つの要素にして、`ListHeaderComponent` に渡す。行は初めに 10 行まで作る（PT-16）。
  * M43（上限のお知らせ）は、`RETENTION_NOTICE_ON` が真で、記録が 1 件以上あるときだけ（読み込み中・読めないとき・空では出さない）。数は書かない。
  * U6 を直接呼ばない：`PortsContext` の `records`（`listRecords`・`updateMemo`）だけを通す。
  */
@@ -13,7 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 
 import type { ListedRecord } from '../account/recordSyncTypes';
-import { displayDurationMs, formatDuration, formatDurationSpoken, formatPlayedAt, normalizeMemo, recentAverageMs } from '../domain/records';
+import { displayDurationMs, formatDuration, formatPlayedAt, normalizeMemo } from '../domain/records';
 import { cappedText, recordRowLabel, RECORDS_TEXT, splitText } from '../shell/recordsTexts';
 import { usePorts } from '../state/AppStateProvider';
 import { BackHeader, Button, ErrorMessage, Heading, NoticeBanner, Screen } from '../ui/controls';
@@ -28,7 +29,7 @@ const INITIAL_ROWS = 10;
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'error' }
-  | { kind: 'loaded'; records: ListedRecord[]; average: number | null };
+  | { kind: 'loaded'; records: ListedRecord[] };
 
 export type RecordsScreenProps = {
   /** 「< ホーム」へフォーカスを移すとき、端末の取っ手を取る関数（初めは `findNodeHandle`。端末の部品のないテストが差しかえる） */
@@ -61,7 +62,7 @@ export function RecordsScreen({ focusHandleOf }: RecordsScreenProps) {
       const result = await sync.listRecords();
       // サーバーを読めず、端末の記録だけが返ったときも、読めないときと同じ出し方にする（mockups の S6）
       if (result.ok) {
-        next = { kind: 'loaded', records: result.records, average: recentAverageMs(result.records.map((r) => r.record)) };
+        next = { kind: 'loaded', records: result.records };
       }
     } catch {
       next = { kind: 'error' };
@@ -96,27 +97,16 @@ export function RecordsScreen({ focusHandleOf }: RecordsScreenProps) {
     [sync],
   );
 
-  const average = state.kind === 'loaded' ? state.average : null;
   const showNotice = state.kind === 'loaded' && state.records.length >= 1 && RETENTION_NOTICE_ON;
 
-  // 一覧の上の部分（平均と M43）：作り直さない 1 つの要素
+  // 一覧の上の部分（M43。出すときだけ）：作り直さない 1 つの要素
   const header = useMemo(
     () => (
       <View testID="records-header">
-        <View style={styles.average} testID="records-average">
-          {average === null ? (
-            <Text style={styles.body}>{RECORDS_TEXT.averageNone}</Text>
-          ) : (
-            <Text style={styles.body} accessibilityLabel={`直近3回の平均 ${formatDurationSpoken(average)}`}>
-              {RECORDS_TEXT.averageLead}
-              <Text style={styles.strong}>{formatDuration(average)}</Text>
-            </Text>
-          )}
-        </View>
         {showNotice ? <NoticeBanner muted text={RETENTION_NOTICE_TEXT} testID="records-M43" /> : null}
       </View>
     ),
-    [average, showNotice],
+    [showNotice],
   );
 
   const renderItem = useCallback(
@@ -160,6 +150,7 @@ export function RecordsScreen({ focusHandleOf }: RecordsScreenProps) {
         keyExtractor={(r) => r.record.clientId}
         renderItem={renderItem}
         ListHeaderComponent={header}
+        showsVerticalScrollIndicator={false}
         accessibilityRole="list"
         testID="records-list"
         initialNumToRender={INITIAL_ROWS}
@@ -181,7 +172,7 @@ export function RecordsScreen({ focusHandleOf }: RecordsScreenProps) {
   );
 }
 
-/** 1 行。端末に置いている記録（M14）は、内わけの代わりに右に M14 を出し、編集はない */
+/** 1 行。端末に置いている記録は、内わけも右の文も出さず、編集もない（0.3.1 から、右の「まだ送っていません」はない） */
 const RecordRow = React.memo(function RecordRow({ item, onEdit }: { item: ListedRecord; onEdit: () => void }) {
   const { record, pendingOnDevice } = item;
   const capped = cappedText(record);
@@ -212,11 +203,7 @@ const RecordRow = React.memo(function RecordRow({ item, onEdit }: { item: Listed
         ) : null}
         {record.memo ? <Text style={styles.memo}>{`メモ：${record.memo}`}</Text> : pendingOnDevice ? null : <Text style={styles.memo}>{RECORDS_TEXT.memoAdd}</Text>}
       </View>
-      {pendingOnDevice ? (
-        <Text style={styles.pending} testID={`records-pending-${record.id}`}>
-          {RECORDS_TEXT.M14}
-        </Text>
-      ) : (
+      {pendingOnDevice ? null : (
         <Button label={RECORDS_TEXT.edit} onPress={onEdit} variant="link" testID={`records-edit-${record.id}`} accessibilityHint={RECORDS_TEXT.editHint} />
       )}
     </View>
@@ -228,7 +215,6 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: spacing.md },
   body: { fontSize: fontSize.body, color: colors.text },
   strong: { fontWeight: '700' },
-  average: { paddingVertical: spacing.md, borderBottomWidth: 1, borderColor: colors.surfaceAlt },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -241,7 +227,6 @@ const styles = StyleSheet.create({
   rowTop: { flexDirection: 'row', justifyContent: 'space-between', paddingRight: spacing.md },
   sub: { fontSize: fontSize.caption, color: colors.textMuted, marginTop: spacing.xs },
   memo: { fontSize: fontSize.caption + 1, color: colors.textMuted, marginTop: spacing.xs },
-  pending: { fontSize: fontSize.caption, color: colors.textMuted, maxWidth: 120, textAlign: 'right' },
   skeletonRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spacing.md },
   skeletonBlock: { height: 18, borderRadius: 4, backgroundColor: colors.surfaceAlt },
 });

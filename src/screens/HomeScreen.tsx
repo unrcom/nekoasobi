@@ -119,7 +119,7 @@ export function HomeScreen({ focusHandleOf, versionLabel }: HomeScreenProps) {
 
   return (
     <Screen testID="home" style={twoColumns ? styles.wide : undefined}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} testID="home-scroll">
         <AppName testID="home-app-name" />
         <Heading testID="home-heading" headingRef={headingRef}>
           {HOME_TEXT.heading}
