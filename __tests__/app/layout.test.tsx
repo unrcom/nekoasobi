@@ -8,7 +8,8 @@
 import { waitFor } from '@testing-library/react-native';
 import { renderRouter, screen } from 'expo-router/testing-library';
 import React from 'react';
-import { AppState, Text } from 'react-native';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { AppState, Dimensions, Platform, Text } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import { createFakeAppState } from '../helpers/u7/fakePorts';
@@ -74,4 +75,85 @@ describe('UT-18: 自動の更新の呼び出しがない', () => {
     ]);
     expect(['ios', 'android']).toContain(platform);
   });
+});
+
+// ======================================================================
+// Step 25（Build and Test の戻り 1）：起動して最初の 1 回、向きの部品を通しておく（iPad 実機：起動して最初の遊びだけ固定されなかった）
+// 偽物が見せられるのは、頼みの種類と順だけ。直ったかどうかは、実機（診断なしのビルドの、起動して最初の遊び）で見る
+// ======================================================================
+describe('Step 25：起動して最初の 1 回、向きの部品を通す（iOS だけ）', () => {
+  const read = ScreenOrientation.getOrientationAsync as jest.Mock;
+  const lock = ScreenOrientation.lockAsync as jest.Mock;
+  const unlock = ScreenOrientation.unlockAsync as jest.Mock;
+  const { Orientation, OrientationLock } = ScreenOrientation;
+
+  function windowSize(size: { width: number; height: number }) {
+    const original = Dimensions.get.bind(Dimensions);
+    jest.spyOn(Dimensions, 'get').mockImplementation(((which: 'window' | 'screen') =>
+      which === 'window' ? { ...size, scale: 2, fontScale: 1 } : original(which)) as typeof Dimensions.get);
+  }
+
+  beforeEach(() => {
+    mockRig = createRig();
+    mockCreateDefaultAppServices.mockReset();
+    mockCreateDefaultAppServices.mockImplementation(() => mockRig.services);
+    read.mockClear();
+    lock.mockClear();
+    unlock.mockClear();
+    // この環境の既定は iOS。ずれたら、下の iOS の確かめが空振りにならないよう、ここで気づく
+    expect(Platform.OS).toBe('ios');
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('iOS：起動すると、窓の形で固定を頼み、そのあと固定を解く（この順で 1 回ずつ）。部品の向きは読まない', async () => {
+    windowSize({ width: 820, height: 1180 });
+    await renderRouter({ _layout: RootLayout, ...screens });
+    await flush();
+    expect(lock.mock.calls).toEqual([[OrientationLock.PORTRAIT]]);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(unlock.mock.invocationCallOrder[0]);
+  });
+
+  it('iOS：横で持って起動したときは、横（左右どちらも可）で固定を頼む。縦へ強制しない（裸の解く頼みだけにしない）。片側だけの固定は頼まない', async () => {
+    windowSize({ width: 1180, height: 820 });
+    await renderRouter({ _layout: RootLayout, ...screens });
+    await flush();
+    expect(lock.mock.calls).toEqual([[OrientationLock.LANDSCAPE]]);
+    expect(lock.mock.calls.map((c) => c[0])).not.toEqual(expect.arrayContaining([OrientationLock.LANDSCAPE_LEFT]));
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it('R-17 iOS：縦を端末が断っても（iPhone でも、ホームボタンのない iPad でも）、縦（上）で頼み直して、固定を解く。失敗の記録は出さない', async () => {
+    windowSize({ width: 820, height: 1180 });
+    lock.mockImplementation((requested: number) => (requested === OrientationLock.PORTRAIT ? Promise.reject(new Error('refused')) : Promise.resolve()));
+    await renderRouter({ _layout: RootLayout, ...screens });
+    await flush();
+    expect(lock.mock.calls).toEqual([[OrientationLock.PORTRAIT], [OrientationLock.PORTRAIT_UP]]);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(mockRig.log.count('orientation_lock_failed')).toBe(0);
+    lock.mockReset().mockImplementation(() => Promise.resolve());
+  });
+
+  it('Android：向きの部品を、1 つも呼ばない（Android は変えない）', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await renderRouter({ _layout: RootLayout, ...screens });
+    await flush();
+    expect(read).not.toHaveBeenCalled();
+    expect(lock).not.toHaveBeenCalled();
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it('固定の頼みが失敗しても、固定を解く頼みは出す。失敗は記録に残る（place は launch）。起動は止まらず、ホームが出る', async () => {
+    // 縦の頼み直しも断られる（横の窓なら、頼み直しは無い）。どちらでも、失敗は記録に残る
+    lock.mockImplementation(() => Promise.reject(new Error('lock')));
+    await renderRouter({ _layout: RootLayout, ...screens });
+    mockRig.account.setView({ readStatus: 'ok', phase: 'anonymous' });
+    await flush();
+    lock.mockReset().mockImplementation(() => Promise.resolve());
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(mockRig.log.reports).toContainEqual({ event: 'orientation_lock_failed', fields: { place: 'launch', kind: 'lock' } });
+    await waitFor(() => expect(screen.getByText('index')).toBeTruthy());
+  });
+
 });

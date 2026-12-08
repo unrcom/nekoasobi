@@ -11,6 +11,7 @@
  *   - 触れただけでは応答者にならない。触れてから最初の区間で、横の動きが縦以上のときだけつまみの動きにする。縦が大きければ縦のスクロール
  *     （つまみは動かさず、保存も頼まない）。向きの決めは `createDirectionGate`（`sliderDrag.ts`）。
  *   - 左右に余白を置く（`SLIDER_EDGE_MARGIN`）。つまみが両端で欠けず、画面の縁（OS の戻る動き）に指をかけずに済む。
+ *     余白の分だけ、触れる範囲も広げる（`hitSlop`）。両端で、つまみの外側の半分にも触れて動かせる（戻り 3）。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, PanResponder, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
@@ -162,6 +163,10 @@ export function ValueSlider(props: ValueSliderProps) {
           onAccessibilityAction={onAccessibilityAction}
           testID={id}
           style={styles.hit}
+          // つまみは、両端で、この範囲の外（左右の余白）へ半分はみ出す。React Native は、親の範囲の外への指を受けないので、
+          // 余白の分だけ触れる範囲を広げる（0.3.1 の戻り 3。右端のつまみを、外側の半分で押すと動かない、の直し）。
+          // 余白の側の指の位置（locationX が 0 未満・幅より大きい）は、indexFromX が両端に丸める
+          hitSlop={{ left: SLIDER_EDGE_MARGIN, right: SLIDER_EDGE_MARGIN }}
           onLayout={onLayout}
           {...(handlers as object)}
           {...({ onKeyDown, focusable: !disabled } as object)}

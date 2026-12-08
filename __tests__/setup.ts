@@ -117,6 +117,7 @@ jest.mock('expo-screen-orientation', () => ({
     LANDSCAPE_RIGHT: 7,
   },
   getOrientationAsync: jest.fn(() => Promise.resolve(3)),
+  getOrientationLockAsync: jest.fn(() => Promise.resolve(3)),
   lockAsync: jest.fn(() => Promise.resolve()),
   unlockAsync: jest.fn(() => Promise.resolve()),
 }));

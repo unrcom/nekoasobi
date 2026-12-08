@@ -1424,10 +1424,13 @@ describe('田中さん：通知を下ろしても遊びが続く。本当に後�
 });
 
 // ======================================================================
-// Step 8：遊びの間の向きの固定（B-12・B-11。US1.2。自動の側だけ。実機（本物）が要る）
-// 偽物が見せられるのは、「どの向きを固定に頼んだか」「いつ解いたか」だけ。本物の端末が、頼みを受けて向きを保つかは、見えない
+// Step 8（Step 26 で書き直し）：遊びの間の向きの固定（B-12・B-11。US1.2。自動の側だけ。実機（本物）が要る）
+// 固定は、窓の形（縦か横か）だけで決める。部品が答える向きは、固定に使わない（Build and Test の戻り 2。
+// 起動直後、部品の「いまの向き」は当て推量のことがあり、片側だけの固定は、反対側に持った iPad で 180 度回った）。
+// 人間の決め（2026-12-08）：「向きが変わらない」は、縦と横が入れかわらないこと。遊びの間の 180 度の入れかえは受け入れる。
+// 偽物が見せられるのは、「どの固定を頼んだか」「いつ解いたか」だけ。本物の端末が、頼みを受けて向きを保つかは、見えない
 // ======================================================================
-describe('田中さん：遊びの間は、始めた向きで固定し、終わったら向きに従う（B-12・B-11。US1.2。自動の側だけ。実機（本物）が要る）', () => {
+describe('田中さん：遊びの間は、始めた形（縦か横か）で固定し、終わったら向きに従う（B-12・B-11。US1.2。自動の側だけ。実機（本物）が要る）', () => {
   const lock = ScreenOrientation.lockAsync as jest.Mock;
   const unlock = ScreenOrientation.unlockAsync as jest.Mock;
   const read = ScreenOrientation.getOrientationAsync as jest.Mock;
@@ -1435,6 +1438,10 @@ describe('田中さん：遊びの間は、始めた向きで固定し、終わ�
 
   const PHONE_PORTRAIT = { width: 390, height: 844 };
   const PHONE_LANDSCAPE = { width: 844, height: 390 };
+  const IPAD_PORTRAIT = { width: 820, height: 1180 };
+  const IPAD_LANDSCAPE = { width: 1180, height: 820 };
+  /** 片側だけの固定（反対側に持った端末が、始めに 180 度回る）。遊びの間は、1 度も頼まない */
+  const ONE_SIDED = [OrientationLock.PORTRAIT_UP, OrientationLock.PORTRAIT_DOWN, OrientationLock.LANDSCAPE_LEFT, OrientationLock.LANDSCAPE_RIGHT];
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -1449,9 +1456,9 @@ describe('田中さん：遊びの間は、始めた向きで固定し、終わ�
     jest.restoreAllMocks();
   });
 
-  /** 始めた向き（OS が答える値）と、画面の大きさを決めて、遊びの画面を出す */
-  async function startAt(orientation: ScreenOrientation.Orientation, size: { width: number; height: number }) {
-    read.mockImplementationOnce(() => Promise.resolve(orientation));
+  /** 画面の大きさを決めて、遊びの画面を出す。部品が答える向き（`answer`）は、固定に使われないことを見せるために、変えられる */
+  async function startAt(size: { width: number; height: number }, answer: ScreenOrientation.Orientation = Orientation.PORTRAIT_UP) {
+    read.mockImplementation(() => Promise.resolve(answer));
     const original = Dimensions.get.bind(Dimensions);
     jest.spyOn(Dimensions, 'get').mockImplementation(((which: 'window' | 'screen') =>
       which === 'window' ? { ...size, scale: 2, fontScale: 1 } : original(which)) as typeof Dimensions.get);
@@ -1462,38 +1469,91 @@ describe('田中さん：遊びの間は、始めた向きで固定し、終わ�
   const lockedTo = () => lock.mock.calls.map((c) => c[0]);
 
   test.each([
-    ['縦（上）', Orientation.PORTRAIT_UP, PHONE_PORTRAIT, OrientationLock.PORTRAIT_UP],
-    ['縦（逆さ）', Orientation.PORTRAIT_DOWN, PHONE_PORTRAIT, OrientationLock.PORTRAIT_DOWN],
-    ['横（左）', Orientation.LANDSCAPE_LEFT, PHONE_LANDSCAPE, OrientationLock.LANDSCAPE_LEFT],
-    ['横（右）', Orientation.LANDSCAPE_RIGHT, PHONE_LANDSCAPE, OrientationLock.LANDSCAPE_RIGHT],
-  ])('AC1.2.1・AC1.2.2 %sで始めたら、その向きで固定を頼む（回しても変わらないための頼み）', async (_name, orientation, size, expected) => {
-    await startAt(orientation, size);
+    ['iPhone・縦', PHONE_PORTRAIT, OrientationLock.PORTRAIT],
+    ['iPhone・横', PHONE_LANDSCAPE, OrientationLock.LANDSCAPE],
+    ['iPad・縦', IPAD_PORTRAIT, OrientationLock.PORTRAIT],
+    ['iPad・横', IPAD_LANDSCAPE, OrientationLock.LANDSCAPE],
+  ])('AC1.2.1・AC1.2.2・AC2.8.1 %s で始めたら、縦（上下どちらも可）／横（左右どちらも可）で固定を頼む（縦と横が入れかわらないための頼み）', async (_name, size, expected) => {
+    await startAt(size);
     expect(lockedTo()).toEqual([expected]);
   });
 
-  test('AC1.2.1 縦で始めたのに、OS が向きを「不明」と答えても、「固定しない」にしない。画面が縦なら、縦（上下どちらでも）で固定を頼む（B-12）', async () => {
-    await startAt(Orientation.UNKNOWN, PHONE_PORTRAIT);
+  test.each([
+    ['不明', Orientation.UNKNOWN],
+    ['縦（上）', Orientation.PORTRAIT_UP],
+    ['縦（逆さ）', Orientation.PORTRAIT_DOWN],
+    ['横（左）', Orientation.LANDSCAPE_LEFT],
+    ['横（右）', Orientation.LANDSCAPE_RIGHT],
+  ])('AC2.8.1（R-10）部品が向きを「%s」と答えても（当て推量でも）、固定は窓の形だけで決まる。縦の窓なら縦、横の窓なら横', async (_name, answer) => {
+    await startAt(IPAD_PORTRAIT, answer);
     expect(lockedTo()).toEqual([OrientationLock.PORTRAIT]);
-    expect(lockedTo()).not.toContain(OrientationLock.DEFAULT);
-  });
-
-  test('AC1.2.2 横で始めたとき、向きが「不明」でも、画面が横なら、横（左右どちらでも）で固定を頼む', async () => {
-    await startAt(Orientation.UNKNOWN, PHONE_LANDSCAPE);
+    lock.mockClear();
+    jest.restoreAllMocks();
+    await startAt(IPAD_LANDSCAPE, answer);
     expect(lockedTo()).toEqual([OrientationLock.LANDSCAPE]);
   });
 
-  test('AC1.2.1 向きを調べるのに失敗しても、遊びは続く（固定は頼まない。失敗は記録に残る）', async () => {
-    read.mockImplementationOnce(() => Promise.reject(new Error('read')));
+  test('AC1.2.1・AC2.8.1（R-10）片側だけの固定（縦の上・縦の逆さ・横の左・横の右）は、どの始め方でも、1 度も頼まない', async () => {
+    for (const size of [PHONE_PORTRAIT, PHONE_LANDSCAPE, IPAD_PORTRAIT, IPAD_LANDSCAPE]) {
+      for (const answer of [Orientation.UNKNOWN, Orientation.PORTRAIT_UP, Orientation.LANDSCAPE_LEFT, Orientation.LANDSCAPE_RIGHT]) {
+        lock.mockClear();
+        jest.restoreAllMocks();
+        const view = await startAt(size, answer);
+        expect(lock).toHaveBeenCalledTimes(1);
+        for (const requested of lockedTo()) expect(ONE_SIDED).not.toContain(requested);
+        await view.unmount();
+      }
+    }
+  });
+
+  test.each([
+    ['iPhone・縦', PHONE_PORTRAIT],
+    ['iPad・縦（ホームボタンなし）', IPAD_PORTRAIT],
+  ])('AC1.2.1・AC2.8.1（R-17）%s：縦（上下どちらも可）を端末が断っても、縦（上）で頼み直して固定が付く。遊びは続き、断られたことが記録に残る', async (_name, size) => {
+    lock.mockImplementation((requested: number) => (requested === OrientationLock.PORTRAIT ? Promise.reject(new Error('refused')) : Promise.resolve()));
+    const h = makeHarness();
+    const original = Dimensions.get.bind(Dimensions);
+    jest.spyOn(Dimensions, 'get').mockImplementation(((which: 'window' | 'screen') =>
+      which === 'window' ? { ...size, scale: 2, fontScale: 1 } : original(which)) as typeof Dimensions.get);
+    await renderWithApp(<PlayScreen />, h);
+    await act(async () => undefined);
+    expect(lockedTo()).toEqual([OrientationLock.PORTRAIT, OrientationLock.PORTRAIT_UP]);
+    expect(h.log.reports).toContainEqual({ event: 'orientation_lock_failed', fields: { place: 'play', kind: 'portrait_refused' } });
+    expect(h.log.reports).not.toContainEqual({ event: 'orientation_lock_failed', fields: { place: 'play', kind: 'lock' } });
+    expect(screen.getByTestId('play-field')).toBeOnTheScreen();
+    lock.mockReset().mockImplementation(() => Promise.resolve());
+  });
+
+  test('AC1.2.1（R-17）横は、断られても頼み直さない。失敗として記録に残り、遊びは続く', async () => {
+    lock.mockImplementation(() => Promise.reject(new Error('refused')));
+    const h = makeHarness();
+    const original = Dimensions.get.bind(Dimensions);
+    jest.spyOn(Dimensions, 'get').mockImplementation(((which: 'window' | 'screen') =>
+      which === 'window' ? { ...PHONE_LANDSCAPE, scale: 2, fontScale: 1 } : original(which)) as typeof Dimensions.get);
+    await renderWithApp(<PlayScreen />, h);
+    await act(async () => undefined);
+    expect(lockedTo()).toEqual([OrientationLock.LANDSCAPE]);
+    expect(h.log.count('orientation_lock_failed')).toBe(1);
+    expect(screen.getByTestId('play-field')).toBeOnTheScreen();
+    lock.mockReset().mockImplementation(() => Promise.resolve());
+  });
+
+  test('AC1.2.1 診断がオフ（既定）のとき、遊びの始めに、部品の向きを読む呼び出しをしない（読んだ値を、固定に使わないため）', async () => {
+    await startAt(PHONE_PORTRAIT);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  test('AC1.2.1 固定の頼みが失敗しても、遊びは続く。失敗は記録に残る', async () => {
+    lock.mockImplementationOnce(() => Promise.reject(new Error('lock')));
     const h = makeHarness();
     await renderWithApp(<PlayScreen />, h);
     await act(async () => undefined);
-    expect(lock).not.toHaveBeenCalled();
     expect(h.log.count('orientation_lock_failed')).toBe(1);
     expect(screen.getByTestId('play-field')).toBeOnTheScreen();
   });
 
   test('AC1.2.3 遊びを終えたら固定を解く（結果の画面・ホームは、向きに従って回る）。遊んでいる間は解かない', async () => {
-    await startAt(Orientation.PORTRAIT_UP, PHONE_PORTRAIT);
+    await startAt(PHONE_PORTRAIT);
     expect(unlock).not.toHaveBeenCalled();
     await drawStroke(screen.getByTestId('play-field'), alphaStroke());
     await fireEvent.press(screen.getByTestId('owner-menu-end-button'));
@@ -1502,16 +1562,104 @@ describe('田中さん：遊びの間は、始めた向きで固定し、終わ�
     expect(lock.mock.invocationCallOrder[0]).toBeLessThan(unlock.mock.invocationCallOrder[0]);
   });
 
-  test('AC1.2.4 前回の向きを残さない：横で遊んで終えたあと、縦で始めると、前回の横ではなく、今の縦で固定を頼む（逆も）', async () => {
-    const first = await startAt(Orientation.LANDSCAPE_LEFT, PHONE_LANDSCAPE);
+  test('AC1.2.4 前回の形を残さない：横で遊んで終えたあと、縦で始めると、前回の横ではなく、今の縦で固定を頼む（逆も）', async () => {
+    const first = await startAt(PHONE_LANDSCAPE);
     await drawStroke(screen.getByTestId('play-field'), alphaStroke());
     await fireEvent.press(screen.getByTestId('owner-menu-end-button'));
     expect(unlock).toHaveBeenCalledTimes(1);
     await first.unmount();
     jest.restoreAllMocks();
     lock.mockClear();
-    await startAt(Orientation.PORTRAIT_UP, PHONE_PORTRAIT);
-    expect(lockedTo()).toEqual([OrientationLock.PORTRAIT_UP]);
-    expect(read).toHaveBeenCalledTimes(2); // 遊びを始めるたびに、今の向きを新しく読む
+    await startAt(PHONE_PORTRAIT);
+    expect(lockedTo()).toEqual([OrientationLock.PORTRAIT]);
+  });
+});
+
+// ======================================================================
+// Step 25（Build and Test の戻り 1）：向きの診断は、診断が入っているビルドでだけ出る（確かめ用。配る版には出ない）
+// 偽物が見せられるのは、「診断を呼ぶか・画面に出るか」だけ。診断が見せる値が本物の端末で何かは、実機で見る
+// ======================================================================
+describe('Step 25：向きの診断は、環境変数 EXPO_PUBLIC_ORIENTATION_PROBE=1 のビルドでだけ出る', () => {
+  const lock = ScreenOrientation.lockAsync as jest.Mock;
+  const read = ScreenOrientation.getOrientationAsync as jest.Mock;
+  const readLock = ScreenOrientation.getOrientationLockAsync as jest.Mock;
+  const { Orientation } = ScreenOrientation;
+  const saved = process.env.EXPO_PUBLIC_ORIENTATION_PROBE;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    clearLatestResult();
+    resetRouter();
+    lock.mockClear();
+    read.mockReset().mockImplementation(() => Promise.resolve(Orientation.UNKNOWN));
+    readLock.mockClear();
+    jest.spyOn(Dimensions, 'get').mockImplementation((() => ({ width: 820, height: 1180, scale: 2, fontScale: 1 })) as typeof Dimensions.get);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    if (saved === undefined) delete process.env.EXPO_PUBLIC_ORIENTATION_PROBE;
+    else process.env.EXPO_PUBLIC_ORIENTATION_PROBE = saved;
+    read.mockReset().mockImplementation(() => Promise.resolve(Orientation.PORTRAIT_UP));
+  });
+
+  test('診断なし（既定）：画面に診断が出ず、診断のための向きの呼び出し（部品の向き・頼んだあとの読み）も、1 つもない。固定は窓の形で頼む', async () => {
+    delete process.env.EXPO_PUBLIC_ORIENTATION_PROBE;
+    await renderWithApp(<PlayScreen />, makeHarness());
+    await act(async () => undefined);
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+    expect(screen.queryByTestId('orientation-probe', { hidden: true })).toBeNull();
+    expect(readLock).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled(); // 診断の「部品の向き」を読む分が、足されていない（固定にも使わない）
+    expect(lock.mock.calls).toEqual([[ScreenOrientation.OrientationLock.PORTRAIT]]);
+  });
+
+  test('診断あり：6 つの値が画面に出る（部品は「不明」と答え、窓の形から縦で頼み、1 秒後に部品の向きが入る）', async () => {
+    process.env.EXPO_PUBLIC_ORIENTATION_PROBE = '1';
+    await renderWithApp(<PlayScreen />, makeHarness());
+    await act(async () => undefined);
+    expect(screen.getByTestId('orientation-probe', { hidden: true })).toBeTruthy();
+    const text = () => within(screen.getByTestId('orientation-probe', { hidden: true })).queryAllByText(/./, { hidden: true }).map((n) => n.props.children as string);
+    expect(text()).toEqual(expect.arrayContaining(['部品の向き（始め）UNKNOWN', '頼んだ固定 PORTRAIT', '失敗 なし']));
+    read.mockImplementation(() => Promise.resolve(Orientation.PORTRAIT_UP));
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+    expect(text()).toEqual(expect.arrayContaining(['1 秒後の部品の向き PORTRAIT_UP', '頼んだあとの部品の固定 PORTRAIT_UP']));
+    expect(text()).toHaveLength(6);
+  });
+
+  test('診断あり：部品が「横（左）」と答えても、固定は窓の形（縦）で頼む。診断の読みは、固定に使われない', async () => {
+    process.env.EXPO_PUBLIC_ORIENTATION_PROBE = '1';
+    read.mockImplementation(() => Promise.resolve(Orientation.LANDSCAPE_LEFT));
+    await renderWithApp(<PlayScreen />, makeHarness());
+    await act(async () => undefined);
+    expect(lock.mock.calls).toEqual([[ScreenOrientation.OrientationLock.PORTRAIT]]);
+    const text = within(screen.getByTestId('orientation-probe', { hidden: true })).queryAllByText(/./, { hidden: true }).map((n) => n.props.children as string);
+    expect(text).toContain('部品の向き（始め）LANDSCAPE_LEFT');
+  });
+
+  test('診断あり：縦を断られて頼み直したら、頼んだ固定が「PORTRAIT→PORTRAIT_UP」になり、失敗の行に頼み直した旨が出る', async () => {
+    process.env.EXPO_PUBLIC_ORIENTATION_PROBE = '1';
+    lock.mockImplementation((requested: number) => (requested === ScreenOrientation.OrientationLock.PORTRAIT ? Promise.reject(new Error('refused')) : Promise.resolve()));
+    await renderWithApp(<PlayScreen />, makeHarness());
+    await act(async () => undefined);
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+    const text = within(screen.getByTestId('orientation-probe', { hidden: true })).queryAllByText(/./, { hidden: true }).map((n) => n.props.children as string);
+    expect(text).toEqual(expect.arrayContaining(['頼んだ固定 PORTRAIT→PORTRAIT_UP', '失敗 断られ、頼み直した（縦（上））']));
+    lock.mockReset().mockImplementation(() => Promise.resolve());
+  });
+
+  test('診断あり：診断は、指も読み上げも受けない（遊びの邪魔にならない）', async () => {
+    process.env.EXPO_PUBLIC_ORIENTATION_PROBE = '1';
+    await renderWithApp(<PlayScreen />, makeHarness());
+    await act(async () => undefined);
+    const box = screen.getByTestId('orientation-probe', { hidden: true });
+    expect(box.props.pointerEvents).toBe('none');
+    expect(box.props.accessibilityElementsHidden).toBe(true);
   });
 });

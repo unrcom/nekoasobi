@@ -40,7 +40,8 @@ export function RootNavigator() {
         <Stack.Screen name="records" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="prey/index" />
-        <Stack.Screen name="prey/[kind]" />
+        {/* S8：つまみを右へ引いて右の縁まで動かしても、前の画面へ戻らない（AC2.4.1・戻り 3）。戻るのは、画面の中の戻るボタン（AC2.4.2） */}
+        <Stack.Screen name="prey/[kind]" options={{ gestureEnabled: false }} />
       </Stack.Protected>
       <Stack.Protected guard={route === 'home' && cameraProbeOn}>
         {/* 実機でのカメラ部品の確かめ専用。確かめ用の表示（版を 7 回たたく）がオンのときだけ開く */}

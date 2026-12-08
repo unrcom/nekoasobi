@@ -5,11 +5,12 @@
  * 接続先の設定が足りないとき（`SupabaseConfigError`）は、設定が足りない画面を出す（アプリを倒さない）。
  */
 import { StatusBar } from 'expo-status-bar';
-import React, { useMemo } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo } from 'react';
+import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SupabaseConfigError } from '../src/data/supabase';
+import { warmUpOrientation } from '../src/play/orientationLock';
 import { RootNavigator } from '../src/screens/RootNavigator';
 import { createDefaultAppServices } from '../src/state/defaultServices';
 import type { AppServices } from '../src/state/assemble';
@@ -44,6 +45,19 @@ export default function RootLayout() {
       throw error;
     }
   }, []);
+
+  // 起動して最初の遊びだけ向きが固定されなかった（iPad 実機）ため、起動して最初の 1 回、向きの部品を通しておく
+  useEffect(() => {
+    if ('error' in created) return;
+    const { log } = created.services;
+    warmUpOrientation(Platform.OS, Dimensions.get('window')).catch(() => {
+      try {
+        log.report('orientation_lock_failed', { place: 'launch', kind: 'lock' });
+      } catch {
+        // 出し口の失敗は、起動に持ち込まない
+      }
+    });
+  }, [created]);
 
   return (
     <SafeAreaProvider>

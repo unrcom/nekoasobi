@@ -19,4 +19,10 @@ describe('アプリの版とビルド番号の表示', () => {
   it('does not crash without a config', () => {
     expect(formatAppVersion(null, 'ios')).toBe('v?');
   });
+
+  it('向きの診断が入っているビルドだけ、文字の終わりに「診断」が付く（配る版には付かない）', () => {
+    expect(formatAppVersion(config, 'ios', true)).toBe('v0.1.0 (2) 診断');
+    expect(formatAppVersion(config, 'ios', false)).toBe('v0.1.0 (2)');
+    expect(formatAppVersion(config, 'ios')).toBe('v0.1.0 (2)');
+  });
 });

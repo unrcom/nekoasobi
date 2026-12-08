@@ -464,3 +464,69 @@ describe('今井さん：S8 で「間」と「大きさ」を変えて保存し�
     expect(mouseSpec(startedSpecs())).toEqual({ kindId: 'mouse', count: 3, intervalSec: 12, spreadSec: 5, sizeScale: 1, speedScale: 1 });
   });
 });
+
+// ======================================================================
+// Step 28（Build and Test の戻り 3）：つまみが両端にあるとき、つまみの外側の半分（余白へはみ出した部分）にも触れて動かせる
+// 偽物が見せられるのは、触れる範囲の設定（hitSlop）と、余白の側の指の位置を渡したときの値だけ。React Native が、実際に余白の指を
+// 受けるかは、実機（iPhone 15。指を置く位置を変えて）で見る
+// ======================================================================
+describe('今井さん：つまみが右端・左端にあっても、外側の半分に触れて動かせる（B-32。AC2.2.3 の動かす側。戻り 3）', () => {
+  const NAMES = ['interval', 'spread', 'size', 'speed'] as const;
+  const W = 150; // layoutOf の幅
+
+  test('4 つのスライダーとも、触れる範囲（hit）に、左右へ余白の分（24 pt）の hitSlop がある。上下は広げない', async () => {
+    await mount();
+    for (const n of NAMES) {
+      expect(t(`prey-settings-${n}`).props.hitSlop).toEqual({ left: SLIDER_EDGE_MARGIN, right: SLIDER_EDGE_MARGIN });
+    }
+    expect(SLIDER_EDGE_MARGIN).toBe(24);
+  });
+
+  test('右端（最大）：つまみの外側の半分（幅より右の余白）に指を置いて、左へ動かすと、値が下がり、離すと 1 回保存される（大きさ 2.0 倍 → 1.0 倍）', async () => {
+    const { r } = await mount(mouseOnly({ sizeScale: 2 }));
+    await layoutOf('prey-settings-size');
+    expect(textOf('prey-settings-size-value')).toBe('2.0 倍');
+    await act(async () => {
+      t('prey-settings-size').props.onResponderGrant(touch(W + 10)); // 余白の側
+      t('prey-settings-size').props.onResponderMove(touch(W / 2, 2));
+    });
+    expect(textOf('prey-settings-size-value')).not.toBe('2.0 倍');
+    await act(async () => t('prey-settings-size').props.onResponderRelease(touch(W / 2, 3)));
+    await act(async () => flush());
+    expect(r.settings.saved).toHaveLength(1);
+    expect(savedMouse(r).sizeScale).toBeLessThan(2);
+    expect(savedMouse(r).sizeScale).toBeGreaterThanOrEqual(1.2);
+  });
+
+  test('左端（最小）：つまみの外側の半分（0 より左の余白）に指を置いて、右へ動かすと、値が上がり、離すと 1 回保存される（大きさ 0.5 倍）', async () => {
+    const { r } = await mount(mouseOnly({ sizeScale: 0.5 }));
+    await layoutOf('prey-settings-size');
+    await act(async () => {
+      t('prey-settings-size').props.onResponderGrant(touch(-10));
+      t('prey-settings-size').props.onResponderMove(touch(W / 2, 2));
+    });
+    await act(async () => t('prey-settings-size').props.onResponderRelease(touch(W / 2, 3)));
+    await act(async () => flush());
+    expect(r.settings.saved).toHaveLength(1);
+    expect(savedMouse(r).sizeScale).toBeGreaterThan(0.5);
+  });
+
+  test('余白の側へ指が出ても（幅より右・0 より左）、つまみは両端に丸まる（最大・最小をこえない）。右へ出ても、値は最大のまま変わらない', async () => {
+    const { r } = await mount(mouseOnly({ sizeScale: 2 }));
+    await layoutOf('prey-settings-size');
+    await act(async () => {
+      t('prey-settings-size').props.onResponderGrant(touch(W - 5));
+      t('prey-settings-size').props.onResponderMove(touch(W + 40, 2));
+      t('prey-settings-size').props.onResponderMove(touch(W + 90, 3));
+    });
+    await act(async () => t('prey-settings-size').props.onResponderRelease(touch(W + 90, 4)));
+    await act(async () => flush());
+    expect(r.settings.saved).toHaveLength(0); // 最大のまま。動かした中身が変わらないので、保存しない
+    expect(textOf('prey-settings-size-value')).toBe('2.0 倍');
+  });
+
+  test('単体の部品でも、hitSlop が付く（S8 以外で使っても、両端で外側の半分に触れる）', async () => {
+    await render(<ValueSlider min={0} max={10} step={1} value={10} accessibilityLabel="x" onChange={() => undefined} testID="solo-slop" />);
+    expect(screen.getByTestId('solo-slop').props.hitSlop).toEqual({ left: 24, right: 24 });
+  });
+});

@@ -201,6 +201,18 @@ describe('U9 UT-02: S7・S8 の道（S0 を終えた人だけの組の中。外�
     await waitFor(() => expect(screen.getByText('screen:prey/[kind]')).toBeTruthy());
   });
 
+  it('Step 28（戻り 3）：S8（prey/[kind]）だけ、払って戻る動きを切る（AC2.4.1）。S7・記録・設定・ホームは、払って戻れるまま。play・result は今までどおり', () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '../../src/screens/RootNavigator.tsx'), 'utf8') as string;
+    const screenTag = (name: string) => new RegExp(`<Stack\\.Screen name="${name.replace(/[[\]/]/g, '\\$&')}"([^>]*?)/>`).exec(source)?.[1] ?? null;
+    expect(screenTag('prey/[kind]')).toContain('gestureEnabled: false');
+    for (const name of ['index', 'guide', 'records', 'settings', 'prey/index', 'welcome']) {
+      expect(screenTag(name)).not.toBeNull();
+      expect(screenTag(name)).not.toContain('gestureEnabled');
+    }
+    expect(screenTag('play')).toContain('gestureEnabled: false');
+    expect(screenTag('result')).toContain('gestureEnabled: false');
+  });
+
   it('U9 UT-02: S7・S8 の道の名前は、home の組（S0 を終えた人だけの Stack.Protected）の中にだけある。welcome の組にはない', () => {
     const source = require('fs').readFileSync(require('path').join(__dirname, '../../src/screens/RootNavigator.tsx'), 'utf8') as string;
     const block = (guard: string) => new RegExp(`<Stack\\.Protected guard=\\{${guard}\\}>([\\s\\S]*?)</Stack\\.Protected>`).exec(source)?.[1] ?? '';

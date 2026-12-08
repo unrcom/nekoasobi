@@ -35,7 +35,9 @@ import {
 import { addHits, createClientId, type HitCounts, type NewRecord } from '../src/domain/records';
 import { createPauseState } from '../src/play/askingNow';
 import { buildRecord } from '../src/play/buildRecord';
-import { lockFor } from '../src/play/orientationLock';
+import { lockFor, lockForPlay } from '../src/play/orientationLock';
+import { nextPlayNumber, trackProbe, type ProbeValues } from '../src/play/orientationProbe';
+import { orientationProbeOn } from '../src/play/probeFlag';
 import { PauseWatcher } from '../src/play/PauseWatcher';
 import { PlayLookBridge } from '../src/play/PlayLookBridge';
 import { toPlayInput, type DeviceSettings } from '../src/settings';
@@ -44,6 +46,7 @@ import { usePlay, usePorts } from '../src/state/AppStateProvider';
 import { setLatestResult, settleResult, type SaveReply } from '../src/state/resultStore';
 import { LookDetectionHost } from '../src/ui/LookDetection';
 import { labelOfLook, LOOK_STATUS_LABEL } from '../src/ui/lookLabels';
+import { OrientationProbeOverlay } from '../src/ui/OrientationProbeOverlay';
 import { OwnerMenu } from '../src/ui/OwnerMenu';
 import { PlayField } from '../src/ui/PlayField';
 import { useHideNavigationBar } from '../src/ui/useHideNavigationBar';
@@ -68,10 +71,10 @@ function errorKind(error: unknown): string {
 }
 
 /**
- * 遊んでいる間は、始まった時点の画面の向きで固定する。返す `release` で解く（何度呼んでもよい）。画面が外れるときにも解く。
+ * 遊んでいる間は、始まった時点の画面の形（縦か横か）で固定する（上下・左右の入れかわりは許す）。返す `release` で解く（何度呼んでもよい）。画面が外れるときにも解く。
  * 固定が終わる前に解いたときは、固定が終わったところで、もう一度解く（持ち越し 20）。
  */
-function useOrientationLock(log: LogSink): () => void {
+function useOrientationLock(log: LogSink, onProbe?: (values: ProbeValues) => void): () => void {
   const released = useRef(false);
   const unlock = useCallback(() => {
     try {
@@ -88,15 +91,27 @@ function useOrientationLock(log: LogSink): () => void {
 
   useEffect(() => {
     released.current = false;
+    // 向きの診断が入っているビルドでだけ、遊びの回を数えて、値を集める（入っていなければ、何も呼ばない）
+    const probe = orientationProbeOn() ? onProbe : undefined;
+    const playNumber = probe ? nextPlayNumber() : 0;
     try {
-      ScreenOrientation.getOrientationAsync()
-        .then((o) => (released.current ? undefined : ScreenOrientation.lockAsync(lockFor(o, Dimensions.get('window'))).then(() => released.current && unlock())))
+      // 固定は、窓の形だけで決める。部品が答える向きは、固定に使わない（診断がオンのときだけ、見せるために読む）
+      const window = Dimensions.get('window');
+      const reading = probe ? ScreenOrientation.getOrientationAsync() : undefined;
+      // 縦（上下どちらも可）を、この端末が断ったときだけ、縦（上）で頼み直す（R-17。端末の種類では分けない）
+      const locking = lockForPlay(window);
+      if (probe && reading) trackProbe({ play: playNumber, reading, requested: lockFor(window) }, locking, probe);
+      locking
+        .then((lock) => {
+          if (lock.fellBack) safeReport(log, 'orientation_lock_failed', { place: 'play', kind: 'portrait_refused' });
+          return released.current && unlock();
+        })
         .catch(() => safeReport(log, 'orientation_lock_failed', { place: 'play', kind: 'lock' }));
     } catch {
       safeReport(log, 'orientation_lock_failed', { place: 'play', kind: 'lock' });
     }
     return release;
-  }, [log, release, unlock]);
+  }, [log, onProbe, release, unlock]);
 
   return release;
 }
@@ -131,7 +146,8 @@ export default function PlayScreen() {
   const play = usePlay();
   const { log, platform, records } = usePorts();
   const { debugFlags } = play;
-  const releaseOrientation = useOrientationLock(log);
+  const [probeValues, setProbeValues] = useState<ProbeValues | null>(null);
+  const releaseOrientation = useOrientationLock(log, setProbeValues);
 
   // 始めた時点の設定を 1 回だけ読む（世界・終わり方・音・背景は、このあと変えない）
   const [start] = useState(() => {
@@ -366,6 +382,7 @@ export default function PlayScreen() {
         showDebug={debugFlags.cameraDebugOn}
       />
       {menuOpen ? <OwnerMenuHost getSession={getSession} onEnd={handleOwnerEnd} onResume={handleResume} /> : null}
+      {probeValues !== null ? <OrientationProbeOverlay values={probeValues} /> : null}
     </View>
   );
 }
