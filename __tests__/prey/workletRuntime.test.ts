@@ -11,13 +11,28 @@ import { noteOnce } from '../../src/prey/behaviors/notes';
 import { drawStill } from '../../src/prey/engine/drawStill';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import { drainNotes } from '../../src/prey/engine/notes';
-import { createWorld, pointWorld, setBoredMultiplier, setPreviewScales, stepWorld, touchWorld } from '../../src/prey/engine/world';
+import { stepFrame } from '../../src/prey/engine/frame';
+import { createSequenceCursor, decideSequence } from '../../src/prey/engine/sequence';
+import {
+  activateStep,
+  createSequenceWorld,
+  createWorld,
+  leaveStep,
+  pointWorld,
+  sequenceViewOf,
+  setBoredMultiplier,
+  setPreviewScales,
+  stepWorld,
+  touchWorld,
+} from '../../src/prey/engine/world';
 import { PREY_KIND_IDS } from '../../src/prey/kinds';
-import type { World } from '../../src/prey/types';
+import type { SequenceCursor, SequenceView, World } from '../../src/prey/types';
 import { asUiRuntime, createUiRuntime } from '../helpers/asUiRuntime';
 import { copyWorldLikeUi } from '../helpers/copyWorldLikeUi';
 import { installNotesProbe, probeControl } from '../helpers/notesProbe';
 import { evenly, specsOf } from '../helpers/preyCounts';
+import { seeded } from '../helpers/preyRig';
+import { step, stepsOf } from '../helpers/sequenceSteps';
 
 /** 警告の 1 行の文（表 NOTE_LABELS の文 ＋ 受け取った値） */
 const noted = (code: number, got: string): string => `${NOTE_LABELS[code]} 受け取った値=${got}`;
@@ -171,5 +186,91 @@ describe('BR7.3: UI スレッドの形で動かす見張り', () => {
       ui.setBoredMultiplier(w, 1, 1);
       ui.drawWorld(w, 'dark', 64, tablet);
     }).not.toThrow();
+  });
+});
+
+// U2（獲物の順番。NFR8.3）：順番の決め・世界の新しい操作・毎コマの組み合わせも、UI スレッドの形で動かす
+describe('V4-NFR8.3: 順番の世界の操作は、UI スレッドの形で動く', () => {
+  const sequenceOperations = () =>
+    createUiRuntime().toUi({ stepFrame, activateStep, leaveStep, sequenceViewOf, decideSequence, createSequenceCursor });
+  const STEPS = [
+    ...stepsOf(['string', 'tail'], { count: 2, displaySeconds: 3, intervalSec: 0, spreadSec: 0 }),
+    step(2, 'mouse', { count: 1, displaySeconds: 3, intervalSec: 0, spreadSec: 0 }),
+  ];
+  const makeWorld = (): World => createSequenceWorld({ steps: STEPS, field: tablet, isTablet: true, now: 0, rand: seeded(4) });
+
+  it('V4-NFR8.3: a world copied the way the UI thread gets it goes through the order the same way as the plain world, frame by frame (order, prey out, cues)', () => {
+    const ui = sequenceOperations();
+    const plain = makeWorld();
+    const copied = copyWorldLikeUi(makeWorld());
+    const randA = seeded(8);
+    const randB = seeded(8);
+    const starts: number[] = [];
+    let last = '';
+    for (let i = 1; i <= 6_000; i += 1) {
+      const now = i * 16;
+      const cuesA = stepFrame(plain, tablet, now, randA);
+      const cuesB = ui.stepFrame(copied, tablet, now, randB);
+      const a = [plain.sequenceCursor!.phase, plain.sequenceCursor!.position, plain.agents.filter((x) => x.phase === 'out').length];
+      const b = [copied.sequenceCursor!.phase, copied.sequenceCursor!.position, copied.agents.filter((x) => x.phase === 'out').length];
+      expect(b).toEqual(a);
+      expect(cuesB).toEqual(cuesA);
+      const key = `${a[0]}-${a[1]}`;
+      if (key !== last && a[0] === 'starting') starts.push(a[1] as number);
+      last = key;
+    }
+    expect(starts.length).toBeGreaterThanOrEqual(2); // 段が実際に進んだ（空の比べにしない）
+    expect(starts.slice(0, 2)).toEqual([0, 1]);
+    expect(copied.firstShownAt === null || typeof copied.firstShownAt === 'number').toBe(true);
+  });
+
+  it('V4-NFR8.3: the new fields survive the copy to the UI thread: the cursor, the view, the pooled kinds, the steps, the first-shown time and the leave marks', () => {
+    const ui = sequenceOperations();
+    const copied = copyWorldLikeUi(makeWorld());
+    expect(copied.sequenceCursor).toEqual({ position: 0, phase: 'idle', deadlineAt: null });
+    expect(copied.pooledKinds).toEqual(['string', 'tail', 'mouse']);
+    expect(copied.sequenceSteps).toEqual(STEPS);
+    expect(copied.firstShownAt).toBeNull();
+    let marked = 0;
+    for (let i = 1; i <= 400 && marked === 0; i += 1) {
+      ui.stepFrame(copied, tablet, i * 16, half);
+      marked = copied.agents.filter((a) => a.leaveRequested === true).length;
+    }
+    expect(marked).toBeGreaterThan(0); // 時間切れで、出ている獲物に印が付いた
+    expect(typeof copied.firstShownAt).toBe('number');
+    expect(copied.sequenceCursor!.phase).toBe('draining');
+  });
+
+  it('V4-NFR8.3: stepFrame, activateStep and leaveStep work in the UI form when the random number is left out (a default value that reads no closure variable)', () => {
+    const ui = sequenceOperations();
+    const w = copyWorldLikeUi(makeWorld());
+    expect(() => ui.stepFrame(w, tablet, 16)).not.toThrow();
+    expect(() => ui.activateStep(w, STEPS[0], 32)).not.toThrow();
+    expect(ui.leaveStep(w, 'string', tablet, 48)).toEqual(expect.any(Array));
+  });
+
+  it('V4-NFR8.3: when the view kept in the world is frozen (a shared value can do that) the UI form replaces it and goes on', () => {
+    const ui = sequenceOperations();
+    const w = copyWorldLikeUi(makeWorld());
+    ui.stepFrame(w, tablet, 16, half);
+    const first = w.sequenceView!;
+    Object.freeze(first);
+    expect(() => ui.stepFrame(w, tablet, 32, half)).not.toThrow();
+    expect(w.sequenceView).not.toBe(first);
+    expect(w.sequenceView!.pooledKinds).toEqual(['string', 'tail', 'mouse']);
+  });
+
+  it('V4-NFR8.3: the decision of the order is the same in the UI form as in the plain form for the states of every phase', () => {
+    const ui = sequenceOperations();
+    const view = (extra: Partial<SequenceView>): SequenceView => ({ firstShownAt: null, outCount: 0, pooledKinds: ['string', 'tail', 'mouse'], ...extra });
+    const cases: [SequenceCursor, number, SequenceView][] = [
+      [{ position: 0, phase: 'idle', deadlineAt: null }, 10, view({})],
+      [{ position: 1, phase: 'starting', deadlineAt: null }, 10, view({ firstShownAt: 5 })],
+      [{ position: 1, phase: 'counting', deadlineAt: 100 }, 100, view({})],
+      [{ position: 2, phase: 'draining', deadlineAt: null }, 10, view({ outCount: 0 })],
+      [{ position: 2, phase: 'draining', deadlineAt: null }, Number.NaN, view({ outCount: 0 })],
+    ];
+    for (const [state, now, v] of cases) expect(ui.decideSequence(state, STEPS, now, v)).toEqual(decideSequence(state, STEPS, now, v));
+    expect(ui.createSequenceCursor()).toEqual(createSequenceCursor());
   });
 });

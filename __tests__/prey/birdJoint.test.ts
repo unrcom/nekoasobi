@@ -3,7 +3,7 @@ import { BIRD_MOTION, BIRD_SIZE, birdJointKind } from '../../src/prey/kinds/bird
 import { PREY_KIND_IDS, preyKindOf } from '../../src/prey/kinds';
 import { NO_BORED_MULTIPLIER, type World } from '../../src/prey/types';
 import { MOTION } from '../../src/prey/behaviors/toyMotion';
-import { createWorld, pointWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
+import { createWorld, leaveStep, pointWorld, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { specsOf } from '../helpers/preyCounts';
 
 const tablet = { width: 1024, height: 768 };
@@ -238,5 +238,65 @@ describe('関節のある小鳥', () => {
     expect(state.act).toBe('look');
     expect(state.dir).toBe(-1);
     expect(state.joints.neck).toBeGreaterThan(0.2);
+  });
+});
+
+describe('V4-BR3.2: 関節のある小鳥の去る動き（触られたときの「逃げる」と同じ形）', () => {
+  const centre = { x: 512, y: 384 };
+
+  it('V4-BR3.2: it flees with a flap, and the start time and the act are fixed as react does (so the take-off easing comes out and the peck does not remain)', () => {
+    const state = restingBird({ x: 600, y: 300 }, 0);
+    Object.assign(state, { act: 'peck', actStart: 0, actEnd: 5000 });
+    expect(bird.leave!(state, tablet, 4_000, middle)).toBe('flap');
+    expect(state.mode).toBe('flee');
+    expect(state.fleeStart).toBe(4_000);
+    expect(state.act).toBe('idle');
+  });
+
+  it('V4-BR3.2: the state after leave is the same as after react from the centre when the bird is near enough (the same shape as a touch)', () => {
+    const a = restingBird({ x: 560, y: 420 });
+    const b = restingBird({ x: 560, y: 420 });
+    Object.assign(a, { act: 'scan' });
+    Object.assign(b, { act: 'scan' });
+    expect(bird.leave!(a, tablet, 7_000, middle)).toBe(bird.react!(b, centre, tablet, 7_000, middle));
+    expect(a).toEqual(b);
+  });
+
+  it('V4-BR3.2: the wings are flapping and the body leans forward in the next steps (the flee pose), and the bird is done after flying out', () => {
+    const state = restingBird({ x: 600, y: 300 });
+    bird.leave!(state, tablet, 0, middle);
+    let maxWing = 0;
+    let leaned = 0;
+    let done = 0;
+    let now = 0;
+    for (let t = 0; t < 3_000 && done === 0; t += STEP_MS) {
+      now += STEP_MS;
+      if (bird.step(state, tablet, now, STEP_MS / 1000, middle).done) done += 1;
+      maxWing = Math.max(maxWing, state.joints.wing);
+      leaned = Math.max(leaned, state.joints.lean);
+    }
+    expect(maxWing).toBeGreaterThan(0.9);
+    expect(leaned).toBeGreaterThan(0.3);
+    expect(done).toBe(1);
+  });
+
+  it('V4-BR3.2: a bird that is caught, flying or away is not changed by leave (no start time is rewritten, no sound)', () => {
+    for (const mode of ['caught', 'flee', 'away'] as const) {
+      const state = restingBird();
+      Object.assign(state, { mode, fleeStart: 1234, act: 'look', caughtUntil: 9e9 });
+      const before = JSON.stringify(state);
+      expect([mode, bird.leave!(state, tablet, 8_000, middle)]).toEqual([mode, null]);
+      expect(JSON.stringify(state)).toBe(before);
+    }
+  });
+
+  it('V4-BR3.2: it is in the table of kinds as the leave of the bird the world calls (the world gets the flap from the bird and not from the inside bird alone)', () => {
+    const w = createWorld({ specs: specsOf({ bird: 1 }), field: tablet, isTablet: true, now: 0, rand: middle });
+    stepWorld(w, tablet, 0, middle);
+    const agent = w.agents[0];
+    expect(agent.phase).toBe('out');
+    expect(leaveStep(w, 'bird', tablet, 100, middle)).toEqual([{ kind: 'bird', cue: 'flap' }]);
+    expect(agent.leaveRequested).toBe(true);
+    expect((agent.state as BirdJointState).mode).toBe('flee');
   });
 });

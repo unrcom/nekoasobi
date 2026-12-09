@@ -339,7 +339,50 @@ export function releaseTraveler(toy: Toy, fromEdge: number, field: Field, now: n
   toy.startledUntil = 0;
 }
 
+/** 世界の真ん中から p へ向かう、長さ 1 の向き。p がちょうど真ん中なら、乱数で向きを決める（向きが 0 にならないように）。 */
+function awayFromCenter(p: Vec, field: Field, rand: Rand): Vec {
+  'worklet';
+  const ax = p.x - field.width / 2;
+  const ay = p.y - field.height / 2;
+  const d = Math.hypot(ax, ay);
+  if (d > 1e-6) return { x: ax / d, y: ay / d };
+  const angle = rand() * Math.PI * 2;
+  return { x: Math.cos(angle), y: Math.sin(angle) };
+}
+
+/**
+ * U2（順番の去る動き。BR3.7）：紐・しっぽを、触られたときと同じ「跳ねて素早く逃げる」動きにする。向きは、触られた点の代わりに、世界の真ん中から頭へ向かう向き
+ * （真ん中から離れる向き）。「捕まえた」の止まり（caughtUntil）は付けない。逃げ終わったあとに向かう先（exit）も、同じ向きの外にして、
+ * 逃げたあとに画面を横切って戻らないようにする。まだ一度も入っていない（頭が外）なら、入ったことにして、そのまま外へ出きる。
+ * 隠れている・触られて止まっている・逃げている途中・もう出ていっている途中（一度入って、頭が外）には、何もしない。
+ */
+export function leaveTraveler(toy: Toy, field: Field, now: number, rand: Rand): void {
+  'worklet';
+  const t = toy.travel;
+  if (!t || !t.visible) return;
+  if (now < toy.caughtUntil || now < toy.startledUntil) return;
+  const head = toy.points[0];
+  if (t.hasBeenInside && isOutside(head, field, 0)) return;
+  const away = awayFromCenter(head, field, rand);
+  toy.vel.x = away.x * MOTION.startleSpeed;
+  toy.vel.y = away.y * MOTION.startleSpeed;
+  toy.startledUntil = now + MOTION.startleMs;
+  t.exit = { x: head.x + away.x * 2000, y: head.y + away.y * 2000 };
+  t.hasBeenInside = true;
+}
+
 // ---------------------------------------------------------------- 猫じゃらし
+
+/**
+ * U2（順番の去る動き。BR3.3）：猫じゃらしを、触られたときと同じ「引っ込む」の局面にする。「捕まえた」の止まり（caughtUntil）は付けない。
+ * もう引っ込んでいる・隠れているときは何もしない。
+ */
+export function leaveTeaser(toy: Toy): void {
+  'worklet';
+  const t = toy.teaser;
+  if (!t) return;
+  if (t.phase !== 'retract' && t.phase !== 'hidden') t.phase = 'retract';
+}
 
 /** 持ち手の位置（画面の下の端の少し外）。 */
 export function teaserAnchor(toy: Toy, field: Field): Vec {
@@ -773,6 +816,17 @@ export function startleMouse(mouse: Mouse, now: number, rand: Rand = Math.random
   const angle = (sign === 1 ? 0 : Math.PI) + between(rand, -0.5, 0.5);
   mouse.vx = Math.cos(angle) * MOTION.mouseEscapeSpeed;
   mouse.vy = Math.sin(angle) * MOTION.mouseEscapeSpeed;
+}
+
+/**
+ * U2（順番の去る動き。BR3.7）：走る・止まる（run・stop）の最中のネズミを、「出ていく」（leave）の様子にする（出ていく時刻が来たときと同じ。近い方の左右の端から出ていく）。
+ * 出ていない（active でない）・すでに出ていく・捕まえた・逃げるの最中には、何もしない。
+ */
+export function leaveMouse(mouse: Mouse, field: Field, rand: Rand): void {
+  'worklet';
+  if (!mouse.active) return;
+  if (mouse.mode !== 'run' && mouse.mode !== 'stop') return;
+  startLeaving(mouse, field, rand);
 }
 
 // ---------------------------------------------------------------- 画面の中か

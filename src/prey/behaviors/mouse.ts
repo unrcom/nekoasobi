@@ -9,6 +9,7 @@ import {
   appearMouse,
   createMouse,
   isMouseOnScreen,
+  leaveMouse,
   MOTION,
   startleMouse,
   stepMouse,
@@ -62,6 +63,13 @@ export const mouseBehavior: BehaviorWithExtras<MouseAgentState> = {
     'worklet';
     if (bodySize !== undefined) state.mouse.size = bodySize;
     startleMouse(state.mouse, now, rand);
+    return null;
+  },
+  // U2（順番の去る動き。BR3.7）：走る・止まるの最中なら「出ていく」の様子にする（出ていく時刻が来たときと同じ）。音の合図は返さない
+  leave(state, field, _now, rand, bodySize) {
+    'worklet';
+    if (bodySize !== undefined) state.mouse.size = bodySize;
+    leaveMouse(state.mouse, field, rand);
     return null;
   },
   isOnScreen(state, field) {

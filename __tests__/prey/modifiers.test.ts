@@ -186,3 +186,72 @@ describe('動きの部品をかぶせる受け口 (BR7.4, BR7.5)', () => {
     expect(ownOf(state).calls).toBe(2);
   });
 });
+
+describe('V4-BR3.4: 去る動き（leave）は、追加の働きとして、かぶせた動きの内側へ通る', () => {
+  /** leave の呼ばれ方を残す、ネズミの動き */
+  function leavingBase() {
+    const calls: unknown[][] = [];
+    const base = {
+      ...mouseBehavior,
+      leave(...args: unknown[]) {
+        'worklet';
+        calls.push(args);
+        return 'bye';
+      },
+    } as unknown as BehaviorWithExtras<MouseAgentState>;
+    return { base, calls };
+  }
+
+  it('V4-BR3.4: a modifier that does not make its own leave passes it to the inside with the inside state, and returns what the inside returned', () => {
+    const { base, calls } = leavingBase();
+    const wrapped = applyModifiers(base as BehaviorWithExtras, [{ id: 'probe', params: {} }], { probe }, 'mouse');
+    const state = wrapped.create({ field: tablet, isTablet: true, scale: 2, now: 0, rand: half }) as ModifiedState;
+    const rand = () => 0.25;
+    expect(wrapped.leave!(state, tablet, 700, rand, 1.5)).toBe('bye');
+    expect(calls).toEqual([[state.inner, tablet, 700, rand, 1.5]]);
+  });
+
+  it('V4-BR3.4: it passes through two modifiers, one after the other, down to the innermost state', () => {
+    const { base, calls } = leavingBase();
+    const wrapped = applyModifiers(base as BehaviorWithExtras, [{ id: 'one', params: {} }, { id: 'two', params: {} }], { one: createProbe('one'), two: createProbe('two') }, 'mouse');
+    const state = wrapped.create({ field: tablet, isTablet: true, scale: 2, now: 0, rand: half }) as ModifiedState;
+    expect(wrapped.leave!(state, tablet, 5, half, 1)).toBe('bye');
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe(innermostState(state));
+    expect(isModifiedState(calls[0][0])).toBe(false);
+  });
+
+  it('V4-BR3.4: leave is not one of the operations of the behavior (it is not counted by the probe), and a modifier that makes its own leave is not overwritten', () => {
+    const { base, calls } = leavingBase();
+    const own: MotionModifier = {
+      id: 'own',
+      requires: [],
+      wrap(inner, params) {
+        const wrapped = createProbe('own').wrap(inner, params);
+        wrapped.leave = (_state: ModifiedState) => {
+          'worklet';
+          return 'mine';
+        };
+        return wrapped;
+      },
+    };
+    const w = applyModifiers(base as BehaviorWithExtras, [{ id: 'own', params: {} }], { own }, 'mouse');
+    const state = w.create({ field: tablet, isTablet: true, scale: 2, now: 0, rand: half }) as ModifiedState;
+    expect(w.leave!(state, tablet, 5, half, 1)).toBe('mine');
+    expect(calls).toHaveLength(0);
+    expect(ownOf(state).calls).toBe(0);
+    // 追加の働きを通したときも、試しの部品の呼び数には入らない
+    const passed = applyModifiers(base as BehaviorWithExtras, [{ id: 'probe', params: {} }], { probe }, 'mouse');
+    const s2 = passed.create({ field: tablet, isTablet: true, scale: 2, now: 0, rand: half }) as ModifiedState;
+    passed.leave!(s2, tablet, 5, half, 1);
+    expect(ownOf(s2).calls).toBe(0);
+  });
+
+  it('V4-BR3.4: an inside with no leave gives a wrapped behavior with no leave (the world skips it and does not fail)', () => {
+    const { leave: _unused, ...bare } = mouseBehavior;
+    const wrapped = applyModifiers(bare as unknown as BehaviorWithExtras, [{ id: 'probe', params: {} }], { probe }, 'mouse');
+    expect('leave' in wrapped).toBe(false);
+    // 持つ内側なら、持つ
+    expect(typeof applyModifiers(mouseBehavior as BehaviorWithExtras, [{ id: 'probe', params: {} }], { probe }, 'mouse').leave).toBe('function');
+  });
+});

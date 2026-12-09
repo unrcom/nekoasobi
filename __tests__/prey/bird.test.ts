@@ -210,3 +210,57 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
     expect(Math.hypot(caught.vx, caught.vy)).toBeCloseTo(900);
   });
 });
+
+describe('V4-BR3.2: 小鳥の位置の動き（birdHop）の去る動き', () => {
+  const centre = { x: 512, y: 384 };
+
+  it('V4-BR3.2: a bird that hops or rests flies away from the centre of the world at the flee speed and flaps, wherever it is (react would not notice a finger so far away)', () => {
+    for (const mode of ['hop', 'rest'] as const) {
+      const state = restingBird({ x: 900, y: 100 });
+      state.mode = mode;
+      expect(bird.react!(restingBird({ x: 900, y: 100 }), centre, tablet, 0, middle)).toBeNull();
+      expect([mode, bird.leave!(state, tablet, 0, middle)]).toEqual([mode, 'flap']);
+      expect(state.mode).toBe('flee');
+      const d = Math.hypot(900 - centre.x, 100 - centre.y);
+      expect(state.vx).toBeCloseTo(((900 - centre.x) / d) * 900, 6);
+      expect(state.vy).toBeCloseTo(((100 - centre.y) / d) * 900, 6);
+      expect(state.dir).toBe(1);
+    }
+  });
+
+  it('V4-BR3.2: a bird just at the centre still flies off (in the walking direction), not with a speed of 0', () => {
+    const state = restingBird(centre, Math.PI);
+    expect(bird.leave!(state, tablet, 0, middle)).toBe('flap');
+    expect(Math.hypot(state.vx, state.vy)).toBeCloseTo(900);
+    expect(state.vx).toBeLessThan(0);
+  });
+
+  it('V4-BR3.2: a bird that is away, caught or flying is not changed and gives no sound', () => {
+    for (const mode of ['away', 'caught', 'flee'] as const) {
+      const state = restingBird({ x: 300, y: 300 });
+      Object.assign(state, { mode, vx: 5, vy: 6, caughtUntil: 99_999 });
+      const before = { ...state };
+      expect([mode, bird.leave!(state, tablet, 0, middle)]).toEqual([mode, null]);
+      expect(state).toEqual(before);
+    }
+  });
+
+  it('V4-BR3.2: a bird that was told to leave goes out of the screen and is done once (no catch is made)', () => {
+    const state = restingBird({ x: 300, y: 300 });
+    bird.leave!(state, tablet, 0, middle);
+    let done = 0;
+    let now = 0;
+    for (let t = 0; t < 5_000 && done === 0; t += STEP_MS) {
+      now += STEP_MS;
+      if (bird.step(state, tablet, now, STEP_MS / 1000, middle).done) done += 1;
+    }
+    expect(done).toBe(1);
+    expect(state.mode).toBe('away');
+  });
+
+  it('V4-BR3.2: the body size handed to leave is kept', () => {
+    const state = restingBird();
+    bird.leave!(state, tablet, 0, middle, 2.2);
+    expect(state.size).toBe(2.2);
+  });
+});

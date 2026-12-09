@@ -136,6 +136,24 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
     expect(kedama.sounds.move.minGapMs).toBeGreaterThanOrEqual(1000);
   });
 
+  it('V4-BR3.4: all seven kinds have a leave (the table the world reads, the motion of each definition, and the motion under the parts), so that the order never stops on a kind with none', () => {
+    expect(PREY_KINDS).toHaveLength(7);
+    const lacking: string[] = [];
+    for (const kind of PREY_KINDS) {
+      if (typeof PREY_BEHAVIORS[kind.id].leave !== 'function') lacking.push(`${kind.id}: PREY_BEHAVIORS`);
+      if (typeof kind.motion.leave !== 'function') lacking.push(`${kind.id}: motion`);
+      if (typeof PREY_BASE_BEHAVIORS[kind.id].leave !== 'function') lacking.push(`${kind.id}: baseMotion`);
+    }
+    expect(lacking).toEqual([]);
+  });
+
+  it('V4-BR3.4: the kinds that carry a part (peek, dash) have a leave of their own made by the part, and the others use the leave of their own motion', () => {
+    for (const kind of PREY_KINDS) {
+      const wrapped = MODIFIER_IDS[kind.id].length > 0;
+      expect([kind.id, kind.motion.leave === kind.baseMotion.leave]).toEqual([kind.id, !wrapped]);
+    }
+  });
+
   it('BR6.2: the name is written in the definition only; the id does not change when the name does', () => {
     const kedama = PREY_KINDS.find((k) => k.id === 'kedama')!;
     const renamed = { ...kedama, name: 'ふわふわ' };

@@ -328,3 +328,92 @@ describe('T-N5: ボールの範囲の外の値は、直して続ける（投げ�
     expect(notes.codes.slice(0, notes.count)).toEqual(expect.arrayContaining([BALL_NOTE_BASE + 2, BALL_NOTE_BASE + 6]));
   });
 });
+
+describe('V4-BR3.7: ボールの去る動き（出ていく時刻が来たときと同じ「出ていく」の局面に入る）', () => {
+  const leave = (s: BallState, now = 1000, bodySize?: number) => ballBehavior.leave!(s, field, now, () => 0.5, bodySize);
+
+  test('V4-BR3.7: a ball that enters or bounces goes into the leave phase at once, with no sound and without waiting for its own leave time', () => {
+    for (const phase of ['enter', 'bounce'] as const) {
+      const s = bouncing(400, 300, 250, 0);
+      s.phase = phase;
+      s.leaveAt = Number.POSITIVE_INFINITY;
+      expect([phase, leave(s)]).toEqual([phase, null]);
+      expect([phase, s.phase]).toEqual([phase, 'leave']);
+    }
+  });
+
+  test('V4-BR3.7: caught, flee, leave and offstage are not changed (a caught ball is not freed, a flying ball keeps flying)', () => {
+    for (const phase of ['caught', 'flee', 'leave', 'offstage'] as const) {
+      const s = bouncing();
+      s.phase = phase;
+      s.caughtUntil = 1500;
+      const before = { ...s, notes: null };
+      expect([phase, leave(s)]).toEqual([phase, null]);
+      expect({ ...s, notes: null }).toEqual(before);
+    }
+  });
+
+  test('V4-BR3.7: the ball in the leave phase does not bounce back at the sides, goes out of the field on the side it was going to, and is done once', () => {
+    const s = bouncing(700, 300, 250, 0);
+    leave(s);
+    let now = 1000;
+    let done = 0;
+    let maxX = 0;
+    for (let i = 0; i < 60 * 20 && done === 0; i += 1) {
+      now += 16;
+      const r = ballBehavior.step(s, field, now, 0.016, () => 0.5, 1);
+      maxX = Math.max(maxX, s.x);
+      if (r.done) done += 1;
+    }
+    expect(done).toBe(1);
+    expect(maxX).toBeGreaterThan(field.width); // 右の端ではね返らず、外へ出た
+    expect(s.phase).toBe('offstage');
+    expect(ballBehavior.isVisible(s)).toBe(false);
+  });
+
+  test('V4-BR3.7: a ball that was told to leave goes out much sooner than its own leave time (10 to 16 s), and a ball that was not goes on bouncing in the same time', () => {
+    const early = bouncing(400, 300, 250, 0);
+    early.leaveAt = 1000 + 12_000;
+    leave(early);
+    const stay = bouncing(400, 300, 250, 0);
+    stay.leaveAt = 1000 + 12_000;
+    let now = 1000;
+    let earlyDone = 0;
+    let stayDone = 0;
+    for (let i = 0; i < 60 * 6; i += 1) {
+      now += 16;
+      if (ballBehavior.step(early, field, now, 0.016, () => 0.5, 1).done) earlyDone += 1;
+      if (ballBehavior.step(stay, field, now, 0.016, () => 0.5, 1).done) stayDone += 1;
+    }
+    expect(earlyDone).toBe(1);
+    expect(stayDone).toBe(0);
+    expect(stay.phase).toBe('bounce');
+  });
+
+  test('V4-BR3.7: a touch while leaving is caught for 0.4 s as before (the leave phase is not a state that cannot be touched)', () => {
+    const s = bouncing();
+    leave(s);
+    ballBehavior.startle(s, { x: 0, y: 0 }, field, 2000, () => 0.5, 1);
+    expect(s.phase).toBe('caught');
+    expect(s.caughtUntil).toBe(2400);
+  });
+
+  test('V4-BR3.7: the body size handed to leave is kept, and a size or a time that is out of range is fixed without throwing (log codes of the ball)', () => {
+    const notes = makeNotes();
+    const s = bouncing();
+    s.notes = notes;
+    leave(s, 1000, 2.5);
+    expect(s.size).toBe(2.5);
+    leave(bouncing(), 1000, -3);
+    const t = bouncing();
+    t.notes = notes;
+    leave(t, 1000, Number.NaN);
+    expect(t.size).toBe(1);
+    expect(notes.codes.slice(0, notes.count)).toContain(BALL_NOTE_BASE + 0);
+    const u = bouncing();
+    u.notes = notes;
+    expect(() => leave(u, Number.NaN)).not.toThrow();
+    expect(u.phase).toBe('bounce'); // 時刻が使えないときは、状態を変えない
+    expect(notes.codes.slice(0, notes.count)).toContain(BALL_NOTE_BASE + 2);
+  });
+});

@@ -4,6 +4,8 @@
  * - stepWorld：全部を 1 フレーム進め、鳴らす音の合図を返す（UI スレッド）。出る時刻は世界が決める（BR1.1〜BR1.7）
  * - touchWorld：触った所の当たりを調べ、「捕まえた」（0.4 秒止まる）・逃げる・波紋を起こす（UI スレッド）
  * - 何も見えない時間が長くても、呼び戻さない（BR1.1）。待っている獲物は、決めた出る時刻まで出さない
+ * - 獲物の順番（U2）：createSequenceWorld（入れ物を作る。JS スレッド）・activateStep（段を始める）・leaveStep（種類を去らせる）・sequenceViewOf（世界の様子）。
+ *   順番の決め（engine/sequence.ts）と組み合わせる毎コマの入口は engine/frame.ts の stepFrame。今の createWorld・stepWorld は、そのまま残す（BR4.4）
  *
  * 獲物ごとの違いは、種類の動きの部品（kinds/index.ts の PREY_BEHAVIORS）に任せる。ここには種類ごとの分岐を書かない。
  * UI スレッドで動かす関数は 'worklet'。worklet は定義した時点で使う関数を取り込むので、使う関数より後ろに置く。
@@ -19,6 +21,7 @@ import {
   type PreySpawnSpec,
   type PreviewSpec,
   type Rand,
+  type SequenceView,
   type SoundCue,
   type TouchArea,
   type TouchResult,
@@ -26,10 +29,12 @@ import {
   type VisibleRect,
   type World,
 } from '../types';
-import { INTERVAL_MAX } from '../../settings/constants';
+import { INTERVAL_MAX, STEP_COUNT_MAX } from '../../settings/constants';
+import type { PlayStep } from '../../settings/types';
 import { createWarned, finiteOr, isUsableSize, show, warnedOf, warnOnce } from './guards';
 import { bindNotes, drainNotes } from './notes';
 import { RIPPLE_LIFE_MS } from './ripple';
+import { createSequenceCursor } from './sequence';
 
 /** 1 フレームで進める時間の上限（秒）。止まっていたあとに大きく飛ばないように */
 const MAX_DT = 0.05;
@@ -180,6 +185,110 @@ export function createWorld({ specs, field, isTablet, now, rand = Math.random, m
     motionVariant: variant,
     warned,
   };
+}
+
+export type CreateSequenceWorldOptions = {
+  /** 写しの段の並び（U1 の PlaySequence.steps）。作るときに写しを取る（BR4.2）。段が 0・並びでないときは、獲物のいない世界（BR1.11） */
+  steps: readonly PlayStep[];
+  field: Field;
+  isTablet: boolean;
+  now: number;
+  rand?: Rand;
+};
+
+/** 種類ごとの入れ物の元：最初の段の 4 つの設定と、並びの中の最大の匹数（5 まで）。匹数が使える段のある種類だけ */
+type PoolPlan = { first: PlayStep; size: number };
+
+/** 段の並びから、種類（世界が知っている種類）ごとの入れ物の元を作る（BR2.1・BR2.2）。5 を超える匹数を見つけたら、最初の 1 つを capped に残す */
+function planPools(steps: readonly PlayStep[]): { pools: Map<string, PoolPlan>; capped: { kindId: string; count: unknown } | null } {
+  const pools = new Map<string, PoolPlan>();
+  const firsts = new Map<string, PlayStep>();
+  let capped: { kindId: string; count: unknown } | null = null;
+  for (const step of steps as readonly unknown[]) {
+    const s = step as Partial<PlayStep> | null;
+    const kindId = s?.kindId;
+    if (typeof kindId !== 'string' || !PREY_KINDS.some((k) => k.id === kindId)) continue;
+    if (!firsts.has(kindId)) firsts.set(kindId, s as PlayStep);
+    const count = s?.count;
+    // 匹数が 1 以上の整数でない段は、使えない段（順番の決めが飛ばす。BR1.12）。入れ物は増やさない
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 1) continue;
+    if (count > STEP_COUNT_MAX && capped === null) capped = { kindId, count };
+    const size = Math.min(count, STEP_COUNT_MAX);
+    const plan = pools.get(kindId);
+    if (plan === undefined) pools.set(kindId, { first: firsts.get(kindId) as PlayStep, size });
+    else if (size > plan.size) plan.size = size;
+  }
+  return { pools, capped };
+}
+
+/**
+ * 順番の世界を作る（U2。JS スレッドで、遊びの画面が出たときの 1 回だけ。BR2.1・BR2.2・BR4.2）。今の createWorld は、そのまま残す（BR4.4）。
+ * 順番にある種類ごとに、獲物の入れ物を、その種類の段の匹数の最大（1〜5。5 を超える値は 5 に収めて警告を世界ごとに 1 回）だけ作る。
+ * 種類ごとの 4 つの設定は、その種類の最初の段から取り、範囲の外の値は今の世界の決まり（fixSpec）で収める。
+ * 入れ物の獲物は、初めは出る予定がなく、出ない（nextAppearAt が空）。段を始めるのは activateStep（毎コマ stepFrame が頼む）。
+ * 順番の状態（位置 0・idle）・世界の様子・写しの段の並び・firstShownAt（空）は、世界の中に持つ（共有の値の閉じ込みにしない。TD3）。
+ * 段が 0 なら、獲物のいない世界（順番の決めは頼みを出さない。BR1.11）
+ */
+export function createSequenceWorld({ steps, field, isTablet, now, rand = Math.random }: CreateSequenceWorldOptions): World {
+  if (!Array.isArray(steps)) {
+    if (steps !== undefined) warnFixed('world', 'steps', steps, '獲物のいない世界');
+  }
+  const copied: PlayStep[] = Array.isArray(steps) ? (steps as readonly unknown[]).map((s) => (typeof s === 'object' && s !== null ? { ...(s as PlayStep) } : (s as PlayStep))) : [];
+  const { pools, capped } = planPools(copied);
+  const warned = createWarned();
+  const agents: Agent[] = [];
+  const pooledKinds: string[] = [];
+  for (const def of PREY_KINDS) {
+    const plan = pools.get(def.id);
+    if (!plan) continue;
+    pooledKinds.push(def.id);
+    // 4 つの設定は最初の段から。匹数は、入れ物の数（最大の匹数）に置きかえて渡す
+    const fixed = fixSpec(def, { ...plan.first, kindId: def.id, count: plan.size });
+    const baseSize = isTablet ? def.size.tablet : def.size.phone;
+    for (let i = 0; i < plan.size; i += 1) {
+      agents.push({
+        id: agents.length,
+        kind: def.id,
+        // 警告の入れ物は、createWorld と同じに、この世界の warned.notes と同じ参照を渡す
+        state: def.motion.create({ field, isTablet, scale: baseSize * fixed.sizeScale, now, rand, notes: warned.notes }),
+        phase: 'waiting',
+        nextAppearAt: null, // 段を始めるまで、出る予定なし（BR2.1）
+        intervalSec: fixed.intervalSec,
+        spreadSec: fixed.spreadSec,
+        baseSize,
+        sizeScale: fixed.sizeScale,
+        speedScale: fixed.speedScale,
+        lastTouchedAt: null,
+        leaveRequested: false,
+      });
+    }
+  }
+  const world: World = {
+    agents,
+    ripples: [],
+    lastNow: now,
+    pointer: null,
+    boredMultiplier: { ...NO_BORED_MULTIPLIER },
+    touchBoostUntil: 0,
+    field,
+    previewMode: false,
+    previewScale: 1,
+    motionVariant: 'full',
+    warned,
+    firstShownAt: null,
+    pooledKinds,
+    sequenceSteps: copied,
+    sequenceCursor: createSequenceCursor(),
+    sequenceView: { firstShownAt: null, outCount: 0, pooledKinds },
+  };
+  if (capped !== null) warnCapped(world, capped.kindId, capped.count);
+  return world;
+}
+
+/** 1 つの段の匹数が 5 を超えたときの警告（世界ごとに 1 回。NFR1.5・NFR5.2）。文には、種類の id・数・原因の名前だけを入れる */
+function warnCapped(world: World, kindId: string, count: unknown): void {
+  'worklet';
+  warnOnce(world, 'capped', () => `[prey] 1 つの段の匹数を ${STEP_COUNT_MAX} に収めた: 種類=${kindId} 受け取った値=${show(count)}`);
 }
 
 /** 世界の動きの表（種類 → 動き）。見本の base は、かぶせる前の動き（BR6.5）。 */
@@ -372,6 +481,8 @@ function stepCore(world: World, givenField: Field, now: number, rand: Rand): Sou
         b.appear(a.state, field, now, rand, bodySize, visible);
         a.phase = 'out';
         a.nextAppearAt = null;
+        // 順番の世界（firstShownAt が null で始まる）だけ、最初の 1 匹が出たコマの時刻を覚える（BR2.6）。省略された世界は書かない
+        if (world.firstShownAt === null) world.firstShownAt = now;
       }
       continue;
     }
@@ -381,8 +492,9 @@ function stepCore(world: World, givenField: Field, now: number, rand: Rand): Sou
     if (result.cue) cues.push({ kind: a.kind, cue: result.cue });
     if (result.done) {
       a.phase = 'waiting';
+      // 去らせる印のある獲物は、戻ってこない（出る予定を付けない。BR2.5）。印がなければ、今のとおり：
       // 見本は、出きったら次のコマでまた出す（BR6.1）。遊びは、間 ± ばらつき（BR1.3）
-      a.nextAppearAt = preview ? now : now + nextWaitMs(a, rand);
+      a.nextAppearAt = a.leaveRequested === true ? null : preview ? now : now + nextWaitMs(a, rand);
     }
   }
   if (world.ripples.length > 0) world.ripples = world.ripples.filter((r) => now - r.start < RIPPLE_LIFE_MS);
@@ -488,4 +600,119 @@ export function pointWorld(world: World, touched: Vec, now: number, field?: Fiel
   enterOperation(world);
   if (world.previewMode !== true) pointCore(world, touched, now, field); // 見本の世界は、指の位置を覚えない（BR6.2）
   leaveOperation(world);
+}
+
+// ---------------------------------------------------------------- 獲物の順番（U2。BR2.3・BR2.4・BR2.7）
+
+/**
+ * 世界が順番の決めに見せる、いまの様子を書く（BR2.7）。最初の 1 匹が出た時刻・出ている獲物の数（捕まって止まっている・逃げている途中も数える）・入れ物のある種類。
+ * 毎コマ作り直さず、世界の中の同じ物を書きかえて返す（NFR1.3）。まだ無い・凍っている物のときだけ、新しく作って置く（TD3。setBoredMultiplier と同じ注意）。
+ * 出ている数を数える 1 回の走査だけを、獲物の並びに対して行う（NFR1.2）
+ */
+export function sequenceViewOf(world: World): SequenceView {
+  'worklet';
+  let view = world.sequenceView;
+  if (view === undefined || Object.isFrozen(view)) {
+    view = { firstShownAt: null, outCount: 0, pooledKinds: world.pooledKinds ?? [] };
+    world.sequenceView = view;
+  }
+  let out = 0;
+  const agents = world.agents;
+  for (let i = 0; i < agents.length; i += 1) {
+    if (agents[i].phase === 'out') out += 1;
+  }
+  const pooled = world.pooledKinds;
+  if (pooled !== undefined) view.pooledKinds = pooled;
+  view.firstShownAt = world.firstShownAt ?? null;
+  view.outCount = out;
+  return view;
+}
+
+/**
+ * 段を始める（BR2.3。順番の決めの activate の頼みを受ける）。その種類の獲物のうち、先頭の「匹数」匹に、出る予定「いま ＋ 間 × 1000 × 乱数」を付け（BR1.3）、
+ * 余りの獲物は予定を空にし、全部の獲物の去らせる印を外し、firstShownAt を空にする。ほかの種類の獲物は触らない。
+ * 匹数は 5 までに収め、収めたときは警告を世界ごとに 1 回（NFR1.5）。入れ物のない種類は、何もせず警告を 1 回（BR2.3）。見本の世界・使えない時刻は、何もしない
+ */
+function activateCore(world: World, step: PlayStep, now: number, rand: Rand): void {
+  'worklet';
+  if (world.previewMode === true) return;
+  if (!isFiniteNumber(now)) {
+    warnInput(world, 'now', now);
+    return;
+  }
+  const kindId = typeof step === 'object' && step !== null ? step.kindId : undefined;
+  let pool = 0;
+  for (const a of world.agents) {
+    if (a.kind === kindId) pool += 1;
+  }
+  if (pool === 0) {
+    warnOnce(world, 'noPool', () => `[prey] 入れ物のない種類の段は始められない: 種類=${previewKindLabel(kindId)}`);
+    return;
+  }
+  const requested = step.count;
+  const count = typeof requested === 'number' && Number.isFinite(requested) ? Math.floor(requested) : 0;
+  if (count > STEP_COUNT_MAX) warnCapped(world, kindId as string, requested);
+  const shown = Math.min(Math.max(count, 0), STEP_COUNT_MAX);
+  let index = 0;
+  for (const a of world.agents) {
+    if (a.kind !== kindId) continue;
+    a.leaveRequested = false;
+    a.nextAppearAt = index < shown ? now + a.intervalSec * 1000 * rand() : null;
+    index += 1;
+  }
+  world.firstShownAt = null;
+}
+
+export function activateStep(world: World, step: PlayStep, now: number, rand: Rand = Math.random): void {
+  'worklet';
+  enterOperation(world);
+  activateCore(world, step, now, rand);
+  leaveOperation(world);
+}
+
+/**
+ * 種類を去らせる（BR2.4。順番の決めの leave の頼みを受ける）。その種類の獲物ごとに：待っている獲物は出る予定を取り消す。
+ * 出ている獲物は去らせる印を付け、その動きに去る動き（leave）があれば呼び、返った音の合図を世界の合図として集める。
+ * 去る動きのない種類は、印だけを付けて、自然に去るのを待つ（飛ばして落ちない。警告は世界ごとに 1 回。BR3.4）。
+ * 広さが使えないときは、去る動きだけを呼ばない（予定の取り消しと印は、広さに関わらず行う）。見本の世界・使えない時刻は、何もしない。
+ */
+function leaveCore(world: World, kindId: string, givenField: Field, now: number, rand: Rand): SoundCue[] {
+  'worklet';
+  const cues: SoundCue[] = [];
+  if (world.previewMode === true) return cues;
+  if (!isFiniteNumber(now)) {
+    warnInput(world, 'now', now);
+    return cues;
+  }
+  const behaviors = behaviorsOf(world);
+  let field: Field | null | undefined;
+  let found = false;
+  for (const a of world.agents) {
+    if (a.kind !== kindId) continue;
+    found = true;
+    if (a.phase === 'waiting') {
+      a.nextAppearAt = null;
+      continue;
+    }
+    a.leaveRequested = true;
+    const b = behaviors[a.kind];
+    if (b.leave === undefined) {
+      warnOnce(world, 'noLeave', () => `[prey] 去る動きのない種類は、印だけを付けた: 種類=${previewKindLabel(kindId)}`);
+      continue;
+    }
+    if (field === undefined) field = usableFieldOf(world, givenField);
+    if (field === null) continue;
+    const cue = b.leave(a.state, field, now, rand, a.baseSize * a.sizeScale);
+    if (cue) cues.push({ kind: a.kind, cue });
+  }
+  if (!found) warnOnce(world, 'noPool', () => `[prey] 入れ物のない種類は、去らせられない: 種類=${previewKindLabel(kindId)}`);
+  return cues;
+}
+
+export function leaveStep(world: World, kindId: string, givenField: Field, now: number, rand: Rand = Math.random): SoundCue[] {
+  'worklet';
+  enterOperation(world);
+  const cues = leaveCore(world, kindId, givenField, now, rand);
+  leaveOperation(world);
+  return cues;
 }

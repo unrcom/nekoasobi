@@ -219,6 +219,17 @@ export const ballBehavior: Behavior<BallState> & { roaming: (s: BallState) => bo
     return null;
   },
 
+  // U2（順番の去る動き。BR3.7）：入る・はずむ（enter・bounce）なら「出ていく」（leave）の局面にする（出ていく時刻が来たときと同じ。左右の端ではね返らなくなる）。
+  // 捕まえた・逃げる・すでに出ていく・画面の外には何もしない。音の合図は返さない
+  leave(state, _field, now, _rand, bodySize) {
+    'worklet';
+    const notes = state.notes;
+    if (!nowOk(notes, BALL_NOTE_BASE, now)) return null;
+    state.size = fixScale(notes, BALL_NOTE_BASE, bodySize === undefined ? state.size : bodySize);
+    if (state.phase === 'enter' || state.phase === 'bounce') state.phase = 'leave';
+    return null;
+  },
+
   isOnScreen(state, field) {
     'worklet';
     return ballOnScreen(state, field);

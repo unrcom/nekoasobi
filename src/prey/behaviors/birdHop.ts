@@ -308,6 +308,15 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
       fleeFrom(state, from, m);
       return 'flap';
     },
+    // U2（順番の去る動き。BR3.2）：跳ねている・止まっている小鳥を「逃げる」の状態にする。向きは、触られた点の代わりに世界の真ん中から離れる向き。
+    // react と違い、指の近さ（noticeRadius）は見ない（どこにいても去る）。捕まえた・逃げている・画面の外には何もしない
+    leave(state, field, _now, _rand, bodySize) {
+      'worklet';
+      if (bodySize !== undefined) state.size = bodySize;
+      if (state.mode !== 'hop' && state.mode !== 'rest') return null;
+      fleeFrom(state, { x: field.width / 2, y: field.height / 2 }, m);
+      return 'flap';
+    },
     isOnScreen(state, field) {
       'worklet';
       return isBirdOnScreen(state, field, m);

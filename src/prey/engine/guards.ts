@@ -42,7 +42,18 @@ export function createNoteSlots(): NoteSlots {
 /** 世界の警告の印と入れ物を作る（D4）。boundTo は null から始める。 */
 export function createWarned(): Warned {
   'worklet';
-  return { background: false, size: false, bored: false, input: false, notes: createNoteSlots(), boundTo: null };
+  return {
+    background: false,
+    size: false,
+    bored: false,
+    input: false,
+    skipped: false,
+    noPool: false,
+    capped: false,
+    noLeave: false,
+    notes: createNoteSlots(),
+    boundTo: null,
+  };
 }
 
 /** 世界の警告の印と入れ物。文字どおりに書いたテストの世界など、持っていない世界は、ここで作る。 */
@@ -56,7 +67,11 @@ export function warnedOf(world: World): Warned {
  * 世界ごと・原因ごとに 1 回だけ、警告を端末のログに出す（SD3。外には送らない）。
  * 文は、印を付けるときだけ作る（make を呼ぶ）。印が付いたあとは、値を文字にする仕事もしない。
  */
-export function warnOnce(world: World, key: 'background' | 'size' | 'bored' | 'input', make: () => string): void {
+export function warnOnce(
+  world: World,
+  key: 'background' | 'size' | 'bored' | 'input' | 'skipped' | 'noPool' | 'capped' | 'noLeave',
+  make: () => string,
+): void {
   'worklet';
   const warned = warnedOf(world);
   if (warned[key]) return;

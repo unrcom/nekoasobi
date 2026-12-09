@@ -13,6 +13,7 @@ import {
   hitRadius as toyHitRadius,
   isToyOnScreen,
   isToyVisible,
+  leaveTraveler,
   poseTeaserStill,
   releaseTraveler,
   setToyBodySize,
@@ -154,6 +155,13 @@ export function strandBehavior(kind: 'string' | 'tail'): BehaviorWithExtras<ToyA
       'worklet';
       syncToySize(state, bodySize);
       startleToy(state.toy, from, field, now);
+      return null;
+    },
+    // U2（順番の去る動き。BR3.7）：触られたときの「跳ねて素早く逃げる」と同じ。向きは世界の真ん中から離れる向き。「捕まえた」の止まりは付けない。音の合図は返さない
+    leave(state, field, now, rand, bodySize) {
+      'worklet';
+      syncToySize(state, bodySize);
+      leaveTraveler(state.toy, field, now, rand);
       return null;
     },
     isOnScreen(state, field) {

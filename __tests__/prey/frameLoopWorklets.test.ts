@@ -16,10 +16,15 @@ import { colorOf, drawWorld, paintGroundAndClip } from '../../src/prey/engine/dr
 import { drawStill } from '../../src/prey/engine/drawStill';
 import { createNoteSlots, createWarned, finiteOr, isUsableSize, pickPalette, show, warnedOf, warnOnce } from '../../src/prey/engine/guards';
 import { bindNotes, drainNotes } from '../../src/prey/engine/notes';
+import * as frame from '../../src/prey/engine/frame';
+import * as sequence from '../../src/prey/engine/sequence';
 import {
+  activateStep,
   enterOperation,
   leaveOperation,
+  leaveStep,
   pointWorld,
+  sequenceViewOf,
   setBoredMultiplier,
   setPreviewScales,
   stepWorld,
@@ -29,12 +34,14 @@ import {
 } from '../../src/prey/engine/world';
 import { PREY_KINDS } from '../../src/prey/kinds';
 import { ballBehavior, ballStillPose } from '../../src/prey/behaviors/ball';
+import { birdHopBehavior } from '../../src/prey/behaviors/birdHop';
+import { BIRD_MOTION } from '../../src/prey/kinds/birdJoint';
 import { dashModifier } from '../../src/prey/behaviors/dash';
 import { peekModifier } from '../../src/prey/behaviors/peek';
 import { kedamaBehavior, kedamaStillPose } from '../../src/prey/behaviors/kedama';
 import * as peekGeometry from '../../src/prey/behaviors/peekGeometry';
 import * as safe from '../../src/prey/behaviors/safe';
-import { releaseTraveler } from '../../src/prey/behaviors/toyMotion';
+import { leaveMouse, leaveTeaser, leaveTraveler, releaseTraveler } from '../../src/prey/behaviors/toyMotion';
 import { previewKindLabel } from '../../src/prey/engine/world';
 import { HAIR_COS, HAIR_SIN } from '../../src/prey/render/kedama';
 
@@ -98,17 +105,36 @@ describe('N-h: T-S5: 新しい操作と守りの小道具は worklet', () => {
     paintGroundAndClip,
     teaserStillPose,
     mouseStillPose,
+    // U2（獲物の順番。NFR8.3）：順番の決めと、世界の新しい操作と、毎コマの組み合わせ
+    decideSequence: sequence.decideSequence,
+    createSequenceCursor: sequence.createSequenceCursor,
+    activateStep,
+    leaveStep,
+    sequenceViewOf,
+    stepFrame: frame.stepFrame,
   };
 
   it.each(Object.keys(added))('N-h: %s は worklet', (name) => {
     expect(isWorklet(added[name])).toBe(true);
   });
 
+  // U2：新しいファイル（engine/sequence.ts・engine/frame.ts）が持ち出す関数は、すべて毎コマ UI スレッドで呼ぶので worklet（あとで足した関数も、自動で入る）
+  it.each([
+    ['engine/sequence.ts', sequence],
+    ['engine/frame.ts', frame],
+  ] as const)('V4-NFR8.3: %s が持ち出す関数は、すべて worklet', (_file, mod) => {
+    const names = Object.entries(mod as Record<string, unknown>).filter(([, v]) => typeof v === 'function');
+    expect(names.length).toBeGreaterThan(0);
+    for (const [name, fn] of names) expect([name, isWorklet(fn as Fn)]).toEqual([name, true]);
+  });
+
   it('N-h: 種類の動きと描き方の操作（appear・step・touchArea など）も worklet', () => {
     for (const kind of PREY_KINDS) {
-      for (const name of ['create', 'appear', 'step', 'startle', 'isOnScreen', 'isVisible', 'touchArea', 'distanceTo', 'hitRadius'] as const) {
-        expect(isWorklet(kind.motion[name] as unknown as Fn)).toBe(true);
+      // leave は U2（獲物の順番）が足した操作。7 種類すべてが持ち、世界が時間切れに UI スレッドで呼ぶ（BR3.4）
+      for (const name of ['create', 'appear', 'step', 'startle', 'leave', 'isOnScreen', 'isVisible', 'touchArea', 'distanceTo', 'hitRadius'] as const) {
+        expect([kind.id, name, isWorklet(kind.motion[name] as unknown as Fn)]).toEqual([kind.id, name, true]);
       }
+      expect([kind.id, 'baseMotion.leave', isWorklet(kind.baseMotion.leave as unknown as Fn)]).toEqual([kind.id, 'baseMotion.leave', true]);
       expect(isWorklet(kind.render as unknown as Fn)).toBe(true);
       expect(isWorklet(kind.stillPose as unknown as Fn)).toBe(true);
     }
@@ -135,6 +161,12 @@ describe('T-N13: U2 の毎コマの関数は worklet（持ち物を数え上げ�
       dashTimeOffset: dashModifier.timeOffset as unknown as Fn,
       releaseTraveler: releaseTraveler as unknown as Fn,
       previewKindLabel: previewKindLabel as unknown as Fn,
+      // U2（獲物の順番）：去る動きの道具（紐・しっぽ・猫じゃらし・ネズミ。BR3.3・BR3.7）
+      leaveTraveler: leaveTraveler as unknown as Fn,
+      leaveTeaser: leaveTeaser as unknown as Fn,
+      leaveMouse: leaveMouse as unknown as Fn,
+      // 関節のある小鳥が中で呼ぶ、位置の動きの去る動き（BR3.2）
+      birdHopLeave: birdHopBehavior(BIRD_MOTION).leave as unknown as Fn,
     };
     for (const [name, fn] of Object.entries(extra)) expect([name, isWorklet(fn)]).toEqual([name, true]);
     for (const behavior of [ballBehavior, kedamaBehavior] as unknown as Record<string, unknown>[]) {
@@ -161,7 +193,7 @@ describe('T-N13: U2 の毎コマの関数は worklet（持ち物を数え上げ�
   it('T-N13: かぶせた動きの各操作（部品の中身）も worklet。部品をかぶせた種類すべてで見る', () => {
     for (const kind of PREY_KINDS) {
       if (kind.modifiers.length === 0) continue;
-      for (const name of ['create', 'appear', 'step', 'startle', 'isOnScreen', 'isVisible', 'touchArea', 'distanceTo', 'hitRadius']) {
+      for (const name of ['create', 'appear', 'step', 'startle', 'leave', 'isOnScreen', 'isVisible', 'touchArea', 'distanceTo', 'hitRadius']) {
         expect([kind.id, name, isWorklet((kind.motion as unknown as Record<string, Fn>)[name])]).toEqual([kind.id, name, true]);
       }
     }

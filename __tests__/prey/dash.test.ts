@@ -285,3 +285,105 @@ describe('BR5.5: けだまの止まるのによい時（roam）', () => {
     expect(stoppedIn).toBe('roam');
   });
 });
+
+describe('V4-BR3.6: 走り出す部品の去る動き（止まっている間は止まりをやめて、中の去る動きに任せる）', () => {
+  /** 中の去る動きの呼ばれ方（受け取った時刻と体の大きさ）を残す、ボールの動き。 */
+  function spyBall(cue: string | null = null) {
+    const calls: { now: number; bodySize: number | undefined }[] = [];
+    const inside = {
+      ...ballBehavior,
+      leave: (_state: unknown, _field: unknown, now: number, _rand: unknown, bodySize?: number) => {
+        calls.push({ now, bodySize });
+        return cue;
+      },
+    };
+    const m = wrapped(inside as never, [DASH_USE(BALL_NOTE_BASE)], 'ball');
+    const s = m.create(ctxOf()) as ModifiedState;
+    return { m, s, own: s.own as DashState, calls };
+  }
+
+  test('V4-BR3.6: while stopped, the stop is ended, the time of the stop is added to pausedMs, and the inside leave gets the time of the inside clock (now − pausedMs)', () => {
+    const { m, s, own, calls } = spyBall('tick');
+    Object.assign(own, { phase: 'stop', phaseStartedAt: 1000, stopUntil: 5000, pausedMs: 300, nextStopAt: 9000 });
+    expect(m.leave!(s, FIELD, 2500, seeded(1), 1.5)).toBe('tick');
+    expect(own.phase).toBe('normal');
+    expect(own.phaseStartedAt).toBeNull();
+    expect(own.stopUntil).toBeNull();
+    expect(own.pausedMs).toBe(300 + 1500);
+    expect(own.nextStopAt).toBeNull();
+    expect(calls).toEqual([{ now: 2500 - 1800, bodySize: 1.5 }]);
+  });
+
+  test('V4-BR3.6: while running (dash), the run goes on: the phase and its start time stay, and the inside leave is called with the inside clock', () => {
+    const { m, s, own, calls } = spyBall();
+    Object.assign(own, { phase: 'dash', phaseStartedAt: 1000, pausedMs: 200 });
+    m.leave!(s, FIELD, 1500, seeded(1), 1);
+    expect(own.phase).toBe('dash');
+    expect(own.phaseStartedAt).toBe(1000);
+    expect(own.pausedMs).toBe(200);
+    expect(calls).toEqual([{ now: 1300, bodySize: 1 }]);
+  });
+
+  test('V4-BR3.6: in the normal phase it only clears the next stop time, and passes the leave inside', () => {
+    const { m, s, own, calls } = spyBall();
+    own.nextStopAt = 7000;
+    m.leave!(s, FIELD, 1500, seeded(1), 1);
+    expect(own.phase).toBe('normal');
+    expect(own.nextStopAt).toBeNull();
+    expect(own.pausedMs).toBe(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('V4-BR3.6: a time that is not a number changes nothing and the inside is not called (the log of the number is made once)', () => {
+    const notes = makeNotes();
+    const { m, s, own, calls } = spyBall();
+    own.notes = notes;
+    Object.assign(own, { phase: 'stop', phaseStartedAt: 1000, stopUntil: 5000 });
+    const before = JSON.stringify(own);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) expect(m.leave!(s, FIELD, bad, seeded(1), 1)).toBeNull();
+    expect(calls).toHaveLength(0);
+    expect(JSON.stringify({ ...own, notes: null })).toBe(JSON.stringify({ ...JSON.parse(before), notes: null }));
+    expect(notes.codes[0]).toBe(BALL_NOTE_BASE + 2);
+  });
+
+  test('V4-BR3.4: an inside with no leave is not a failure: the stop is ended and the answer is null', () => {
+    const bare = wrapped({ ...ballBehavior, leave: undefined } as never, [DASH_USE(BALL_NOTE_BASE)], 'ball');
+    const s = bare.create(ctxOf()) as ModifiedState;
+    const own = s.own as DashState;
+    Object.assign(own, { phase: 'stop', phaseStartedAt: 1000, stopUntil: 5000 });
+    expect(bare.leave!(s, FIELD, 2000, seeded(1), 1)).toBeNull();
+    expect(own.phase).toBe('normal');
+    expect(own.pausedMs).toBe(1000);
+  });
+
+  test('V4-BR3.6: a ball that was stopped when asked to leave goes out and finishes, and is not stopped again on the way (with the chance of stopping 1)', () => {
+    const { m, s, own, inner } = dashingBall({ prob: 1, firstWaitSec: [0, 0], nextWaitSec: [0, 0] });
+    own.wasRoaming = true;
+    Object.assign(own, { phase: 'stop', phaseStartedAt: 0, stopUntil: 60_000, nextStopAt: 0 });
+    m.leave!(s, FIELD, 1000, seeded(1), 1);
+    expect(inner.phase).toBe('leave');
+    let now = 1000;
+    let done = 0;
+    let stoppedAgain = false;
+    for (let i = 0; i < 60 * 30 && done === 0; i += 1) {
+      now += STEP_MS;
+      if (m.step(s, FIELD, now, DT, seeded(i + 1), 1, FULL).done) done += 1;
+      if (own.phase === 'stop') stoppedAgain = true;
+    }
+    expect(done).toBe(1);
+    expect(stoppedAgain).toBe(false);
+  });
+
+  test('V4-BR3.6: the kedama (peek inside, dash outside) that is stopped is asked to leave: the stop ends and the kedama goes into its leave phase through the peek', () => {
+    const m = wrapped(kedamaBehavior, [{ id: 'peek', params: { hideProb: 0.6, hideSec: [1, 2.5], staySec: [0.8, 2], peeks: [1, 3], comeOutProb: 0.35, noteBase: KEDAMA_NOTE_BASE } }, DASH_USE(KEDAMA_NOTE_BASE)], 'kedama');
+    const s = m.create(ctxOf()) as ModifiedState;
+    const own = s.own as DashState;
+    const kedama = ((s.inner as ModifiedState).inner as KedamaState);
+    Object.assign(kedama, { phase: 'roam', center: { x: 400, y: 500 } });
+    Object.assign(own, { phase: 'stop', phaseStartedAt: 100, stopUntil: 9000 });
+    m.leave!(s, FIELD, 600, seeded(1), 1);
+    expect(own.phase).toBe('normal');
+    expect(own.pausedMs).toBe(500);
+    expect(kedama.phase).toBe('leave');
+  });
+});

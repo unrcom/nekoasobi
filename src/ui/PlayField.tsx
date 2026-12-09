@@ -17,13 +17,15 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import type { Point, StrokeEnd } from '../domain/alphaGesture';
 import type { Background } from '../settings';
+import type { PlaySequence } from '../settings/types';
 import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
 import { drawWorld } from '../prey/engine/drawWorld';
-import { createWorld, pointWorld, setBoredMultiplier, stepWorld, touchWorld } from '../prey/engine/world';
+import { currentStepCount, stepFrame } from '../prey/engine/frame';
+import { createSequenceWorld, createWorld, pointWorld, setBoredMultiplier, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
 import type { Field, PreySpawnSpec, SoundCue, TouchResult, World } from '../prey/types';
-import { MEASURE_CONDITION, measureLine, measureSpecs } from '../prey/measureCondition';
+import { MEASURE_CONDITION, measureEntranceOf, measureLine } from '../prey/measureCondition';
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
 import { useToySounds } from './useToySounds';
@@ -33,9 +35,17 @@ type Props = {
   soundOn: boolean;
   /**
    * 遊びを始めたときに世界へ渡す、獲物の出し方の並び（`toPlayInput` の並び。FR4.2・FR5.1）。**世界は、画面が出たときの 1 回だけ作る**
-   * （PD2。あとで値が変わっても作り直さない・渡す側は、始めたときの値を渡し続ける）
+   * （PD2。あとで値が変わっても作り直さない・渡す側は、始めたときの値を渡し続ける）。
+   * 古い入口（U2 では残す。U4 が `sequence` に替えて消す。BR4.4）。`sequence` と両方渡されたら、`sequence` を使い、これは読まない（BR4.1）。
+   * どちらも渡されないときは、獲物のいない世界（落ちない）
    */
-  preyItems: readonly PreySpawnSpec[];
+  preyItems?: readonly PreySpawnSpec[];
+  /**
+   * 獲物の順番の入口（U2。U1 の `PlaySequence`。遊びを始めた時の写し）。渡されたら、画面が出たときの 1 回だけ順番の世界を作り（BR4.2）、
+   * 毎コマ stepFrame（順番の決め → 頼みを世界へ → 世界を進める）を動かす。段が 0 なら獲物のいない世界。
+   * あとで値が変わっても、作り直さない
+   */
+  sequence?: PlaySequence;
   onStrokeEnd: (stroke: StrokeEnd) => void;
   onActiveCountChange?: (count: number) => void;
   /** ヒット（当たり範囲内への1タッチ）があったとき、当たった種類（複数可）を渡す（FR5.2・FR5.3）。 */
@@ -80,6 +90,7 @@ export const PlayField = React.memo(function PlayField({
   background,
   soundOn,
   preyItems,
+  sequence,
   onStrokeEnd,
   onActiveCountChange,
   onHit,
@@ -109,18 +120,36 @@ export const PlayField = React.memo(function PlayField({
   // 獲物の世界は、遊び画面を開いたときの 1 回だけ作る（PD2。画面の大きさ・出し方は、作った時点のもの）。
   // 滑らかさの測り（B4。NFR2.5・U2-LD6）：確かめ用の表示がオンで、測りの条件が入っているときだけ、その条件を渡す。ふだんは null で、設定のとおり。
   // 測りの条件の文は、画面に出す（Release ではログの行が見えない）。showDebug は、この世界を作るときの値だけを使う
+  // 入口の選び方（U2。BR4.1）：測りの条件が段の並びを持つ → その順番／測りの条件が出し方だけ → その出し方（古い入口）／
+  // 条件がなくて `sequence` が渡された → 順番（`preyItems` は読まない）／`preyItems` だけ → 今のとおり／どちらもない → 獲物のいない世界
+  const measureAtStart = useRef(showDebug && MEASURE_CONDITION !== null ? measureEntranceOf(MEASURE_CONDITION) : null);
+  const measure = measureAtStart.current;
+  const sequenceAtStart = useRef<PlaySequence | null>(measure !== null ? measure.sequence : (sequence ?? null));
   const preyItemsAtStart = useRef(preyItems);
   const sizeAtStart = useRef({ width, height, isTablet });
-  const measureSpecsAtStart = useRef<PreySpawnSpec[] | null>(showDebug && MEASURE_CONDITION !== null ? measureSpecs(MEASURE_CONDITION) : null);
-  const preyTotal = (measureSpecsAtStart.current ?? preyItemsAtStart.current).reduce((sum, item) => sum + item.count, 0);
+  const measureSpecsAtStart = useRef<PreySpawnSpec[] | null>(measure !== null ? measure.specs : null);
+  const preyTotal = (measureSpecsAtStart.current ?? preyItemsAtStart.current ?? []).reduce((sum, item) => sum + item.count, 0);
   const worldMade = useRef(false);
   useEffect(() => {
     if (worldMade.current) return; // 1 回だけ（`world` の入れ物が作り直されても、世界は作り直さない）
     worldMade.current = true;
     const { width: w, height: h, isTablet: tablet } = sizeAtStart.current;
-    const specs = measureSpecsAtStart.current ?? preyItemsAtStart.current;
+    const steps = sequenceAtStart.current;
+    if (steps !== null) {
+      world.value = createSequenceWorld({ steps: steps.steps, field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
+      return;
+    }
+    const specs = measureSpecsAtStart.current ?? preyItemsAtStart.current ?? [];
     world.value = createWorld({ specs: [...specs], field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
   }, [world]);
+
+  // 測りの画面の「○匹」：順番のときは、いまの段の匹数。段が変わったときだけ JS へ知らせる（毎コマは送らない。NFR3.1）。
+  // JS 側は、入れ物（ref）に書くだけで、画面は描き直さない。測りの画面が、1 秒ごとの文を作るときに読む
+  const stepCountRef = useRef(0);
+  const sentStepCount = useSharedValue(0);
+  const setStepCount = useCallback((count: number) => {
+    stepCountRef.current = count;
+  }, []);
 
   // ネコが「映っている」だけの継続時間（FR6.1・FR6.2）。catVisibleOnly が渡されない
   // （undefined＝「見ているか」が分からない端末）間は、常に倍率なしのまま（FR6.2）
@@ -162,9 +191,15 @@ export const PlayField = React.memo(function PlayField({
     // ネコが「映っている」だけの継続時間に応じて、速さ・動く幅の倍率を更新する（FR6.1・FR6.2）
     const bored = boredMultiplierOf(boredomState.value, now, boredSecondsValue.value, catLookCapableValue.value);
     setBoredMultiplier(w, bored.speed, bored.size); // 世界の持ち物を直接書かず、操作で書く（下限 1 の守り。SD6）
-    const cues = stepWorld(w, field.value, now);
+    // 順番を持つ世界は、順番の決め → 頼み → 世界を進める。持たない世界（今の入口）は、stepWorld と同じに動く（frame.ts）
+    const cues = stepFrame(w, field.value, now);
     picture.value = drawWorld(w, backgroundValue.value, now, field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);
+    const stepCount = currentStepCount(w);
+    if (stepCount !== sentStepCount.value) {
+      sentStepCount.value = stepCount;
+      scheduleOnRN(setStepCount, stepCount);
+    }
   });
 
   function handleTouchDown(p: Point) {
@@ -213,10 +248,10 @@ export const PlayField = React.memo(function PlayField({
           <Picture picture={picture} />
         </Canvas>
       </View>
-      {showDebug ? <FpsMeter preyCount={preyTotal} /> : null}
-      {measureSpecsAtStart.current !== null ? (
+      {showDebug ? <FpsMeter preyCount={preyTotal} preyCountRef={sequenceAtStart.current !== null ? stepCountRef : undefined} /> : null}
+      {measure !== null ? (
         <View pointerEvents="none" style={styles.measure} testID="play-measure-line">
-          <Text style={styles.measureText}>{measureLine(measureSpecsAtStart.current)}</Text>
+          <Text style={styles.measureText}>{measure.sequence !== null ? measureLine(measure.sequence) : measureLine(measure.specs)}</Text>
         </View>
       ) : null}
     </TouchSurface>

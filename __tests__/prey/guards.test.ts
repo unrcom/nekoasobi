@@ -1,6 +1,7 @@
 import { innermostState } from '../../src/prey/behaviors/modifiers';
 import { drawStill } from '../../src/prey/engine/drawStill';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
+import { createWarned, warnedOf, warnOnce } from '../../src/prey/engine/guards';
 import { createWorld, pointWorld, setBoredMultiplier, setPreviewScales, stepWorld, touchWorld, visibleRectOf } from '../../src/prey/engine/world';
 import { PREY_KIND_IDS, PREY_RENDERERS } from '../../src/prey/kinds';
 import type { PreySpawnSpec, World } from '../../src/prey/types';
@@ -174,5 +175,60 @@ describe('ふぞろいな値 (T-S6, SD2・SD7)', () => {
     pointWorld(w, { x: bad as number, y: 1 }, 100, tablet);
     pointWorld(w, { x: 1, y: 1 }, bad as never, tablet);
     expect(snapshot()).toBe(before);
+  });
+});
+
+// U2（獲物の順番）が足した警告の印：省略できる形で、文字どおりに書いた世界（印を持たない）でも落ちない（NFR5.2）
+describe('V4-NFR5.2: 新しい警告の印は、印を持たない世界でも落ちない', () => {
+  const NEW_CAUSES = ['skipped', 'noPool', 'capped', 'noLeave'] as const;
+
+  /** 文字どおりに書いた世界（U2 より前の試験と同じ形。新しい印も、warned もない） */
+  const literalWorld = (): World => ({
+    agents: [],
+    ripples: [],
+    lastNow: 0,
+    pointer: null,
+    boredMultiplier: { speed: 1, size: 1 },
+    touchBoostUntil: 0,
+  });
+
+  it('V4-NFR5.2: createWarned makes every new mark false, and the old marks are still there', () => {
+    const warned = createWarned();
+    for (const cause of NEW_CAUSES) expect(warned[cause]).toBe(false);
+    expect([warned.background, warned.size, warned.bored, warned.input]).toEqual([false, false, false, false]);
+    expect(warned.boundTo).toBeNull();
+  });
+
+  it.each(NEW_CAUSES)('V4-NFR5.2: the cause %s warns once per world, and makes its own text only the first time', (cause) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const make = jest.fn(() => `[prey] ${cause}`);
+    const w = { ...literalWorld(), warned: createWarned() };
+    for (let i = 0; i < 50; i += 1) warnOnce(w, cause, make);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(make).toHaveBeenCalledTimes(1);
+    expect(w.warned[cause]).toBe(true);
+    // 別の原因は、別に 1 回
+    const other = NEW_CAUSES.find((c) => c !== cause)!;
+    warnOnce(w, other, () => '[prey] other');
+    expect(warn).toHaveBeenCalledTimes(2);
+    // 別の世界は、もう 1 回
+    warnOnce({ ...literalWorld(), warned: createWarned() }, cause, make);
+    expect(warn).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(NEW_CAUSES)('V4-NFR5.2: a world with no warned at all, and a world whose warned has no new marks, warn once for %s and do not throw', (cause) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const bare = literalWorld();
+    expect(() => warnOnce(bare, cause, () => '[prey] bare')).not.toThrow();
+    warnOnce(bare, cause, () => '[prey] bare');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warnedOf(bare)[cause]).toBe(true);
+
+    const { skipped, noPool, capped, noLeave, ...oldMarks } = createWarned();
+    void [skipped, noPool, capped, noLeave];
+    const old: World = { ...literalWorld(), warned: oldMarks };
+    expect(() => warnOnce(old, cause, () => '[prey] old')).not.toThrow();
+    warnOnce(old, cause, () => '[prey] old');
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 });

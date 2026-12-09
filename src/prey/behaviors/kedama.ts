@@ -442,6 +442,20 @@ export const kedamaBehavior: Behavior<KedamaState> & {
     return null;
   },
 
+  // U2（順番の去る動き。BR3.7）：入る・動き回る（enter・roam）なら「出ていく」（leave）の局面にして、出ていく行き先を決める（出ていく時刻が来たときと同じ）。
+  // 捕まえた・逃げる・すでに出ていく・置かれている・画面の外には何もしない。音の合図は返さない
+  leave(state, field, now, _rand, bodySize) {
+    'worklet';
+    const notes = state.notes;
+    if (!nowOk(notes, KEDAMA_NOTE_BASE, now) || !fieldOk(notes, KEDAMA_NOTE_BASE, field)) return null;
+    state.size = fixScale(notes, KEDAMA_NOTE_BASE, bodySize === undefined ? state.size : bodySize);
+    if (state.phase === 'enter' || state.phase === 'roam') {
+      state.phase = 'leave';
+      setLeaveTarget(state, field);
+    }
+    return null;
+  },
+
   isOnScreen(state, field) {
     'worklet';
     return kedamaOnScreen(state, field);

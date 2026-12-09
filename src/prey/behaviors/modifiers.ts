@@ -22,7 +22,10 @@ import type {
   Vec,
 } from '../types';
 
-/** 動きの約束そのものの操作の名前。これ以外の名前の働きが、「追加の働き」 */
+/**
+ * 動きの約束そのものの操作の名前。これ以外の名前の働きが、「追加の働き」。
+ * leave（順番の「去る動き」。BR3.4）は、ここに入れない：追加の働きとして、部品が作りかえない限り、内側へそのまま通す（peek・dash は自分で作りかえる）
+ */
 const STANDARD_OPERATIONS: ReadonlySet<string> = new Set([
   'create',
   'appear',

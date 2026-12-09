@@ -6,6 +6,7 @@
 #
 # - `device` に `--probe` を付けたときだけ、向きの診断が入る（`EXPO_PUBLIC_ORIENTATION_PROBE=1`）。ホームの隅の版の文字に「診断」と付く。
 # - `archive` と、`--probe` なしの `device` は、作る前に `scripts/check-no-probe.mjs` を必ず通す。診断が立っていたら、ここで止まる。
+# - 滑らかさの測りの条件（`src/prey/measureCondition.ts` の `MEASURE_CONDITION`）を入れた測りのビルドは、`device --probe` で作る。上の 2 つ（配る物）は、`scripts/check-no-measure.mjs` も通し、条件が入っていたら止まる。
 # - `device` は、環境変数 DEVICE_ID（devicectl の ID）と DEVICE_UDID が要る（秘密ではない）。
 # - 接続先は `.env.prod.local`（本物）から読む。値は画面に出さない。
 # - DRY_RUN=1 のときは、打つ命令を出すだけで、何も作らない・消さない（確かめ用）。
@@ -54,6 +55,8 @@ if [ "$probe" = "1" ]; then
 else
   # 診断が立っていたら、ここで止まる（黙って外さない。`.env.prod.local` を読んだあとなので、そこに書いてあっても見つかる）
   node scripts/check-no-probe.mjs "$here"
+  # 滑らかさの測りの条件（src/prey/measureCondition.ts）が入っていたら、ここで止まる（測りのビルドは `device --probe` で作る）
+  node scripts/check-no-measure.mjs "$here"
 fi
 
 if [ "$mode" = "device" ] && { [ -z "${DEVICE_ID:-}" ] || [ -z "${DEVICE_UDID:-}" ]; }; then

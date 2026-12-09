@@ -9,6 +9,8 @@
  */
 import type { SkCanvas, SkPaint } from '@shopify/react-native-skia';
 import type { AudioSource } from 'expo-audio';
+// U1 の写しの 1 段の型。実行のときには読まない（import type だけ。NFR8.4）
+import type { PlayStep } from '../settings/types';
 
 export type Vec = { x: number; y: number };
 export type Field = { width: number; height: number };
@@ -62,6 +64,14 @@ export type Warned = {
   size: boolean;
   bored: boolean;
   input: boolean;
+  /**
+   * U2（獲物の順番）が足した警告の印。どれも省略できる形にして、文字どおりに書いた今の試験の世界（印を持たない）を壊さない（NFR5.2）。
+   * skipped＝使えない段を飛ばした（BR1.12）／noPool＝入れ物のない種類を頼まれた（BR2.3）／capped＝匹数を 5 に収めた（NFR1.5）／noLeave＝去る動きのない種類（BR3.4）
+   */
+  skipped?: boolean;
+  noPool?: boolean;
+  capped?: boolean;
+  noLeave?: boolean;
   notes: NoteSlots;
   boundTo: NoteSlots | null;
 };
@@ -93,6 +103,12 @@ export type Behavior<S> = {
   step(state: S, field: Field, now: number, dt: number, rand: Rand, bodySize?: number, visible?: VisibleRect, timeScale?: number): StepResult;
   /** 当たり範囲の中に触れられた（「捕まえた」で止まってから逃げる） */
   startle(state: S, from: Vec, field: Field, now: number, rand: Rand, bodySize?: number): string | null;
+  /**
+   * U2：順番の時間切れで、世界から「去れ」と頼まれた（BR3.4。出ている獲物にだけ呼ぶ）。その種類にすでにある「出ていく」「逃げる」の動きに入り、
+   * 音の合図（なければ null）を返す。なくてもよい（世界は、持たない動きを飛ばして落ちない）。7 種類はすべて持つ（BR3.4。試験で守る）。
+   * 部品（peek・dash）は、自分の状態を持つので、これを自分で作りかえる。それ以外の部品は、内側へそのまま通す（modifiers.ts の追加の働き）
+   */
+  leave?(state: S, field: Field, now: number, rand: Rand, bodySize?: number): string | null;
   /** 当たっていない所に触れられた（近くの指に気づいて逃げる獲物のため。なくてもよい） */
   react?(state: S, from: Vec, field: Field, now: number, rand: Rand, bodySize?: number): string | null;
   /** 体のどこかが画面の中に見えているか */
@@ -234,6 +250,11 @@ export type Agent = {
   speedScale: number;
   /** 当たったいちばん新しい時刻。まだ触られていないとき null（N6） */
   lastTouchedAt: number | null;
+  /**
+   * U2：順番の時間切れで「去らせる」と頼まれた印（BR2.4・BR2.5）。省略されたら false。出きったとき、印があれば出る予定を付けずに待ちに戻す。
+   * 次に段を始めるとき（activateStep）に外す
+   */
+  leaveRequested?: boolean;
 };
 
 /** 種類ごとの出し方（FR5.1〜FR5.6）。世界を作るときに渡す。範囲の外の値は、世界が収める（BR2.1〜BR2.5） */
@@ -292,7 +313,35 @@ export type World = {
    * （省略された世界は、最初に使うときに作る）
    */
   warned?: Warned;
+  /**
+   * U2：いまの段で、最初の 1 匹が出たコマの時刻（BR2.6）。空（null）は「まだ出ていない」。順番の世界（createSequenceWorld）だけが null で始め、
+   * 段を始めるたびに null に戻す。省略（undefined）された世界（今の出し方・見本・文字どおりに書いた試験の世界）では、書かない・使わない
+   */
+  firstShownAt?: number | null;
+  /** U2：獲物の入れ物を作った種類の id の並び（BR2.1・BR2.7）。作るときに 1 回だけ決める。順番の世界だけが持つ */
+  pooledKinds?: readonly string[];
+  /** U2：写しの段の並び（作るときの写し。BR4.2）。世界の中に持つ（共有の値の閉じ込みに置かない。TD3）。順番の世界だけが持つ */
+  sequenceSteps?: readonly PlayStep[];
+  /** U2：順番の状態（BR1.2）。stepFrame が、順番の決めの答えで置き換える（その場では書きかえない。TD3）。順番の世界だけが持つ */
+  sequenceCursor?: SequenceCursor;
+  /** U2：世界が順番の決めに見せる様子（BR2.7）。毎コマ、同じ物を書きかえて渡す（毎コマ作り直さない。NFR1.3）。順番の世界だけが持つ */
+  sequenceView?: SequenceView;
 };
+
+/** 順番の状態の局面（entities.md の SequenceCursor）。idle＝まだ段を始めていない／starting＝最初の 1 匹を待つ／counting＝見せる時間を数える／draining＝去るのを待つ */
+export type SequencePhase = 'idle' | 'starting' | 'counting' | 'draining';
+
+/** 順番の「いま」（遊び 1 回に 1 つ。保存しない）。順番の決め（decideSequence）が、新しい物で置き換える。deadlineAt は counting のときだけ数 */
+export type SequenceCursor = { position: number; phase: SequencePhase; deadlineAt: number | null };
+
+/** 世界が順番の決めに見せる、いまの様子（BR2.7）。firstShownAt は空なら「まだ出ていない」 */
+export type SequenceView = { firstShownAt: number | null; outCount: number; pooledKinds: readonly string[] };
+
+/** 順番の決めが世界へ出す頼み（BR1.3・BR1.6）。activate＝その段を始める／leave＝その種類を去らせる。頼みなしは null */
+export type SequenceRequest = { type: 'activate'; step: PlayStep } | { type: 'leave'; kindId: string };
+
+/** 順番の決めの答え：新しい状態（変わらないときは渡された物と同じ物）・頼み（なければ null）・飛ばした段の数（BR1.12。警告は呼ぶ側が出す） */
+export type SequenceDecision = { state: SequenceCursor; request: SequenceRequest | null; skipped: number };
 
 /** 速さ・動く幅の倍率（FR6.1）。倍率なしのときは speed=1, size=1。 */
 export type BoredMultiplier = { speed: number; size: number };

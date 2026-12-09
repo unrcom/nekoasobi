@@ -10,6 +10,7 @@ import {
   hitRadius as toyHitRadius,
   isToyOnScreen,
   isToyVisible,
+  leaveTeaser,
   startle as startleToy,
 } from './toyMotion';
 
@@ -30,6 +31,13 @@ export const teaserBehavior: Behavior<ToyAgentState> = {
     'worklet';
     syncToySize(state, bodySize);
     startleToy(state.toy, from, field, now);
+    return null;
+  },
+  // U2（順番の去る動き。BR3.3）：触られたときの「引っ込む」と同じ局面にする。捕まえた止まりは付けず、音の合図は返さない
+  leave(state, _field, _now, _rand, bodySize) {
+    'worklet';
+    syncToySize(state, bodySize);
+    leaveTeaser(state.toy);
     return null;
   },
   isOnScreen(state, field) {

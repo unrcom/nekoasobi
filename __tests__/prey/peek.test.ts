@@ -385,3 +385,139 @@ describe('T-N5: 顔を出す部品の範囲の外の値（見えている広さ�
     expect(own.phase).toBe(phase);
   });
 });
+
+describe('V4-BR3.5: 去らせる印（leave）のあとは、顔を出さずに去る（局面ごと）', () => {
+  const ask = (r: { m: ReturnType<typeof kedama>; s: ModifiedState }, now = 1000, rand = seeded(1)) => r.m.leave!(r.s, FIELD, now, rand, 1);
+
+  /** 顔を出している途中（peeking・slideIn・slideOut）の形にする。 */
+  function showing(phase: 'peeking' | 'slideIn' | 'slideOut', extra: Record<string, unknown> = {}) {
+    const r = hide({ comeOutProb: 1, ...extra }, seq(0.1, 0.5, 0));
+    r.own.phase = phase;
+    r.own.depth = phase === 'slideIn' ? 10 : 40;
+    r.own.peeksLeft = 2;
+    r.own.phaseUntil = 1000;
+    return r;
+  }
+
+  test('V4-BR3.5: in the original motion (off) it marks the prey and calls the leave of the inside; the inside kedama goes into its leave phase', () => {
+    const { m, s, own, k } = leavingKedama();
+    k.phase = 'roam';
+    expect(own.leaving).toBe(false);
+    expect(m.leave!(s, FIELD, 1000, seeded(1), 1)).toBeNull();
+    expect(own.leaving).toBe(true);
+    expect(own.phase).toBe('off');
+    expect(k.phase).toBe('leave');
+  });
+
+  test('V4-BR3.5: the cue of the inside leave is returned in the original motion, and only there', () => {
+    const talking = wrapped({ ...kedamaBehavior, leave: () => 'tick' } as never, [PEEK_USE(KEDAMA_NOTE_BASE)], 'kedama');
+    const s = talking.create(ctxOf()) as ModifiedState;
+    expect(talking.leave!(s, FIELD, 1000, seeded(1), 1)).toBe('tick');
+    (s.own as PeekState).phase = 'peeking';
+    expect(talking.leave!(s, FIELD, 1000, seeded(1), 1)).toBeNull();
+  });
+
+  test('V4-BR3.5: when the original motion finishes after the mark, it does not hide (the same random numbers make it hide without the mark), and no random number is used for it', () => {
+    const marked = leavingKedama();
+    ask(marked);
+    let used = 0;
+    const counting = () => {
+      used += 1;
+      return 0.1;
+    };
+    const res = marked.m.step(marked.s, FIELD, 1000, DT, counting, 1, FULL);
+    expect(res.done).toBe(true);
+    expect(marked.own.phase).toBe('off');
+    expect(marked.own.used).toBe(false);
+    expect(used).toBe(0);
+    // 比べる：印のない同じ形は、同じ乱数で隠れる
+    const plain = leavingKedama();
+    expect(plain.m.step(plain.s, FIELD, 1000, DT, seq(0.1, 0.5, 0.5), 1, FULL).done).toBe(false);
+    expect(plain.own.phase).toBe('hidden');
+  });
+
+  test('V4-BR3.5: hidden: it only gets the mark, and finishes (done once) in the next frame, with the body outside the edge', () => {
+    const r = hide();
+    expect(r.own.phase).toBe('hidden');
+    expect(ask(r)).toBeNull();
+    expect(r.own.leaving).toBe(true);
+    expect(r.own.phase).toBe('hidden'); // その場では動かない
+    const res = r.m.step(r.s, FIELD, 1016, DT, seq(0.9), 1, FULL);
+    expect(res).toEqual({ cue: null, done: true });
+    expect(r.own.phase).toBe('exited');
+    expect(r.k.center.x + 40).toBeLessThanOrEqual(-20 + 1e-6);
+    // 比べる：印がなければ、隠れる長さがたつまで、done は返らない
+    const plain = hide();
+    expect(plain.m.step(plain.s, FIELD, 1016, DT, seq(0.9), 1, FULL).done).toBe(false);
+  });
+
+  test('V4-BR3.5: slideIn and peeking: it draws back (slideOut), the rest of the peeks is 0, and it finishes without coming out, even with the chance of coming out of 1', () => {
+    for (const phase of ['slideIn', 'peeking'] as const) {
+      const r = showing(phase);
+      expect([phase, ask(r)]).toEqual([phase, null]);
+      expect(r.own.phase).toBe('slideOut');
+      expect(r.own.peeksLeft).toBe(0);
+      expect(r.own.leaving).toBe(true);
+      const d = drive(r.m, r.s, 3, 1000, seq(0, 0));
+      expect([phase, d.done]).toEqual([phase, 1]);
+      expect(d.phases).not.toContain('hidden');
+      expect(d.phases).not.toContain('peeking');
+      expect(r.k.phase).not.toBe('enter'); // 元の動きに release されていない（出てこない）
+      expect(r.own.phase).toBe('exited');
+    }
+  });
+
+  test('V4-BR3.5: slideOut: the rest of the peeks goes to 0, so after drawing back it finishes (without it, it would hide again)', () => {
+    const marked = showing('slideOut');
+    ask(marked);
+    expect(marked.own.peeksLeft).toBe(0);
+    expect(marked.own.phase).toBe('slideOut');
+    const d = drive(marked.m, marked.s, 3, 1000, seq(0.5));
+    expect(d.done).toBe(1);
+    expect(d.phases).not.toContain('hidden');
+    // 比べる：印がなければ、引っ込んだあと、また隠れる
+    const plain = showing('slideOut');
+    expect(drive(plain.m, plain.s, 1, 1000, seq(0.5)).phases).toContain('hidden');
+  });
+
+  test('V4-BR3.5: caught, fleeOut, exited: nothing is changed (they finish as they did before), and no mark is made', () => {
+    for (const phase of ['caught', 'fleeOut', 'exited'] as const) {
+      const r = showing('peeking');
+      r.own.phase = phase;
+      const before = JSON.stringify(r.own);
+      expect([phase, ask(r)]).toEqual([phase, null]);
+      expect(JSON.stringify(r.own)).toBe(before);
+      expect([phase, r.own.leaving]).toEqual([phase, false]);
+    }
+  });
+
+  test('V4-BR3.5: the mark is taken away when the prey comes out again (appear), so the next step of the same kind hides as before', () => {
+    const r = leavingKedama();
+    ask(r);
+    expect(r.own.leaving).toBe(true);
+    r.m.appear(r.s, FIELD, 5000, seeded(1), 1, FULL);
+    expect(r.own.leaving).toBe(false);
+    expect(r.own.phase).toBe('off');
+  });
+
+  test('V4-BR3.4: an inside with no leave is not a failure: the mark is made, nothing is called, and the answer is null', () => {
+    const bare = wrapped({ ...kedamaBehavior, leave: undefined } as never, [PEEK_USE(KEDAMA_NOTE_BASE)], 'kedama');
+    const s = bare.create(ctxOf()) as ModifiedState;
+    expect(() => bare.leave!(s, FIELD, 1000, seeded(1), 1)).not.toThrow();
+    expect(bare.leave!(s, FIELD, 1000, seeded(1), 1)).toBeNull();
+    expect((s.own as PeekState).leaving).toBe(true);
+  });
+
+  test('V4-BR3.5: the tail and the mouse (the other prey with peek) are asked to leave in the same way: the inside leave is called while the state is off', () => {
+    const tail = wrapped(strandBehavior('tail'), [PEEK_USE(0)], 'tail');
+    const ts = tail.create(ctxOf()) as ModifiedState;
+    tail.appear(ts, FIELD, 0, seeded(3), 1, FULL);
+    tail.leave!(ts, FIELD, 100, seeded(1), 1);
+    expect(((ts.inner as ToyAgentState).toy.startledUntil)).toBeGreaterThan(100);
+    const mouse = wrapped(mouseBehavior, [PEEK_USE(0, { lrOnly: true })], 'mouse');
+    const ms = mouse.create(ctxOf()) as ModifiedState;
+    mouse.appear(ms, FIELD, 0, seeded(3), 1, FULL);
+    mouse.leave!(ms, FIELD, 100, seeded(1), 1);
+    expect((ms.inner as MouseAgentState).mouse.mode).toBe('leave');
+  });
+});

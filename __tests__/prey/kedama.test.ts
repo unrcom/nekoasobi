@@ -423,3 +423,93 @@ describe('T-N5: けだまの範囲の外の値は、直して続ける', () => {
     expect(notes.codes[0]).toBe(KEDAMA_NOTE_BASE + 7);
   });
 });
+
+describe('V4-BR3.7: けだまの去る動き（出ていく時刻が来たときと同じ「出ていく」の局面と行き先）', () => {
+  const leave = (s: KedamaState, now = 1000, f: Field = field, bodySize?: number) => kedamaBehavior.leave!(s, f, now, () => 0.5, bodySize);
+
+  test('V4-BR3.7: a kedama that roams goes into the leave phase and gets the goal outside the nearest edge (the same goal as when its own time comes), with no sound', () => {
+    const own = roaming({ x: 600, y: 500 }, 1, 1000);
+    const timed = roaming({ x: 600, y: 500 }, 1, 1000);
+    kedamaBehavior.step(timed, field, 1000, DT, () => 0.5, 1); // 出ていく時刻（leaveAt）が来た
+    expect(timed.phase).toBe('leave');
+    own.center.x = timed.center.x; // 同じ位置（時刻が来たコマで 4 点進んだ所）から、同じ行き先を選ぶ
+    own.center.y = timed.center.y;
+    expect(leave(own)).toBeNull();
+    expect(own.phase).toBe('leave');
+    expect(own.target).toEqual(timed.target);
+    expect(own.prevTargetDist).toBeNull();
+    expect(own.approached).toBe(false);
+    expect(own.target.x < 0 || own.target.x > field.width || own.target.y < 0 || own.target.y > field.height).toBe(true);
+  });
+
+  test('V4-BR3.7: the goal is outside the edge nearest to the centre of the body (left, right, top, bottom)', () => {
+    const cases: [number, number, (t: { x: number; y: number }) => boolean][] = [
+      [50, 500, (t) => t.x < 0],
+      [750, 500, (t) => t.x > field.width],
+      [400, 40, (t) => t.y < 0],
+      [400, 960, (t) => t.y > field.height],
+    ];
+    for (const [x, y, outside] of cases) {
+      const s = roaming();
+      s.center.x = x;
+      s.center.y = y;
+      leave(s);
+      expect([x, y, outside(s.target)]).toEqual([x, y, true]);
+    }
+  });
+
+  test('V4-BR3.7: a kedama that enters also goes into the leave phase (and does not turn into roam on the way)', () => {
+    const s = roaming();
+    s.phase = 'enter';
+    leave(s);
+    expect(s.phase).toBe('leave');
+    run(s, 0.5, () => 0.5);
+    expect(s.phase).not.toBe('roam');
+  });
+
+  test('V4-BR3.7: caught, flee, leave, posed and offstage are not changed', () => {
+    for (const phase of ['caught', 'flee', 'leave', 'posed', 'offstage'] as const) {
+      const s = roaming();
+      s.phase = phase;
+      s.target.x = 123;
+      const before = JSON.stringify({ ...s, notes: null });
+      expect([phase, leave(s)]).toEqual([phase, null]);
+      expect(JSON.stringify({ ...s, notes: null })).toBe(before);
+    }
+  });
+
+  test('V4-BR3.7: a kedama that was told to leave goes out of the screen, is done once, much sooner than its own leave time (8 to 14 s)', () => {
+    const s = roaming({ x: 600, y: 500 }, 1, 1000 + 12_000);
+    leave(s, 0);
+    const r = run(s, 10, seeded(3)); // 出ていく時刻（13 秒）の前に、出きる
+    expect(r.done).toBe(1);
+    expect(r.phases).toEqual(['leave', 'offstage']);
+  });
+
+  test('V4-BR3.7: a touch while leaving is caught for 0.4 s as before', () => {
+    const s = roaming();
+    leave(s);
+    kedamaBehavior.startle(s, { x: 0, y: 0 }, field, 2000, () => 0.5, 1);
+    expect(s.phase).toBe('caught');
+    expect(s.caughtUntil).toBe(2400);
+  });
+
+  test('V4-BR3.7: the body size handed to leave is kept; a size, a time or a field that is out of range is fixed or ignored without throwing (log codes of the kedama)', () => {
+    const notes = makeNotes();
+    const s = roaming();
+    s.notes = notes;
+    leave(s, 1000, field, 2);
+    expect(s.size).toBe(2);
+    const t = roaming();
+    t.notes = notes;
+    expect(() => leave(t, Number.NaN)).not.toThrow();
+    expect(t.phase).toBe('roam');
+    const u = roaming();
+    u.notes = notes;
+    expect(() => leave(u, 1000, { width: 0, height: Number.NaN })).not.toThrow();
+    expect(u.phase).toBe('roam');
+    const codes = notes.codes.slice(0, notes.count);
+    expect(codes).toContain(KEDAMA_NOTE_BASE + 2);
+    expect(codes).toContain(KEDAMA_NOTE_BASE + 4);
+  });
+});

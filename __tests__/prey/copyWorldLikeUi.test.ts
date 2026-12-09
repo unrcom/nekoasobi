@@ -1,7 +1,9 @@
-import { createWorld } from '../../src/prey/engine/world';
+import { stepFrame } from '../../src/prey/engine/frame';
+import { createSequenceWorld, createWorld } from '../../src/prey/engine/world';
 import { copyWorldLikeUi } from '../helpers/copyWorldLikeUi';
 import { installNotesProbe } from '../helpers/notesProbe';
 import { specsOf } from '../helpers/preyCounts';
+import { step } from '../helpers/sequenceSteps';
 
 const tablet = { width: 1024, height: 768 };
 
@@ -46,6 +48,45 @@ describe('偽の写し（テストの道具）', () => {
     copy.agents[0].phase = 'out';
     copy.warned!.notes.count = 5;
     copy.warned!.notes.seen[0] = 7;
+    expect(JSON.stringify(w)).toBe(before);
+  });
+});
+
+// U2（獲物の順番）：新しい項目も、写しで保たれる。世界の様子の中の「入れ物のある種類」は、世界の持つ並びとは別の物になる（出てくる所ごとに新しい物）
+describe('V4-NFR8.3: 順番の世界の写し', () => {
+  const steps = [step(0, 'string', { count: 2, displaySeconds: 3, intervalSec: 0, spreadSec: 0 }), step(1, 'mouse', { count: 1 })];
+  const make = () => createSequenceWorld({ steps, field: tablet, isTablet: true, now: 0, rand: () => 0.5 });
+
+  it('V4-NFR8.3: the cursor, the view, the pooled kinds, the steps, the first-shown time and the leave marks are in the copy with the same values', () => {
+    const w = make();
+    w.agents[0].leaveRequested = true;
+    w.firstShownAt = 777;
+    const copy = copyWorldLikeUi(w);
+    expect(copy.sequenceCursor).toEqual(w.sequenceCursor);
+    expect(copy.sequenceView).toEqual(w.sequenceView);
+    expect(copy.pooledKinds).toEqual(['string', 'mouse']);
+    expect(copy.sequenceSteps).toEqual(w.sequenceSteps);
+    expect(copy.firstShownAt).toBe(777);
+    expect(copy.agents.map((a) => a.leaveRequested)).toEqual(w.agents.map((a) => a.leaveRequested));
+  });
+
+  it('V4-NFR8.3: the objects of the copy are new ones (the cursor, the view and the pooled kinds are not shared with the original or with each other)', () => {
+    const w = make();
+    const copy = copyWorldLikeUi(w);
+    expect(copy.sequenceCursor).not.toBe(w.sequenceCursor);
+    expect(copy.sequenceView).not.toBe(w.sequenceView);
+    expect(copy.pooledKinds).not.toBe(w.pooledKinds);
+    expect(copy.sequenceView!.pooledKinds).not.toBe(copy.pooledKinds); // 写しでは、別の物になる
+  });
+
+  it('V4-NFR8.3: the copy goes on through the order (the view is taken from the world every frame), and the original is not changed by it', () => {
+    const w = make();
+    const before = JSON.stringify(w);
+    const copy = copyWorldLikeUi(w);
+    for (let i = 1; i <= 30; i += 1) stepFrame(copy, tablet, i * 16, () => 0.5);
+    expect(copy.sequenceCursor!.phase).not.toBe('idle');
+    expect(copy.agents.some((a) => a.phase === 'out')).toBe(true);
+    expect(copy.sequenceView!.pooledKinds).toEqual(copy.pooledKinds);
     expect(JSON.stringify(w)).toBe(before);
   });
 });

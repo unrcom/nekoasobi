@@ -347,6 +347,18 @@ export function birdJointBehavior(m: BirdMotion): Behavior<BirdJointState> {
       }
       return cue;
     },
+    // U2（順番の去る動き。BR3.2）：触られたときの「逃げる」と同じ。中の小鳥の部品に逃げの状態にしてもらい、react と同じに、逃げ始めの時刻（fleeStart）と
+    // いまのふるまい（act）を直す（飛び立ちのゆるい加速が出て、つつく等の形が残らないように）。中の部品にだけ足しても、世界からは呼べない（この動きは中の働きを通さない）
+    leave(state, field, now, rand, bodySize) {
+      'worklet';
+      const before = state.mode;
+      const cue = base.leave ? base.leave(state, field, now, rand, bodySize) : null;
+      if (before !== 'flee' && state.mode === 'flee') {
+        state.fleeStart = now;
+        state.act = 'idle';
+      }
+      return cue;
+    },
     isOnScreen(state, field) {
       'worklet';
       return base.isOnScreen(state, field);

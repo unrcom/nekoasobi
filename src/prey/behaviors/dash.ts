@@ -106,6 +106,8 @@ export const dashModifier: MotionModifier = {
     const p = readDashParams(params);
     const roamingOf = inner.roaming as (state: unknown, bodySize: number | undefined, field: Field, now: number) => boolean;
     const stopPointOf = inner.stopPoint as (state: unknown, bodySize: number | undefined, field: Field, now: number) => boolean;
+    // 中の去る動き（なくてもよい。BR3.4）
+    const leaveOf = inner.leave as ((state: unknown, field: Field, now: number, rand: Rand, bodySize?: number) => string | null) | undefined;
 
     /** 止まっていた長さを合計に足して、止めを解く（BR5.4）。 */
     const endStop = (o: DashState, now: number): void => {
@@ -195,6 +197,17 @@ export const dashModifier: MotionModifier = {
         else o.phase = 'normal';
         o.nextStopAt = null;
         return inner.startle(state.inner, from, field, now - o.pausedMs, rand, bodySize);
+      },
+
+      // U2（順番の去る動き。BR3.6）：止まっている間は、止まりをやめて（止まっていた長さは数え直す）、中の去る動きに任せる。
+      // 走っている（dash）間は、走りを続けてよい（中が去る動きに入る。走りは、動きが終わるときに止まる）。次に止まる時刻は消す（去る途中で止まらない）
+      leave(state: ModifiedState, field: Field, now: number, rand: Rand, bodySize?: number) {
+        'worklet';
+        const o = state.own as DashState;
+        if (!nowOk(o.notes, p.noteBase, now)) return null;
+        if (o.phase === 'stop') endStop(o, now);
+        o.nextStopAt = null;
+        return leaveOf === undefined ? null : leaveOf(state.inner, field, now - o.pausedMs, rand, bodySize);
       },
 
       isOnScreen(state: ModifiedState, field: Field) {

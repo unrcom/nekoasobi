@@ -36,6 +36,11 @@ export type PeekState = {
   lastVisible: VisibleRect | null;
   /** 体の大きさ（今触れる所の半径に使う） */
   size: number;
+  /**
+   * U2：順番の時間切れで「去らせる」と頼まれた印（BR3.5）。印のあとは、元の動きが出きっても隠れず、隠れている間は次のコマで出きり、
+   * 顔を出している途中は引っ込んで出きる。「出てくる」は起きない。出るとき（appear）に外す
+   */
+  leaving: boolean;
   notes: NoteSlots | null;
 };
 
@@ -133,6 +138,7 @@ function newPeekState(notes: NoteSlots | null): PeekState {
     lastField: null,
     lastVisible: null,
     size: 1,
+    leaving: false,
     notes,
   };
 }
@@ -158,6 +164,8 @@ export const peekModifier: MotionModifier = {
     ) => void;
     const roamingOf = inner.roaming as ((state: unknown, bodySize: number | undefined, field: Field, now: number) => boolean) | undefined;
     const stopPointOf = inner.stopPoint as ((state: unknown, bodySize: number | undefined, field: Field, now: number) => boolean) | undefined;
+    // 中の去る動き（なくてもよい。BR3.4）。元の動き（off）のときだけ呼ぶ
+    const leaveOf = inner.leave as ((state: unknown, field: Field, now: number, rand: Rand, bodySize?: number) => string | null) | undefined;
 
     const rnd = (o: PeekState, rand: Rand): number => {
       'worklet';
@@ -192,6 +200,7 @@ export const peekModifier: MotionModifier = {
         o.used = false;
         o.depth = 0;
         o.peeksLeft = 0;
+        o.leaving = false;
         inner.appear(state.inner, field, now, rand, bodySize, visible);
       },
 
@@ -212,7 +221,8 @@ export const peekModifier: MotionModifier = {
           o.anchorX = a.x;
           o.anchorY = a.y;
           const r = inner.step(state.inner, field, now, seconds, rand, bodySize, vis, timeScale);
-          if (r.done && !o.used && rnd(o, rand) < p.hideProb) {
+          // 去らせる印のあとは、出きっても隠れない（乱数も使わない。BR3.5）
+          if (r.done && !o.leaving && !o.used && rnd(o, rand) < p.hideProb) {
             o.used = true;
             o.edge = outermostEdge(o.anchorX, o.anchorY, vis, p.lrOnly);
             o.along = alongOf(o.edge, o.anchorX, o.anchorY, vis);
@@ -226,6 +236,13 @@ export const peekModifier: MotionModifier = {
 
         const target = depthOf(state.inner, bodySize);
         if (o.phase === 'hidden') {
+          // 去らせる印のあとは、隠れている間は、次のコマで出きる（BR3.5）。体は端の外に置いたまま
+          if (o.leaving) {
+            o.depth = PEEK.hiddenDepth;
+            place(state, o, bodySize, vis);
+            o.phase = 'exited';
+            return { cue: null, done: true };
+          }
           // 体を、今の見えている広さの端の外に置き直す。隠れる長さがたったら、顔を出す位置を少しずらして slideIn
           o.depth = PEEK.hiddenDepth;
           if (now >= o.phaseUntil) {
@@ -299,6 +316,32 @@ export const peekModifier: MotionModifier = {
           o.phase = 'caught';
           o.phaseUntil = now + PEEK.catchMs;
         }
+        return null;
+      },
+
+      // U2（順番の去る動き。BR3.5）：局面ごとに、時間切れのあとは顔を出さずに去る。音の合図は、元の動き（off）のときだけ、中の答えを返す
+      leave(state: ModifiedState, field: Field, now: number, rand: Rand, bodySize?: number) {
+        'worklet';
+        const o = state.own as PeekState;
+        if (o.phase === 'off') {
+          // 元の動き：印を付けて、中の去る動き（BR3.7）に任せる。元の動きが出きったとき、隠れない（step）
+          o.leaving = true;
+          return leaveOf === undefined ? null : leaveOf(state.inner, field, now, rand, bodySize);
+        }
+        if (o.phase === 'hidden') {
+          // 隠れている：印だけ付ける。次のコマで出きる（step）
+          o.leaving = true;
+        } else if (o.phase === 'slideIn' || o.phase === 'peeking') {
+          // 顔を出し始め・とどまっている：引っ込んで（slideOut）、残りの回数を 0 にして、出きる。「出てくる」は起きない
+          o.leaving = true;
+          o.peeksLeft = 0;
+          o.phase = 'slideOut';
+        } else if (o.phase === 'slideOut') {
+          // 引っ込んでいる途中：残りの回数を 0 にして、出きる
+          o.leaving = true;
+          o.peeksLeft = 0;
+        }
+        // 捕まえた・素早く引っ込む（caught・fleeOut）・出きった（exited）は、何もしない（今のとおり、そのあと出きる）
         return null;
       },
 

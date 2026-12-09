@@ -1,10 +1,22 @@
 import { drawStill } from '../../src/prey/engine/drawStill';
 import { drawWorld } from '../../src/prey/engine/drawWorld';
 import * as guards from '../../src/prey/engine/guards';
-import { createWorld, previewKindLabel, setBoredMultiplier, setPreviewScales, stepWorld, touchWorld } from '../../src/prey/engine/world';
-import { PREY_KIND_IDS } from '../../src/prey/kinds';
-import type { World } from '../../src/prey/types';
+import { stepFrame } from '../../src/prey/engine/frame';
+import {
+  activateStep,
+  createSequenceWorld,
+  createWorld,
+  leaveStep,
+  previewKindLabel,
+  setBoredMultiplier,
+  setPreviewScales,
+  stepWorld,
+  touchWorld,
+} from '../../src/prey/engine/world';
+import { PREY_BEHAVIORS, PREY_KIND_IDS } from '../../src/prey/kinds';
+import type { Behavior, World } from '../../src/prey/types';
 import { specsOf } from '../helpers/preyCounts';
+import { step } from '../helpers/sequenceSteps';
 
 const tablet = { width: 1024, height: 768 };
 const half = () => 0.5;
@@ -184,5 +196,93 @@ describe('setPreviewScales の警告の頭は、種類の一覧にある id か 
     // 世界にいる獲物の倍率は、収めた値（NaN → 1・5 → 2）
     expect(w.agents[0].sizeScale).toBe(1);
     expect(w.agents[0].speedScale).toBe(2);
+  });
+});
+
+// U2（獲物の順番）の新しい警告（NFR5.2）：世界ごと・原因ごとに 1 回。文に入るのは、種類の id・数・原因の名前だけ
+describe('V4-NFR5.2: 順番の新しい警告は、世界ごとに 1 回', () => {
+  const lines = (): string[] => warn.mock.calls.map((c) => String(c[0]));
+  const ofCause = (needle: string): string[] => lines().filter((l) => l.includes(needle));
+
+  /** 順番の世界を作って、警告の記録を空にする */
+  function sequenceWorld(steps = [step(0, 'string', { count: 2, intervalSec: 0, spreadSec: 0 })]): World {
+    const w = createSequenceWorld({ steps, field: tablet, isTablet: true, now: 0, rand: half });
+    warn.mockClear();
+    return w;
+  }
+
+  it('V4-NFR5.2: a count above 5 is fixed to 5 with one warning per world, however many times the step begins; a new world warns once more', () => {
+    const big = step(0, 'string', { count: 9, intervalSec: 0, spreadSec: 0 });
+    const w = createSequenceWorld({ steps: [big], field: tablet, isTablet: true, now: 0, rand: half });
+    expect(ofCause('匹数を 5 に収めた')).toEqual(['[prey] 1 つの段の匹数を 5 に収めた: 種類=string 受け取った値=9']);
+    warn.mockClear();
+    for (let i = 0; i < 5; i += 1) activateStep(w, big, 100 + i, half);
+    expect(ofCause('匹数を 5 に収めた')).toHaveLength(0); // 世界を作るときに出した。もう出ない
+    createSequenceWorld({ steps: [big], field: tablet, isTablet: true, now: 0, rand: half });
+    expect(ofCause('匹数を 5 に収めた')).toHaveLength(1);
+  });
+
+  it('V4-NFR5.2: when the world has no cap warning yet, activateStep with a count above 5 leaves it once (and only once)', () => {
+    const w = sequenceWorld();
+    const big = step(0, 'string', { count: 12 });
+    for (let i = 0; i < 5; i += 1) activateStep(w, big, 100 + i, half);
+    expect(ofCause('匹数を 5 に収めた')).toEqual(['[prey] 1 つの段の匹数を 5 に収めた: 種類=string 受け取った値=12']);
+    expect(w.warned!.capped).toBe(true);
+  });
+
+  it('V4-NFR5.2: asking to begin or to leave a kind that has no pool warns once per world, and the text shows only a name from the list or unknown', () => {
+    const w = sequenceWorld();
+    for (let i = 0; i < 4; i += 1) {
+      activateStep(w, step(0, 'mouse'), 100 + i, half);
+      leaveStep(w, 'mouse', tablet, 100 + i, half);
+    }
+    expect(ofCause('入れ物のない種類')).toHaveLength(1);
+    expect(lines()[0]).toContain('種類=mouse');
+    const strange = sequenceWorld();
+    activateStep(strange, step(0, '<script>' + 'x'.repeat(40)), 100, half);
+    expect(lines()[0]).toContain('種類=unknown');
+    expect(lines()[0]).not.toContain('<script>');
+    expect(lines()[0]).not.toContain('xxxxxxxx');
+  });
+
+  it('V4-NFR5.2: skipping steps is warned once per world from the frame (not from the decision), with the numbers only', () => {
+    const bad = [step(0, 'dragon', { count: 3 }), step(1, 'string', { count: 0 })];
+    const w = createSequenceWorld({ steps: bad, field: tablet, isTablet: true, now: 0, rand: half });
+    warn.mockClear();
+    for (let i = 1; i <= 50; i += 1) stepFrame(w, tablet, i * 16, half);
+    expect(ofCause('使えない段を飛ばした')).toEqual(['[prey] 使えない段を飛ばした: 飛ばした数=2 段の数=2']);
+    expect(w.agents).toHaveLength(0);
+  });
+
+  describe('a kind with no leave motion (taken away on purpose, so this keeps its meaning once every kind has one)', () => {
+    let saved: Behavior<unknown>['leave'];
+    beforeEach(() => {
+      saved = PREY_BEHAVIORS.string.leave;
+      delete (PREY_BEHAVIORS.string as { leave?: unknown }).leave;
+    });
+    afterEach(() => {
+      if (saved !== undefined) PREY_BEHAVIORS.string.leave = saved;
+    });
+
+    it('V4-NFR5.2: leaving it does not throw, only marks the prey, and warns once per world', () => {
+      const w = sequenceWorld([step(0, 'string', { count: 2, intervalSec: 0, spreadSec: 0 })]);
+      activateStep(w, step(0, 'string', { count: 2, intervalSec: 0, spreadSec: 0 }), 0, half);
+      stepWorld(w, tablet, 16, half); // 出る
+      expect(w.agents.filter((a) => a.phase === 'out')).toHaveLength(2);
+      for (let i = 0; i < 4; i += 1) expect(() => leaveStep(w, 'string', tablet, 100 + i, half)).not.toThrow();
+      expect(ofCause('去る動きのない種類')).toEqual(['[prey] 去る動きのない種類は、印だけを付けた: 種類=string']);
+      expect(w.agents.every((a) => a.leaveRequested === true)).toBe(true);
+    });
+  });
+
+  it('V4-NFR5.2: no warning text carries the contents of a step (a step with a big extra field leaves only the kind and the number)', () => {
+    const noisy = { ...step(0, 'string', { count: 7 }), secret: { payload: 'y'.repeat(200) } } as unknown as ReturnType<typeof step>;
+    createSequenceWorld({ steps: [noisy], field: tablet, isTablet: true, now: 0, rand: half });
+    for (const line of lines()) {
+      expect(line).not.toContain('yyyyyyyy');
+      expect(line).not.toContain('secret');
+      expect(line).not.toContain('payload');
+    }
+    expect(lines()).toHaveLength(1);
   });
 });

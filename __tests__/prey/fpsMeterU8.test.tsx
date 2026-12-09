@@ -115,7 +115,50 @@ describe('U8-PT-11：ログが投げても、画面の文字の更新は変わ�
     expect(await feedSeconds(31, 4_000)).toBe(1);
     expect(log).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('fps-meter')).toHaveTextContent(/30秒平均 \d+\.\d（30匹）/);
-    expect(screen.getByTestId('fps-meter')).toHaveTextContent(/最低 \d+ \/ 30 未満 0 秒 \/ 計 \d+ 秒/);
+    // 遊びの画面の測りの線は 45（2026-12-09。見本の測りの 30 は FPS_FLOOR のまま）。始めの 5 秒は数えない
+    expect(screen.getByTestId('fps-meter')).toHaveTextContent(/最低 \d+ \/ 45 未満 0 秒 \/ 計 \d+ 秒/);
+  });
+});
+
+describe('V4-NFR3.1：遊びの画面の測りの文（45 の線・始めの 5 秒は除く・匹数）', () => {
+  afterEach(() => jest.restoreAllMocks());
+  const meter = () => screen.getByTestId('fps-meter');
+
+  it('V4-NFR3.1: 40 コマで 12 秒遊ぶと、始めの 5 秒を除いた 7 秒が「45 未満」「計」に出る。最低は 40。文に 45 の線と除く旨がある', async () => {
+    await render(<FpsMeter preyCount={30} />);
+    await feedSeconds(12, 0, 40);
+    expect(meter()).toHaveTextContent('最低 40 / 45 未満 7 秒 / 計 7 秒（始めの 5 秒は除く）', { exact: false });
+    expect(meter()).not.toHaveTextContent('30 未満', { exact: false });
+  });
+
+  it('V4-NFR3.1: 始めの 5 秒だけなら、遅くても数えない：最低は「--」、45 未満 0 秒・計 0 秒', async () => {
+    await render(<FpsMeter preyCount={30} />);
+    await feedSeconds(5, 0, 20);
+    expect(meter()).toHaveTextContent('最低 -- / 45 未満 0 秒 / 計 0 秒', { exact: false });
+  });
+
+  it('V4-NFR3.1: 60 コマなら、何秒遊んでも 45 未満は 0 秒（合格の線の上）', async () => {
+    await render(<FpsMeter preyCount={30} />);
+    await feedSeconds(10, 0, 60);
+    // 60 コマの刻みは割り切れず、1 秒の区切りが 1 コマ遅れる回がある。区切りの数は決めず、数えた秒が 1 以上であることを見る
+    expect(meter()).toHaveTextContent(/最低 60 \/ 45 未満 0 秒 \/ 計 [1-9] 秒/);
+  });
+
+  it('V4-NFR3.1: 匹数の入れ物（preyCountRef）が渡されると、文を作る瞬間の値を出す。段が変わって値が変わると、次の 1 秒の文に出る', async () => {
+    const ref = { current: 5 };
+    await render(<FpsMeter preyCount={99} preyCountRef={ref} />);
+    await feedSeconds(2);
+    expect(meter()).toHaveTextContent('（5匹）', { exact: false });
+    expect(meter()).not.toHaveTextContent('99匹', { exact: false });
+    ref.current = 3;
+    await feedSeconds(2, 3_000);
+    expect(meter()).toHaveTextContent('（3匹）', { exact: false });
+  });
+
+  it('V4-NFR3.1: 入れ物がなければ（古い入口）、これまでどおり、渡された匹数を出す', async () => {
+    await render(<FpsMeter preyCount={30} />);
+    await feedSeconds(2);
+    expect(meter()).toHaveTextContent('（30匹）', { exact: false });
   });
 });
 

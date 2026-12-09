@@ -18,9 +18,12 @@ let tree: string;
 function setUpTree(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-guard-'));
   fs.mkdirSync(path.join(dir, 'scripts'));
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs']) {
+  // check-no-measure.mjs（U2。測りの条件の守り）も、ios-build.sh が呼ぶので写す。測りの条件は入っていない（null）形の物を置く
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(dir, 'scripts', name));
   }
+  fs.mkdirSync(path.join(dir, 'src', 'prey'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'prey', 'measureCondition.ts'), 'export const MEASURE_CONDITION: unknown = null;\n');
   fs.writeFileSync(path.join(dir, '.env.prod.local'), 'EXPO_PUBLIC_SUPABASE_URL=https://example.invalid\n');
   return dir;
 }
