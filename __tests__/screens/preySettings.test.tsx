@@ -92,27 +92,47 @@ async function mount(settings: DeviceSettings = mouseOnly(), options: { notice?:
 }
 
 describe('S8 の表示（WF4。FR5.7・FR5.8）', () => {
-  it('U9 FT-WF4-1: 見出しは獲物の名前。M18 がある。同時に出る数・間・ばらつき・大きさ・速さ・初めの値に戻す・見本がある。色と形・動きを変える部品はない', async () => {
+  it('U9 FT-WF4-1: 見出しは獲物の名前。M18 がある。間・ばらつき・大きさ・速さ・初めの値に戻す・見本がある。色と形・動きを変える部品はない（数の行は、V4U3-BR2.2 の試験）', async () => {
     await mount();
     expect(text('prey-settings-heading')).toBe(PREY_KINDS.find((k) => k.id === 'mouse')!.name);
     expect(text('prey-settings-m18')).toBe(SETUP_TEXT.M18);
-    for (const id of ['prey-settings-count', 'prey-settings-interval', 'prey-settings-spread', 'prey-settings-size', 'prey-settings-speed', 'prey-settings-reset']) expect(t(id)).toBeTruthy();
+    for (const id of ['prey-settings-interval', 'prey-settings-spread', 'prey-settings-size', 'prey-settings-speed', 'prey-settings-reset']) expect(t(id)).toBeTruthy();
     expect(screen.queryByText(/色を変える|形を変える|動きを変える/)).toBeNull();
     expect(JSON.stringify(screen.toJSON()).match(/"accessibilityRole":"adjustable"/g)).toHaveLength(4); // 4 つのスライダーだけ
   });
 
-  it('U9 FT-WF4-2: 「✓」なしの獲物は M17。M32 と M17 が両方あるときは、M32 を先に出す', async () => {
-    await mount(noneSelected({ mouse: { ...MOUSE, selected: false }, string: { selected: true, count: 1 } }), { notice: true });
-    expect(within(t('prey-settings-m17')).getByText(SETUP_TEXT.M17)).toBeTruthy();
-    const dump = JSON.stringify(screen.toJSON());
-    expect(dump.indexOf(SCREEN_TEXT.M32)).toBeGreaterThan(-1);
-    expect(dump.indexOf(SCREEN_TEXT.M32)).toBeLessThan(dump.indexOf(SETUP_TEXT.M17));
+  it('V4U3-BR2.2: 「同時に出る数」の行がない（行・「−」「＋」・値・保存の失敗の表示）。数が 1・20・合計 50 のどれでも出ない', async () => {
+    const full = noneSelected({ mouse: { ...MOUSE, count: 20 }, string: { selected: true, count: 20 }, tail: { selected: true, count: 10 } });
+    for (const s of [mouseOnly({ count: 1 }), mouseOnly({ count: 20 }), full]) {
+      const { view } = await mount(s);
+      expect(screen.queryByTestId('prey-settings-count')).toBeNull();
+      expect(screen.queryByTestId('prey-settings-count-dec')).toBeNull();
+      expect(screen.queryByTestId('prey-settings-count-inc')).toBeNull();
+      expect(screen.queryByTestId('prey-settings-count-value')).toBeNull();
+      expect(screen.queryByTestId('prey-settings-error-count')).toBeNull();
+      expect(screen.queryByText('同時に出る数')).toBeNull();
+      expect(screen.queryByText(/[0-9]+ 匹/)).toBeNull();
+      await view.unmount();
+    }
   });
 
-  it('U9 FT-WF4-3: 「✓」ありのときは M17 を出さない。M32 は読めなかったときだけ', async () => {
-    await mount();
+  it('V4U3-BR2.2: 「✓」なしの獲物でも、M17 の帯は出ない（「✓」がなくなったため）。M32 は読めなかったときだけ出る', async () => {
+    const unselected = noneSelected({ mouse: { ...MOUSE, selected: false }, string: { selected: true, count: 1 } });
+    const a = await mount(unselected, { notice: true });
+    expect(screen.queryByTestId('prey-settings-m17')).toBeNull();
+    expect(screen.queryByText(/この獲物は今回出しません/)).toBeNull();
+    expect(screen.getByText(SCREEN_TEXT.M32)).toBeTruthy();
+    await a.view.unmount();
+    await mount(unselected);
     expect(screen.queryByTestId('prey-settings-m17')).toBeNull();
     expect(screen.queryByTestId('prey-settings-notice')).toBeNull();
+  });
+
+  it('V4U3-BR2.2: 戻る名前は「獲物の順番」（「< 獲物の順番」）。「獲物を選ぶ」ではない', async () => {
+    await mount();
+    expect(t('prey-settings-back').props.accessibilityLabel).toBe(SETUP_TEXT.s8BackToOrder);
+    expect(screen.getByText('< 獲物の順番')).toBeTruthy();
+    expect(screen.queryByText('< 獲物を選ぶ')).toBeNull();
   });
 
   it('U9 FT-WF4-4: 「再び出てくるまで：間 ± ばらつき」。間もばらつきも 0 なら「すぐ」', async () => {
@@ -127,7 +147,6 @@ describe('S8 の表示（WF4。FR5.7・FR5.8）', () => {
     await mount(mouseOnly(), { ready: false });
     expect(value('prey-settings-interval').text).toBe('…');
     expect(t('prey-settings-interval').props.accessibilityState.disabled).toBe(true);
-    expect(text('prey-settings-count-value')).toBe('…');
   });
 
   it('U9 FT-WF4-6: 見本は S8 の「full」（遊びと同じ動き）で、押して止められる', async () => {
@@ -197,49 +216,6 @@ describe('U9 UT-03: 種類の確かめ（S8 の画面）', () => {
   });
 });
 
-describe('同時に出る数（WF5。FR5.1・4.2）', () => {
-  it('U9 FT-WF5-1: 「＋」で 1 匹ふえ、U3 の apply と同じ設定が 1 回保存される', async () => {
-    const s = mouseOnly();
-    const { r } = await mount(s);
-    await press(t('prey-settings-count-inc'));
-    expect(r.settings.saved).toHaveLength(1);
-    expect(r.settings.saved[0]).toEqual(apply(s, { type: 'stepCount', kindId: 'mouse', delta: 1 }));
-    expect(text('prey-settings-count-value')).toBe('4 匹');
-  });
-
-  it('U9 FT-WF5-2: 1 匹で「−」は押せず、理由を読む。20 匹で「＋」も。保存はしない', async () => {
-    const { r, view } = await mount(mouseOnly({ count: 1 }));
-    await press(t('prey-settings-count-dec'));
-    expect(r.spoken).toContain(SETUP_TEXT.atMin);
-    expect(r.settings.saved).toHaveLength(0);
-    await view.unmount();
-    const b = await mount(mouseOnly({ count: 20 }));
-    await press(t('prey-settings-count-inc'));
-    expect(b.r.spoken).toContain(SETUP_TEXT.atMax);
-    expect(b.r.settings.saved).toHaveLength(0);
-  });
-
-  it('U9 FT-WF5-3: 合計 50 匹のとき「＋」は押せず、理由を読む。「✓」なしの獲物は、合計 50 でも増やせる（20 匹まで）', async () => {
-    const full = noneSelected({ mouse: { ...MOUSE, count: 5 }, string: { selected: true, count: 20 }, tail: { selected: true, count: 20 }, teaser: { selected: true, count: 5 } });
-    const a = await mount(full);
-    await press(t('prey-settings-count-inc'));
-    expect(a.r.spoken).toContain(SETUP_TEXT.totalFull);
-    expect(a.r.settings.saved).toHaveLength(0);
-    await a.view.unmount();
-    const unselected = noneSelected({ mouse: { ...MOUSE, selected: false, count: 5 }, string: { selected: true, count: 20 }, tail: { selected: true, count: 20 }, teaser: { selected: true, count: 10 } });
-    const b = await mount(unselected);
-    await press(t('prey-settings-count-inc'));
-    expect(b.r.settings.saved).toHaveLength(1);
-    expect(savedMouse(b.r).count).toBe(6);
-  });
-
-  it('U9 FT-WF5-4: 押せない側は、押せない状態にもなる（canDecrease・canIncrease が U3 の check の答え）', async () => {
-    await mount(mouseOnly({ count: 1 }));
-    expect(t('prey-settings-count-dec').props.accessibilityState.disabled).toBeTruthy();
-    expect(t('prey-settings-count-inc').props.accessibilityState.disabled).toBeFalsy();
-  });
-});
-
 describe('スライダー（WF6。FR5.2・FR5.3・FR5.5・FR5.6。PT-08・UT-09）', () => {
   it('U9 PT-08: (a)(b) 指で動かしている間は、見本の倍率だけが変わり、保存は 0 回。離したら、最後に見せた値で 1 回', async () => {
     const { r } = await mount();
@@ -298,7 +274,7 @@ describe('スライダー（WF6。FR5.2・FR5.3・FR5.5・FR5.6。PT-08・UT-09�
     await drag('prey-settings-interval', 3 * 5, 12 * 5);
     expect(savedMouse(r).intervalSec).toBe(12);
     expect(savedMouse(r).spreadSec).toBe(3);
-    expect(screen.queryByTestId('prey-select-error')).toBeNull();
+    expect(screen.queryByText(SCREEN_TEXT.M22)).toBeNull();
   });
 
   it('U9 FT-WF6-2: 間が「すぐ」（0 秒）のとき、ばらつきのスライダーは押せず、M33。読み上げに理由が入る', async () => {
@@ -324,13 +300,13 @@ describe('スライダー（WF6。FR5.2・FR5.3・FR5.5・FR5.6。PT-08・UT-09�
     expect(value('prey-settings-size').min).toBe(0.5);
   });
 
-  it('U9 UT-09: 長押しで 3 段なら 3 回（増減ボタン）。保存は 1 段ごと', async () => {
-    const { r } = await mount();
-    await press(t('prey-settings-count-inc'));
-    await press(t('prey-settings-count-inc'));
-    await press(t('prey-settings-count-inc'));
+  it('U9 UT-09: 増減の操作を 3 段なら 3 回（スライダーの「増やす」）。保存は 1 段ごと', async () => {
+    const { r } = await mount(mouseOnly({ sizeScale: 1 }));
+    await step('prey-settings-size', 'increment');
+    await step('prey-settings-size', 'increment');
+    await step('prey-settings-size', 'increment');
     expect(r.settings.saved).toHaveLength(3);
-    expect(savedMouse(r).count).toBe(6);
+    expect(savedMouse(r).sizeScale).toBe(1.3);
   });
 });
 
@@ -346,13 +322,32 @@ describe('初めの値に戻す（WF7）', () => {
     expect(rig.scaleArgs[rig.scaleArgs.length - 1].slice(1)).toEqual([savedMouse(r).sizeScale, savedMouse(r).speedScale]);
   });
 
+  it('V4U3-BR2.3: 「初めの値に戻す」は、順番の段（種類・匹数・見せる時間・並び）に触れない。戻るのは間・ばらつき・大きさ・速さだけ', async () => {
+    const base = mouseOnly({ intervalSec: 30, spreadSec: 10, sizeScale: 1.8, speedScale: 0.6 });
+    const order = [
+      { kindId: 'mouse', count: 4, displaySeconds: 75 },
+      { kindId: 'bird', count: 2, displaySeconds: 10 },
+      { kindId: 'mouse', count: 5, displaySeconds: 120 },
+    ];
+    const s = { ...base, preyOrder: order };
+    const { r } = await mount(s);
+    await press(t('prey-settings-reset'));
+    expect(r.settings.saved).toHaveLength(1);
+    expect(r.settings.saved[0].preyOrder).toEqual(order);
+    expect(savedMouse(r).sizeScale).toBe(1);
+    expect(savedMouse(r).speedScale).toBe(1);
+    expect(savedMouse(r).intervalSec).not.toBe(30);
+    expect(savedMouse(r).spreadSec).not.toBe(10);
+  });
+
   it('U9 FT-WF7-2: 保存できなかったら、「初めの値に戻す」の下に M22。値は戻る', async () => {
     const { r } = await mount(mouseOnly({ count: 9 }));
+    const before = value('prey-settings-interval').text;
     r.settings.failNextSave();
     await press(t('prey-settings-reset'));
     expect(within(t('prey-settings')).getAllByText(SCREEN_TEXT.M22)).toHaveLength(1);
     expect(screen.getByTestId('prey-settings-error-reset')).toBeTruthy();
-    expect(text('prey-settings-count-value')).toBe('9 匹');
+    expect(value('prey-settings-interval').text).toBe(before);
   });
 });
 
@@ -407,7 +402,7 @@ describe('保存の失敗（UT-08・UT-05。SD5・SD4）', () => {
 });
 
 describe('戻る（4.4。FR11.4）', () => {
-  it('U9 FT-4.4-S8: 「< 獲物を選ぶ」で戻る（S7 へ）', async () => {
+  it('U9 FT-4.4-S8: 「< 獲物の順番」で戻る（S7 へ）', async () => {
     await mount();
     await press(t('prey-settings-back'));
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
@@ -416,7 +411,7 @@ describe('戻る（4.4。FR11.4）', () => {
   it('U9 FT-4.4-S8: 保存の結果を待つ間も、戻れる。結果があとで来て失敗しても、離れていれば M22 は出ない', async () => {
     const { r, view } = await mount();
     const hold = r.settings.holdNextSave();
-    await press(t('prey-settings-count-inc'));
+    await step('prey-settings-size', 'increment');
     await press(t('prey-settings-back'));
     expect(mockRouter.back).toHaveBeenCalled();
     await view.unmount();
@@ -426,9 +421,8 @@ describe('戻る（4.4。FR11.4）', () => {
   });
 });
 
-describe('U9 UT-07: 本物の AppState（保存だけを失敗させる）で、7 種類 × 6 項目の全部の組', () => {
+describe('U9 UT-07: 本物の AppState（保存だけを失敗させる）で、7 種類 × 5 項目の全部の組', () => {
   const actionOf: Record<PreyItem, () => Promise<void>> = {
-    count: () => press(t('prey-settings-count-inc')),
     interval: () => step('prey-settings-interval', 'increment'),
     spread: () => step('prey-settings-spread', 'increment'),
     size: () => step('prey-settings-size', 'increment'),

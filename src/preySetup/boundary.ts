@@ -17,15 +17,15 @@ import {
 import type { Catalog, Change, DeviceSettings, PreySetup } from '../settings/types';
 import { PREY_KIND_IDS } from '../prey/kinds';
 
-/** S8 の項目（保存を頼むときの名前の後ろ）。7 種類 × 6 項目 = 42 の組 */
-export const PREY_ITEMS = ['count', 'interval', 'spread', 'size', 'speed', 'reset'] as const;
+/**
+ * S8 の項目（保存を頼むときの名前の後ろ）。7 種類 × 5 項目 = 35 の組。
+ * 「同時に出る数」（`count`）は、U3 で S8 の行がなくなった（数は順番の段が持つ。BR2.2）ので、ここから外した。
+ */
+export const PREY_ITEMS = ['interval', 'spread', 'size', 'speed', 'reset'] as const;
 export type PreyItem = (typeof PREY_ITEMS)[number];
 
 /** U7 の `saveError(S8)` が返す、保存に失敗した項目の名前（`updateSettings` の `field` と同じ文字）。`string` に代入できる */
 export type PreySettingField = `${string}.${PreyItem}`;
-
-/** S7 が `updateSettings` に渡す項目の名前 */
-export const S7_FIELDS = ['selected', 'preset'] as const;
 
 const KIND_SET: ReadonlySet<string> = new Set(PREY_KIND_IDS);
 const ITEM_SET: ReadonlySet<string> = new Set(PREY_ITEMS);

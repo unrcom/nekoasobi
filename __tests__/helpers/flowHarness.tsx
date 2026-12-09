@@ -15,7 +15,7 @@ import PlayScreen from '../../app/play';
 import ResultScreen from '../../app/result';
 import type { NewRecord, PlayRecord } from '../../src/domain/records';
 import { HomeScreen } from '../../src/screens/HomeScreen';
-import { PreySelectScreen } from '../../src/screens/PreySelectScreen';
+import { PreyOrderScreen } from '../../src/screens/PreyOrderScreen';
 import { PreySettingsScreen } from '../../src/screens/PreySettingsScreen';
 import { RecordsScreen } from '../../src/screens/RecordsScreen';
 import { SettingsScreen } from '../../src/screens/SettingsScreen';
@@ -73,7 +73,7 @@ function Current({ path }: { path: string }) {
   if (path === '/result') return <ResultScreen />;
   if (path === '/records') return <RecordsScreen focusHandleOf={() => 3} />;
   if (path === '/settings') return <SettingsScreen focusHandleOf={() => 3} />;
-  if (path === '/prey') return <PreySelectScreen focusHandleOf={() => 3} />;
+  if (path === '/prey') return <PreyOrderScreen focusHandleOf={() => 3} />;
   if (path.startsWith('/prey/')) return <PreySettingsScreen focusHandleOf={() => 3} />;
   return <HomeScreen focusHandleOf={() => 3} versionLabel={VERSION} />;
 }

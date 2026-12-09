@@ -28,9 +28,9 @@ import { isRowInView } from '../preySetup/isRowInView';
 import { usePreviewEnv } from '../preySetup/previewEnv';
 import { intervalValueText, reappearText, scaleValueText, spreadValueText } from '../preySetup/rowText';
 import { createSetupLog, type SetupLog } from '../preySetup/setupLog';
-import { countValueText, SETUP_TEXT, spreadEnds } from '../preySetup/setupTexts';
+import { SETUP_TEXT, spreadEnds } from '../preySetup/setupTexts';
 import { apply, check, resetKind } from '../settings';
-import type { Change, ChangeReason } from '../settings/types';
+import type { Change } from '../settings/types';
 import { SCREEN_TEXT } from '../shell/screenTexts';
 import { usePlay, useScreen } from '../state/AppStateProvider';
 import { useAnnounceEach } from '../ui/announcer';
@@ -39,7 +39,6 @@ import { useFocusOn, useScreenPresence } from '../ui/hooks';
 import { useLayout } from '../ui/layout';
 import { PreviewFpsMeter } from '../ui/PreviewFpsMeter';
 import { PreyPreview } from '../ui/PreyPreview';
-import { Stepper } from '../ui/Stepper';
 import { colors, fontSize, spacing } from '../ui/theme';
 import { ValueSlider } from '../ui/ValueSlider';
 
@@ -67,13 +66,6 @@ export function PreySettingsScreen({ focusHandleOf }: PreySettingsScreenProps) {
   if (kindId === null) return null; // 置きかえが済むまでの 1 描画は、何も出さない
   return <PreySettingsBody kindId={kindId} log={log} focusHandleOf={focusHandleOf} />;
 }
-
-const blockedTextOf = (reason: ChangeReason): string => {
-  if (reason === 'at_min') return SETUP_TEXT.atMin;
-  if (reason === 'at_max') return SETUP_TEXT.atMax;
-  if (reason === 'total_full') return SETUP_TEXT.totalFull;
-  return '';
-};
 
 function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log: SetupLog; focusHandleOf?: PreySettingsScreenProps['focusHandleOf'] }) {
   const router = useRouter();
@@ -144,9 +136,6 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
     return true;
   };
 
-  const step = (delta: 1 | -1) => request({ type: 'stepCount', kindId, delta }, 'count');
-  const decCheck = check(settings, { type: 'stepCount', kindId, delta: -1 });
-  const incCheck = check(settings, { type: 'stepCount', kindId, delta: 1 });
   const spreadBlocked = check(settings, { type: 'setSpread', kindId, value: 0 }).reason === 'interval_zero';
 
   const reset = () => {
@@ -165,10 +154,9 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
     <Screen testID="prey-settings">
       {debugOn ? <PreviewFpsMeter screen="S8" label={kindId} runningCount={runningCount} preyCount={1} isTablet={layout.tablet} windowMs={10_000} /> : null}
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} scrollEventThrottle={100} onScroll={onScroll} onLayout={onScrollLayout} testID="prey-settings-scroll">
-        <BackHeader label={SETUP_TEXT.s8Back} onPress={() => router.back()} buttonRef={backRef} testID="prey-settings-back" />
+        <BackHeader label={SETUP_TEXT.s8BackToOrder} onPress={() => router.back()} buttonRef={backRef} testID="prey-settings-back" />
         <Heading testID="prey-settings-heading">{kind.name}</Heading>
         {notices.S8 ? <NoticeBanner text={SCREEN_TEXT.M32} testID="prey-settings-notice" /> : null}
-        {setup.selected ? null : <NoticeBanner text={SETUP_TEXT.M17} testID="prey-settings-m17" />}
         <View onLayout={onPreviewLayout} testID="prey-settings-preview-box">
         <PreyPreview
           kindId={kindId}
@@ -192,20 +180,6 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
         <Text style={styles.m18} testID="prey-settings-m18">
           {SETUP_TEXT.M18}
         </Text>
-
-        <Stepper
-          label={SETUP_TEXT.countLabel}
-          valueText={loading ? LOADING_TEXT : countValueText(setup.count)}
-          canDecrease={decCheck.allowed}
-          canIncrease={incCheck.allowed}
-          decreaseBlockedText={blockedTextOf(decCheck.reason)}
-          increaseBlockedText={blockedTextOf(incCheck.reason)}
-          onDecrease={() => void step(-1)}
-          onIncrease={() => void step(1)}
-          disabled={loading}
-          testID="prey-settings-count"
-        />
-        {m22('count')}
 
         <Text style={styles.reappear} testID="prey-settings-reappear">
           {reappearText(interval, interval <= 0 ? 0 : Math.min(spreadValue, interval))}

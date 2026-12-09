@@ -100,10 +100,16 @@ describe('U9 UT-06: fieldKey・parseSaveField（Q-B=A：U9 が型を持つ）', 
     for (const f of bad) expect(parseSaveField(f, 'mouse')).toEqual({ tag: 'malformed' });
   });
 
-  it('U9 UT-06: 7 種類 × 6 項目の全部の組が、今の獲物のとき item になる（数は積から作る。積が 0 でない）', () => {
+  it('V4U3-BR2.2: 「同時に出る数」（count）は S8 の項目ではない。mouse.count は決めた形でない（malformed）。項目は 5 つ', () => {
+    expect(PREY_ITEMS).toEqual(['interval', 'spread', 'size', 'speed', 'reset']);
+    expect(parseSaveField('mouse.count', 'mouse')).toEqual({ tag: 'malformed' });
+    expect(parseSaveField('bird.count', 'mouse')).toEqual({ tag: 'malformed' });
+  });
+
+  it('U9 UT-06: 7 種類 × 5 項目の全部の組が、今の獲物のとき item になる（数は積から作る。積が 0 でない）', () => {
     const product = PREY_KIND_IDS.length * PREY_ITEMS.length;
     expect(product).toBeGreaterThan(0);
-    expect(product).toBe(42);
+    expect(product).toBe(35);
     let passed = 0;
     for (const kind of PREY_KIND_IDS) {
       for (const item of PREY_ITEMS) {

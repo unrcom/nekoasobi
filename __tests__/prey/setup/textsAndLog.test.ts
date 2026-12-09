@@ -6,8 +6,6 @@ import { createSetupLog, showReceived, type SetupLogSink } from '../../../src/pr
 import {
   intervalText,
   reappearText,
-  rowLabel,
-  rowSummary,
   scaleValueText,
   secondsText,
   spreadValueText,
@@ -15,22 +13,20 @@ import {
 } from '../../../src/preySetup/rowText';
 
 describe('U9 FT-WF1-text: 数と間の文（interaction-spec §2）', () => {
-  it('U9 FT-WF1-text: 「3 匹・12 秒 ± 5 秒」「3 匹・12 秒」「3 匹・すぐ」', () => {
-    expect(rowSummary(3, 12, 5)).toBe('3 匹・12 秒 ± 5 秒');
-    expect(rowSummary(3, 12, 0)).toBe('3 匹・12 秒');
-    expect(rowSummary(3, 0, 0)).toBe('3 匹・すぐ');
+  it('U9 FT-WF1-text: 間の文：「12 秒 ± 5 秒」「12 秒」「すぐ」', () => {
+    expect(intervalText(12, 5)).toBe('12 秒 ± 5 秒');
+    expect(intervalText(12, 0)).toBe('12 秒');
+    expect(intervalText(0, 0)).toBe('すぐ');
   });
 
   it('U9 FT-WF1-text: 秒は整数なら小数を書かず、半端なときだけ小数 1 桁（0.5・12.5）', () => {
     expect(secondsText(12)).toBe('12');
     expect(secondsText(0.5)).toBe('0.5');
     expect(secondsText(12.5)).toBe('12.5');
-    expect(rowSummary(1, 0.5, 0)).toBe('1 匹・0.5 秒');
+    expect(intervalText(0.5, 0)).toBe('0.5 秒');
   });
 
-  it('U9 FT-WF1-text: 行の読み上げ（選んでいる・選んでいない）と、S8 の「再び出てくるまで」は同じ書き方', () => {
-    expect(rowLabel('ネズミ', true, 3, 12, 5)).toBe('ネズミ、選んでいます、3 匹、12 秒 ± 5 秒');
-    expect(rowLabel('じゃらし', false, 3, 12, 5)).toBe('じゃらし、選んでいません');
+  it('U9 FT-WF1-text: S8 の「再び出てくるまで」の書き方', () => {
     expect(reappearText(12, 5)).toBe('再び出てくるまで：12 秒 ± 5 秒');
     expect(reappearText(0, 0)).toBe('再び出てくるまで：すぐ');
     expect(intervalText(0, 3)).toBe('すぐ');

@@ -11,9 +11,13 @@ const ROOT = join(__dirname, '../../..');
 const FILES: string[] = [
   ...readdirSync(join(ROOT, 'src/preySetup')).map((f) => `src/preySetup/${f}`),
   'src/ui/PreyPreview.tsx',
-  'src/ui/PreyRow.tsx',
   'src/ui/PreviewFpsMeter.tsx',
-  'src/screens/PreySelectScreen.tsx',
+  // 0.4.0 U3 の新しい部品（NFR6.1：通信・保存の部品を読まない見張りに入れる）
+  'src/ui/ReasonButton.tsx',
+  'src/ui/PreyStill.tsx',
+  'src/ui/PreyKindPicker.tsx',
+  'src/ui/PreyStepCard.tsx',
+  'src/screens/PreyOrderScreen.tsx',
   'src/screens/PreySettingsScreen.tsx',
   'app/prey/index.tsx',
   'app/prey/[kind].tsx',
@@ -40,9 +44,12 @@ const ALLOWED_PREFIXES = [
   'src/ui/ValueSlider',
   'src/ui/announcer',
   'src/ui/PreyPreview',
-  'src/ui/PreyRow',
   'src/ui/PreviewFpsMeter',
-  'src/screens/PreySelectScreen',
+  'src/ui/ReasonButton',
+  'src/ui/PreyStill',
+  'src/ui/PreyKindPicker',
+  'src/ui/PreyStepCard',
+  'src/screens/PreyOrderScreen',
   'src/screens/PreySettingsScreen',
 ];
 
@@ -117,7 +124,8 @@ describe('U9 UT-01: ソースを調べる（読み込んでよいものの一覧
 
 describe('U9 UT-02: 道のファイルの確かめ（コードの確かめ）', () => {
   it('U9 UT-02: S7・S8 の道のファイルは、画面を出すだけ（約束の道 /prey・/prey/[kind]）。守る組の外に、道を足していない', () => {
-    expect(readFileSync(join(ROOT, 'app/prey/index.tsx'), 'utf8')).toContain('PreySelectScreen');
+    expect(readFileSync(join(ROOT, 'app/prey/index.tsx'), 'utf8')).toContain('PreyOrderScreen'); // v0.4.0 U3：S7 は「獲物の順番」の画面
+    expect(readFileSync(join(ROOT, 'app/prey/index.tsx'), 'utf8')).not.toContain('PreySelectScreen');
     expect(readFileSync(join(ROOT, 'app/prey/[kind].tsx'), 'utf8')).toContain('PreySettingsScreen');
     // 住所の振り分けは RootNavigator だけ（S0 を終えた人だけの組。`rootNavigator.test.tsx` の U9 UT-02 が、本物の expo-router で確かめる）
     for (const f of ['app/prey/index.tsx', 'app/prey/[kind].tsx']) expect(readFileSync(join(ROOT, f), 'utf8')).not.toMatch(/Redirect|router\./);

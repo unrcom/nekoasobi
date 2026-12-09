@@ -15,9 +15,11 @@ import { FlatList, StyleSheet, Text, View } from 'react-native';
 
 import type { ListedRecord } from '../account/recordSyncTypes';
 import { displayDurationMs, formatDuration, formatPlayedAt, normalizeMemo } from '../domain/records';
+import { canStartPlay } from '../settings';
+import { HOME_TEXT } from '../shell/homeTexts';
 import { cappedText, recordRowLabel, RECORDS_TEXT, splitText } from '../shell/recordsTexts';
-import { usePorts } from '../state/AppStateProvider';
-import { BackHeader, Button, ErrorMessage, Heading, NoticeBanner, Screen } from '../ui/controls';
+import { usePlay, usePorts } from '../state/AppStateProvider';
+import { BackHeader, Button, ErrorMessage, Heading, NoticeBanner, Screen, StatusText } from '../ui/controls';
 import { useFocusOn, usePressOnce } from '../ui/hooks';
 import { MemoEditor } from '../ui/MemoEditor';
 import { RETENTION_NOTICE_ON, RETENTION_NOTICE_TEXT } from '../ui/retentionNotice';
@@ -39,6 +41,9 @@ export type RecordsScreenProps = {
 export function RecordsScreen({ focusHandleOf }: RecordsScreenProps) {
   const router = useRouter();
   const { records: sync } = usePorts();
+  // v0.4.0（U3）：記録が 0 件のときの「遊ぶ」も、順番が空なら押せない（ホームと同じ答え。U1 の `canStartPlay`。BR3.1）
+  const { settings } = usePlay();
+  const playBlocked = !canStartPlay(settings).canStart;
   const backRef = useRef<unknown>(null);
   useFocusOn(backRef, true, focusHandleOf);
 
@@ -139,7 +144,8 @@ export function RecordsScreen({ focusHandleOf }: RecordsScreenProps) {
       return (
         <View style={styles.center} testID="records-empty">
           <Text style={styles.body}>{RECORDS_TEXT.empty}</Text>
-          <Button label={RECORDS_TEXT.play} onPress={() => router.push('/guide')} testID="records-play-button" />
+          <Button label={RECORDS_TEXT.play} onPress={() => router.push('/guide')} disabled={playBlocked} testID="records-play-button" />
+          {playBlocked ? <StatusText text={HOME_TEXT.playBlocked} testID="records-play-blocked" /> : null}
           <NoticeBanner muted text={RECORDS_TEXT.M13} testID="records-M13" />
         </View>
       );

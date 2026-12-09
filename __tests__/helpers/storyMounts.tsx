@@ -25,6 +25,11 @@ export function withSelected(ids: readonly string[]): DeviceSettings {
   return { ...base, preySetups: base.preySetups.map((s) => ({ ...s, selected: ids.includes(s.kindId) })) };
 }
 
+/** 獲物の順番（段の種類の id を、並びの順に）を決めた設定。各段は 1 匹・30 秒（v0.4.0 U3。ホームの要約・「遊ばせる」の押せるかを決める） */
+export function withOrder(ids: readonly string[]): DeviceSettings {
+  return { ...defaults(TEST_CATALOG), preyOrder: ids.map((kindId) => ({ kindId, count: 1, displaySeconds: 30 })) };
+}
+
 function provider(rig: TestRig, child: React.ReactElement) {
   return (
     <AppStateProvider

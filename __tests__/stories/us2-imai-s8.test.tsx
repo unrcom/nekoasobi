@@ -85,15 +85,17 @@ function startEvent(stamp: number) {
 }
 
 describe('今井さん：S8 のスライダーに名前と今の値が見える（B-30。US2.2）', () => {
-  test('AC2.2.1 4 つのスライダー（間・ばらつき・大きさ・速さ）に、見える名前と今の値が出る。「数」は押す形で、スライダーではない', async () => {
+  test('AC2.2.1 4 つのスライダー（間・ばらつき・大きさ・速さ）に、見える名前と今の値が出る。V4U3 から、「数」の行は S8 にない（数は順番の段が持つ。AC1.5.5・AC1.5.6）', async () => {
     await mount();
     expect([textOf('prey-settings-interval-name'), textOf('prey-settings-interval-value')].join('|')).toBe('間|12 秒');
     expect([textOf('prey-settings-spread-name'), textOf('prey-settings-spread-value')].join('|')).toBe('ばらつき|± 5 秒');
     expect([textOf('prey-settings-size-name'), textOf('prey-settings-size-value')].join('|')).toBe('大きさ|1.0 倍');
     expect([textOf('prey-settings-speed-name'), textOf('prey-settings-speed-value')].join('|')).toBe('速さ|1.0 倍');
-    // 「数」は、「−」「＋」の部品（スライダーの役割を持たない）
+    // 「数」の行（「−」「＋」の部品）は、もうない
     expect(screen.queryByTestId('prey-settings-count-name')).toBeNull();
-    expect(t('prey-settings-count-dec')).toBeTruthy();
+    expect(screen.queryByTestId('prey-settings-count')).toBeNull();
+    expect(screen.queryByTestId('prey-settings-count-dec')).toBeNull();
+    expect(screen.queryByTestId('prey-settings-count-inc')).toBeNull();
     const adjustables = ['interval', 'spread', 'size', 'speed'].map((n) => t(`prey-settings-${n}`).props.accessibilityRole);
     expect(adjustables).toEqual(['adjustable', 'adjustable', 'adjustable', 'adjustable']);
   });
@@ -399,7 +401,7 @@ describe('今井さん：S8 で「間」と「大きさ」を変えて保存し�
     await mountFlow(flow);
     await press('home-prey');
     expect(currentPath()).toBe('/prey');
-    await press('prey-row-mouse-settings');
+    await press('prey-step-3-settings'); // 順番の 4 番目の段（初めの順番は、7 種類をカタログの並びで 1 段ずつ。ネズミは位置 3）
     expect(currentPath()).toBe('/prey/mouse');
     expect(textOf('prey-settings-interval-value')).toBe('12 秒'); // 保存してあった値
     await drag('prey-settings-interval', 100); // 0〜30 秒（幅 150 pt）の 100 pt = 20 秒
@@ -408,7 +410,7 @@ describe('今井さん：S8 で「間」と「大きさ」を変えて保存し�
     expect(textOf('prey-settings-size-value')).toBe('1.5 倍');
     await press('prey-settings-back');
     expect(currentPath()).toBe('/prey');
-    await press('prey-select-back');
+    await press('prey-order-back');
     expect(currentPath()).toBe('/');
   }
 

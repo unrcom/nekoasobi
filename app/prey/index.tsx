@@ -1,8 +1,8 @@
-/** S7 獲物選択（`/prey`）。画面の中身は `src/screens/PreySelectScreen.tsx`（route が home のとき、`RootNavigator` が開く） */
+/** S7 獲物の順番（`/prey`）。画面の中身は `src/screens/PreyOrderScreen.tsx`（route が home のとき、`RootNavigator` が開く） */
 import React from 'react';
 
-import { PreySelectScreen } from '../../src/screens/PreySelectScreen';
+import { PreyOrderScreen } from '../../src/screens/PreyOrderScreen';
 
-export default function PreySelect() {
-  return <PreySelectScreen />;
+export default function PreyOrder() {
+  return <PreyOrderScreen />;
 }

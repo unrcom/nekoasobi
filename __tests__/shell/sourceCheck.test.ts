@@ -137,6 +137,8 @@ describe('UT-17: ・UT-29: （src/screens の全部と、src/ui の新しい部�
   const UI_NEW = [
     'AccountSection.tsx', 'AppleButton.tsx', 'ConfirmDialog.tsx', 'InAppPageLink.tsx', 'LoadingView.tsx', 'PendingBanner.tsx',
     'MemoEditor.tsx', 'Stepper.tsx', 'ValueSlider.tsx', 'choices.tsx', 'sliderDrag.ts', 'sliderMath.ts', 'pageUrls.ts', 'retentionNotice.ts',
+    // 0.4.0 U3 の新しい部品
+    'ReasonButton.tsx', 'PreyStill.tsx', 'PreyKindPicker.tsx', 'PreyStepCard.tsx',
   ];
   const targets = [
     ...SCREEN_FILES.map((f) => ({ name: `screens/${f}`, path: join(ROOT, 'src', 'screens', f) })),

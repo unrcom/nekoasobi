@@ -26,10 +26,15 @@ const VERSION = 'v0.3.0 (13)';
 
 beforeEach(() => resetRouter());
 
-/** 「✓」の獲物の id を決めた設定（それ以外は ✓ なし） */
+/** 「✓」の獲物の id を決めた設定（それ以外は ✓ なし）。古い要約・古い操作の試験（U4 が消すまで残る）だけが使う */
 function withSelected(ids: string[]): DeviceSettings {
   const base = defaults(TEST_CATALOG);
   return { ...base, preySetups: base.preySetups.map((s) => ({ ...s, selected: ids.includes(s.kindId) })) };
+}
+
+/** 獲物の順番（段の種類の id を、並びの順に）を決めた設定。各 1 匹・30 秒（U3） */
+function withOrder(ids: string[]): DeviceSettings {
+  return { ...defaults(TEST_CATALOG), preyOrder: ids.map((kindId) => ({ kindId, count: 1, displaySeconds: 30 })) };
 }
 
 type MountOptions = {
@@ -71,14 +76,14 @@ const label = (id: string) => screen.getByTestId(id).props.accessibilityLabel as
 describe('UT-28: S2 の表示（FR11.1・FR8.7）', () => {
   it('見出し「ホーム」・アプリ名・4 つの入口（遊ぶ・獲物・記録・設定）・要約・版が出る。入口は決めた住所へ', async () => {
     const rig = createRig();
-    await mount(rig, { settings: withSelected(['string', 'mouse', 'kedama']) });
+    await mount(rig, { settings: withOrder(['string', 'mouse', 'kedama']) });
     expect(screen.getByRole('header', { name: 'ホーム' })).toBeTruthy();
     expect(screen.getByTestId('home-app-name')).toHaveTextContent('ネコあそび');
     expect(screen.getByRole('button', { name: HOME_TEXT.play })).toBeTruthy();
     expect(screen.getByRole('button', { name: HOME_TEXT.prey })).toBeTruthy();
     expect(screen.getByRole('button', { name: HOME_TEXT.records })).toBeTruthy();
     expect(screen.getByRole('button', { name: HOME_TEXT.settings })).toBeTruthy();
-    expect(screen.getByTestId('home-prey-summary')).toHaveTextContent('選んでいる獲物：紐・ネズミ・けだま（3 種類）');
+    expect(screen.getByTestId('home-prey-summary')).toHaveTextContent('獲物の順番：紐 → ネズミ → けだま');
     expect(label('home-version')).toBe(VERSION);
 
     await fireEvent.press(screen.getByTestId('home-play'));
@@ -106,16 +111,75 @@ describe('UT-28: S2 の表示（FR11.1・FR8.7）', () => {
   });
 
   it.each([
-    [['string'], '選んでいる獲物：紐（1 種類）'],
-    [['string', 'mouse', 'kedama'], '選んでいる獲物：紐・ネズミ・けだま（3 種類）'],
-    // 0.3.1（B-06）：4 種類から「ほか ○ 種類」だけ（「（○ 種類）」を付けない）
-    [['string', 'tail', 'teaser', 'mouse'], '選んでいる獲物：紐・しっぽ ほか 2 種類'],
-    [TEST_CATALOG.map((k) => k.id), '選んでいる獲物：紐・しっぽ ほか 5 種類'],
-  ])('要約の書き方：%j', async (ids, expected) => {
+    [['string'], '獲物の順番：紐'],
+    [['string', 'mouse'], '獲物の順番：紐 → ネズミ'],
+    [['string', 'mouse', 'kedama'], '獲物の順番：紐 → ネズミ → けだま'],
+    // v0.4.0（BR3.2）：4 段から、最初の 3 段のあとに「ほか ○ 段」（○ ＝ 段の数 − 3）
+    [['string', 'tail', 'teaser', 'mouse'], '獲物の順番：紐 → しっぽ → じゃらし ほか 1 段'],
+    [['string', 'tail', 'teaser', 'mouse', 'bird'], '獲物の順番：紐 → しっぽ → じゃらし ほか 2 段'],
+    // 同じ種類が続いても、段ごとに名前を出す
+    [['mouse', 'mouse', 'bird', 'mouse', 'mouse'], '獲物の順番：ネズミ → ネズミ → 小鳥 ほか 2 段'],
+    // 14 段でも、文は最初の 3 段だけから作る
+    [Array.from({ length: 14 }, (_, i) => TEST_CATALOG[i % 7].id), '獲物の順番：紐 → しっぽ → じゃらし ほか 11 段'],
+  ])('V4U3-BR3.2: 要約の書き方：%j', async (ids, expected) => {
     const rig = createRig();
-    await mount(rig, { settings: withSelected(ids) });
+    await mount(rig, { settings: withOrder(ids) });
     expect(screen.getByTestId('home-prey-summary')).toHaveTextContent(expected);
     expect(screen.getByTestId('home-prey-summary').props.children).toBe(expected); // 文字そのまま（余りがない）
+    expect(screen.queryByTestId('home-play-blocked')).toBeNull();
+  });
+
+  describe('V4U3-BR3.1: 「ネコを遊ばせる」は、順番が空のとき押せず、理由の行が出る', () => {
+    it('V4U3-BR3.1: 順番が空のとき、押せない見た目で、押しても /guide へ進まない。理由の行が出て、要約は出ない', async () => {
+      await mount(createRig(), { settings: withOrder([]) });
+      const play = screen.getByTestId('home-play');
+      expect(play.props.accessibilityState.disabled).toBe(true);
+      expect(screen.getByTestId('home-play-blocked')).toHaveTextContent(HOME_TEXT.playBlocked);
+      expect(screen.queryByTestId('home-prey-summary')).toBeNull();
+      await fireEvent.press(play);
+      expect(mockRouter.push).not.toHaveBeenCalled();
+    });
+
+    it('V4U3-BR3.1: 順番が空でも、「獲物」「記録」「設定」は押せる（獲物で段を足しに行ける）', async () => {
+      await mount(createRig(), { settings: withOrder([]) });
+      await fireEvent.press(screen.getByTestId('home-prey'));
+      await fireEvent.press(screen.getByTestId('home-records'));
+      await fireEvent.press(screen.getByTestId('home-settings'));
+      expect(mockRouter.push.mock.calls.map((c) => c[0])).toEqual(['/prey', '/records', '/settings']);
+    });
+
+    it('V4U3-BR3.1: 段が 1 つあれば、押せる（理由の行は出ない）。押すと /guide へ', async () => {
+      await mount(createRig(), { settings: withOrder(['mouse']) });
+      expect(screen.getByTestId('home-play').props.accessibilityState.disabled).toBe(false);
+      expect(screen.queryByTestId('home-play-blocked')).toBeNull();
+      await fireEvent.press(screen.getByTestId('home-play'));
+      expect(mockRouter.push).toHaveBeenCalledWith('/guide');
+    });
+
+    it('V4U3-BR3.1: 読み込み中は、今のまま（押せる・理由の行なし）。順番が空の設定でも、読み込めるまでは止めない', async () => {
+      const rig = createRig();
+      rig.settings.setRead({ status: 'ok', notice: false, settings: withOrder([]) });
+      await render(
+        <AppStateProvider
+          services={rig.services}
+          speak={(t) => void rig.spoken.push(t)}
+          appState={{ currentState: 'active', addEventListener: (_t, l) => rig.appState.addEventListener('change', l as never) }}
+        >
+          <HomeScreen focusHandleOf={() => 3} versionLabel={VERSION} />
+        </AppStateProvider>,
+      );
+      await act(async () => undefined); // 起動はまだ終わっていない（アカウントの知らせが来ていない）
+      expect(screen.getByTestId('home-play').props.accessibilityState.disabled).toBe(false);
+      expect(screen.queryByTestId('home-play-blocked')).toBeNull();
+    });
+
+    it('V4U3-BR3.1: 設定を読めなかったとき（M32）は、U1 が戻した初めの順番（7 段）が出る。押せて、理由の行はなく、「設定を読めませんでした」が出る', async () => {
+      await mount(createRig(), { repaired: true });
+      expect(screen.getByTestId('home-play').props.accessibilityState.disabled).toBe(false);
+      expect(screen.queryByTestId('home-play-blocked')).toBeNull();
+      expect(screen.getByTestId('home-settings-unreadable')).toBeTruthy();
+      expect(screen.getByTestId('home-prey-summary')).toHaveTextContent('獲物の順番：紐 → しっぽ → じゃらし ほか 4 段');
+    });
   });
 
   it('M32：S7・S8・S9 に印が残っている間は、要約の下に「設定を読めませんでした」。要約はそのまま出す。印がなければ出ない', async () => {
@@ -127,7 +191,7 @@ describe('UT-28: S2 の表示（FR11.1・FR8.7）', () => {
 
   it('M32 の印がなければ、「設定を読めませんでした」は出ない', async () => {
     const rig = createRig();
-    await mount(rig, { settings: withSelected(['string']) });
+    await mount(rig, { settings: withOrder(['string']) });
     expect(screen.getByTestId('home-prey-summary')).toBeTruthy();
     expect(screen.queryByTestId('home-settings-unreadable')).toBeNull();
   });

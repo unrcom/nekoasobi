@@ -7,10 +7,12 @@ import React from 'react';
 
 import { parseFpsLines, type TallyWindow } from '../../../src/preySetup/fpsTally';
 import { MEASURE_LINES } from '../../../src/preySetup/measureLines';
-import { PreySelectScreen } from '../../../src/screens/PreySelectScreen';
+import { PreyOrderScreen } from '../../../src/screens/PreyOrderScreen';
+import { PreySettingsScreen } from '../../../src/screens/PreySettingsScreen';
 import { PreviewFpsMeter } from '../../../src/ui/PreviewFpsMeter';
 import { resetFocus } from '../../helpers/u9/fakeFocus';
 import { resetRig, rig } from '../../helpers/u9/previewRig';
+import { setParams } from '../../helpers/u9/routerU9';
 import { createRig, mountScreen, prepareEnv } from '../../helpers/u9/screens';
 
 jest.mock('expo-router', () => require('../../helpers/u9/routerU9'));
@@ -54,20 +56,31 @@ async function mountMeter(over: { windowMs?: number | null; emit?: (l: string) =
 }
 
 describe('U9 PT-12: 確かめ用の表示（オフでは何も付かない）', () => {
-  it('U9 PT-12: オフのとき、コマ数の部品（useFrameCallback）が付かない。オンのときは 1 つ増える（動いている見本の数を書く SharedValue も、オンのときだけ渡される）', async () => {
+  // 0.4.0 U3：S7 から動く見本（と、この測りの表示）がなくなった。測りの表示が残るのは S8 だけ（見本は 1 つ）
+  it('U9 PT-12: オフのとき、コマ数の部品（useFrameCallback）が付かない。オンのときは 1 つ増える（動いている見本の数を書く SharedValue も、オンのときだけ渡される）。S8 の画面で確かめる', async () => {
+    setParams({ kind: 'mouse' });
     const off = createRig();
-    const a = await mountScreen(<PreySelectScreen focusHandleOf={() => 3} />, off);
+    const a = await mountScreen(<PreySettingsScreen focusHandleOf={() => 3} />, off);
     const distinct = () => new Set(rig.frameCalls.map((c) => c.cb)).size;
     const withoutMeter = distinct();
-    expect(withoutMeter).toBe(7); // 7 つの見本だけ
-    expect(screen.queryByTestId('fps-meter-S7')).toBeNull();
+    expect(withoutMeter).toBe(1); // 1 つの見本だけ
+    expect(screen.queryByTestId('fps-meter-S8')).toBeNull();
     await a.unmount();
     resetRig();
     const on = createRig();
     on.flags.loaded = { cameraDebugOn: true };
-    await mountScreen(<PreySelectScreen focusHandleOf={() => 3} />, on);
-    expect(screen.getByTestId('fps-meter-S7', { includeHiddenElements: true })).toBeTruthy();
+    await mountScreen(<PreySettingsScreen focusHandleOf={() => 3} />, on);
+    expect(screen.getByTestId('fps-meter-S8', { includeHiddenElements: true })).toBeTruthy();
     expect(distinct()).toBeGreaterThan(withoutMeter);
+  });
+
+  it('V4U3-BR1.5: 新しい S7（獲物の順番）は、動く見本も、コマ数の測りの表示も出さない（確かめ用の表示がオンでも）。コマの関数を 1 つも付けない', async () => {
+    const on = createRig();
+    on.flags.loaded = { cameraDebugOn: true };
+    await mountScreen(<PreyOrderScreen focusHandleOf={() => 3} />, on);
+    expect(rig.frameCalls).toHaveLength(0);
+    expect(screen.queryByTestId('fps-meter-S7', { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId(/fps-meter/, { includeHiddenElements: true })).toBeNull();
   });
 
   it('U9 PT-12: オンで、見本が動いて止まると、窓が 1 つ出て、ログが 2 行（読み取りの形に合う）。画面の隅にも出る', async () => {

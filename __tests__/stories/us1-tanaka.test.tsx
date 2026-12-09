@@ -29,7 +29,7 @@ import {
 import * as domain from '../../src/domain/records';
 import { PREY_KINDS } from '../../src/prey/kinds';
 import { toyPalette } from '../../src/prey/kinds/palette';
-import { preySummaryLine, selectedPreyNames } from '../../src/shell/homeTexts';
+import { orderStepNames, orderSummaryLine } from '../../src/shell/homeTexts';
 import { RECORDS_TEXT, recordRowLabel } from '../../src/shell/recordsTexts';
 import { PENDING_BLOCKED_TEXT } from '../../src/ui/PendingBanner';
 import { formatAppVersion } from '../../src/ui/appVersion';
@@ -41,7 +41,7 @@ import { clearLatestResult, getLatestResult } from '../../src/state/resultStore'
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
 import { createHarness } from '../helpers/settingsHarness';
-import { createRig, flush, mountHome, mountRecords, mountSettings, playRecord, VERSION_LABEL, withSelected } from '../helpers/storyMounts';
+import { createRig, flush, mountHome, mountRecords, mountSettings, playRecord, VERSION_LABEL, withOrder } from '../helpers/storyMounts';
 import { findInAppTexts, literalsOf, stringsIn } from '../helpers/screenTextScan';
 import { alphaStroke, lineStroke } from '../fixtures/strokes';
 import { flowLook } from '../helpers/flowLookHost';
@@ -112,32 +112,32 @@ describe('田中さん：初めて入れた端末の背景は「白」（B-37。
 // Step 13：ホームの獲物の要約（B-06）と、記録の画面（B-05・B-08）
 // ======================================================================
 
-/** 実際の獲物の名前（PreyCatalog の並び）で、id を名前にする */
-const namesOf = (ids: readonly string[]) => PREY_KINDS.filter((k) => ids.includes(k.id)).map((k) => k.name);
-
-describe('田中さん：ホームの獲物の要約（B-06。US1.6）', () => {
+// v0.4.0 U3：要約は「獲物の順番：A → B → C」（最初の 3 段・4 段から「ほか ○ 段」）に変わった（BR3.2）。
+// B-06 の性質（名前を並べ、数を二重に言わない）は、新しい要約でも守る。
+describe('田中さん：ホームの獲物の要約（B-06。US1.6。v0.4.0 で「獲物の順番」の要約に変わった）', () => {
   test.each([
     [['mouse']],
     [['mouse', 'bird']],
     [['mouse', 'bird', 'kedama']],
-  ])('AC1.6.2 獲物を %j（1・2・3 種類）選んでいると、ホームは全部の名前を「・」でつなぎ、「（○ 種類）」が付く', async (ids) => {
-    await mountHome(createRig(), { settings: withSelected(ids) });
-    const names = namesOf(ids);
+  ])('AC1.6.2 獲物を %j（1・2・3 段）入れていると、ホームは全部の名前を「 → 」でつなぐ（「ほか」は付かない）', async (ids) => {
+    await mountHome(createRig(), { settings: withOrder(ids) });
+    const names = ids.map((id) => PREY_KINDS.find((k) => k.id === id)!.name); // 段の並びのまま
     expect(names).toHaveLength(ids.length);
-    const expected = `選んでいる獲物：${names.join('・')}（${ids.length} 種類）`;
+    const expected = `獲物の順番：${names.join(' → ')}`;
     expect(screen.getByTestId('home-prey-summary').props.children).toBe(expected);
   });
 
-  test('AC1.6.2 3 種類のとき、たとえば「ネズミ・小鳥・けだま（3 種類）」の形になる（ほかの言い方が混ざらない）', async () => {
-    await mountHome(createRig(), { settings: withSelected(['mouse', 'bird', 'kedama']) });
-    expect(screen.getByTestId('home-prey-summary').props.children).toMatch(/^選んでいる獲物：[^・]+・[^・]+・[^・]+（3 種類）$/);
-    expect(screen.getByTestId('home-prey-summary').props.children).not.toMatch(/ほか/);
+  test('AC1.6.2 3 段のとき、たとえば「ネズミ → 小鳥 → けだま」の形になる（ほかの言い方が混ざらない）', async () => {
+    await mountHome(createRig(), { settings: withOrder(['mouse', 'bird', 'kedama']) });
+    expect(screen.getByTestId('home-prey-summary').props.children).toMatch(/^獲物の順番：[^→]+ → [^→]+ → [^→ ]+$/);
+    expect(screen.getByTestId('home-prey-summary').props.children).not.toMatch(/ほか|種類/);
   });
 
-  test('AC1.6.2 3 種類までの文の作り方：名前の数 = 「（○ 種類）」の数。0 種類は文を出さない', () => {
-    expect(preySummaryLine(['紐', 'ネズミ'])).toBe('選んでいる獲物：紐・ネズミ（2 種類）');
-    expect(preySummaryLine([])).toBeUndefined();
-    expect(selectedPreyNames(withSelected(['kedama', 'string']), PREY_KINDS)).toEqual(namesOf(['kedama', 'string']));
+  test('AC1.6.2 3 段までの文の作り方：名前の数 = 段の数（「ほか」なし）。0 段は文を出さない。名前は段ごとに出る（同じ種類が続いても）', () => {
+    expect(orderSummaryLine(['紐', 'ネズミ'])).toBe('獲物の順番：紐 → ネズミ');
+    expect(orderSummaryLine(['紐', '紐'])).toBe('獲物の順番：紐 → 紐');
+    expect(orderSummaryLine([])).toBeUndefined();
+    expect(orderStepNames(withOrder(['kedama', 'string', 'kedama']), PREY_KINDS)).toEqual(['けだま', '紐', 'けだま']);
   });
 });
 

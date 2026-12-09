@@ -1,6 +1,7 @@
 /**
  * S2 ホーム（HomeScreen。WF4・Step 20）。route が home のときの入口の画面（`app/index.tsx` が返す）。
  * 並び（フォーカスの順。interaction-spec §5）：見出し「ホーム」→ 送れていない記録の帯 → ネコを遊ばせる → 獲物 → 獲物の要約 → 記録 → 設定 → 版。
+ * v0.4.0（U3）：順番が空のとき、「ネコを遊ばせる」は押せない見た目になり（押しても動かない）、理由の 1 行が下に出る。要約は出さない（BR3.1）。段があれば、要約は「獲物の順番：A → B → C」（BR3.2）。
  * 確かめ用の表示がオンのときだけ、版のそばに「ログインの復元」の 1 行（C-A7・CT-07）と、カメラ部品の確かめの入口を出す。
  * ログアウトと遊びの設定は置かない（FR8.7。設定は S9）。タブレットの横向きでは 2 列（左：遊ぶ・獲物・要約、右：記録・設定）。
  * 帯の「再試行」は AccountContext の `retryPending` を通す（U6 を直接呼ばない）。再試行の状態（idle・retrying・success・error）は、この画面だけが持つ。
@@ -10,8 +11,9 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { HOME_TEXT, loginRestoreLine, preySummaryLine, selectedPreyNames } from '../shell/homeTexts';
+import { HOME_TEXT, loginRestoreLine, orderStepNames, orderSummaryLine } from '../shell/homeTexts';
 import { PREY_KINDS } from '../prey/kinds';
+import { canStartPlay } from '../settings';
 import { useAccount, usePlay, useScreen } from '../state/AppStateProvider';
 import { AppName, Button, Heading, StatusText, Screen } from '../ui/controls';
 import { useFocusOn } from '../ui/hooks';
@@ -45,7 +47,7 @@ export function HomeScreen({ focusHandleOf, versionLabel }: HomeScreenProps) {
   const router = useRouter();
   const account = useAccount();
   const { settings, toggleCameraDebug } = usePlay();
-  const { cameraProbeOn, notices } = useScreen();
+  const { ready, cameraProbeOn, notices } = useScreen();
   const layout = useLayout();
   const headingRef = useRef<unknown>(null);
 
@@ -89,19 +91,26 @@ export function HomeScreen({ focusHandleOf, versionLabel }: HomeScreenProps) {
   const stillPending = phase === 'pending' && status.count >= 1;
   const shownRetryState: RetryState = retryState === 'success' && stillPending ? 'idle' : retryState;
 
-  const summary = preySummaryLine(selectedPreyNames(settings, PREY_KINDS));
+  // 「ネコを遊ばせる」を押せるか：U1 の `canStartPlay` に聞く（BR3.1。画面で段の数を数えない）。読み込み中は、今のまま（押せる）
+  const playBlocked = ready && !canStartPlay(settings).canStart;
+  // 獲物の要約：順番の最初の 3 段（BR3.2）。押せないとき（順番が空）は出さない。理由の行が代わりに出る
+  const summary = playBlocked ? undefined : orderSummaryLine(orderStepNames(settings, PREY_KINDS));
   const settingsUnreadable = Object.values(notices).some(Boolean);
   const restoreLine = cameraProbeOn ? loginRestoreLine(account.loginRestore) : undefined;
   const label = versionLabel ?? appVersionLabel();
   const twoColumns = layout.columns === 2;
 
   const playButton = (
-    <Button
-      label={HOME_TEXT.play}
-      size="large"
-      onPress={() => router.push(HOME_ROUTES.play)}
-      testID="home-play"
-    />
+    <>
+      <Button
+        label={HOME_TEXT.play}
+        size="large"
+        onPress={() => router.push(HOME_ROUTES.play)}
+        disabled={playBlocked}
+        testID="home-play"
+      />
+      {playBlocked ? <StatusText text={HOME_TEXT.playBlocked} testID="home-play-blocked" /> : null}
+    </>
   );
   const preyBlock = (
     <>

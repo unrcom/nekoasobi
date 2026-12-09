@@ -21,14 +21,14 @@ import {
 } from '../../src/domain/playSession';
 import { PREY_KINDS } from '../../src/prey/kinds';
 import { SETUP_TEXT } from '../../src/preySetup/setupTexts';
-import { preySummaryLine } from '../../src/shell/homeTexts';
+import { orderSummaryLine } from '../../src/shell/homeTexts';
 import { PreySettingsScreen } from '../../src/screens/PreySettingsScreen';
 import type { DeviceSettings } from '../../src/settings/types';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
 import { resetFocus } from '../helpers/u9/fakeFocus';
 import { resetRig } from '../helpers/u9/previewRig';
 import { setParams } from '../helpers/u9/routerU9';
-import { mountHome, mountRecords, mountSettings, mountWelcome, withSelected } from '../helpers/storyMounts';
+import { mountHome, mountRecords, mountSettings, mountWelcome, withOrder } from '../helpers/storyMounts';
 import { createRig, flush, mountScreen, noneSelected, prepareEnv, touch as touchAt } from '../helpers/u9/screens';
 import { drawStroke } from '../helpers/appHarness';
 import { anonymousDevice, createFlow, currentPath, mountFlow, serveInsertedRecords } from '../helpers/flowHarness';
@@ -80,44 +80,47 @@ async function mount(settings: DeviceSettings = mouseOnly(), options: { ready?: 
   return { r, view };
 }
 
-describe('横尾さん：ホームの獲物の要約は、数を二重に言わない（B-06。US4.3）', () => {
+// v0.4.0 U3：ホームの要約は、「選んでいる獲物」から「獲物の順番：A → B → C」（最初の 3 段・4 段から「ほか ○ 段」）に変わった（BR3.2）。
+// B-06（数を二重に言わない）の性質は、新しい要約でも守る：名前の数と「ほか ○ 段」の数で、段の数が 1 回だけ分かる。
+describe('横尾さん：ホームの獲物の要約は、数を二重に言わない（B-06。US4.3。v0.4.0 で「獲物の順番」の要約に変わった）', () => {
   const ALL = PREY_KINDS.map((k) => k.id);
   const nameOf = (id: string) => PREY_KINDS.find((k) => k.id === id)!.name;
   const summary = () => screen.getByTestId('home-prey-summary').props.children as string;
 
-  test('AC4.3.1 獲物を 7 種類選んでいると、要約は「選んでいる獲物：A・B ほか 5 種類」。「（7 種類）」は付かない', async () => {
+  test('AC4.3.1 獲物を 7 段入れていると、要約は「獲物の順番：A → B → C ほか 4 段」。「（7 種類）」「7 段」は付かない', async () => {
     expect(ALL).toHaveLength(7);
-    await mountHome(createRig(), { settings: withSelected(ALL) });
-    expect(summary()).toBe(`選んでいる獲物：${nameOf(ALL[0])}・${nameOf(ALL[1])} ほか 5 種類`);
+    await mountHome(createRig(), { settings: withOrder(ALL) });
+    expect(summary()).toBe(`獲物の順番：${nameOf(ALL[0])} → ${nameOf(ALL[1])} → ${nameOf(ALL[2])} ほか 4 段`);
     expect(summary()).not.toMatch(/（\d+ 種類）/);
-    expect(summary()).not.toMatch(/7 種類/);
+    expect(summary()).not.toMatch(/7 (種類|段)/);
   });
 
-  test('AC4.3.2 獲物を 4 種類選んでいると、「A・B ほか 2 種類」の形。「（4 種類）」は付かない', async () => {
+  test('AC4.3.2 獲物を 4 段入れていると、「A → B → C ほか 1 段」の形（段の並びのまま。一覧の並びに直さない）', async () => {
     const four = ['mouse', 'bird', 'kedama', 'ball'];
-    await mountHome(createRig(), { settings: withSelected(four) });
-    const names = PREY_KINDS.filter((k) => four.includes(k.id)).map((k) => k.name); // 一覧の並び
-    expect(summary()).toBe(`選んでいる獲物：${names[0]}・${names[1]} ほか 2 種類`);
+    await mountHome(createRig(), { settings: withOrder(four) });
+    expect(summary()).toBe(`獲物の順番：${nameOf('mouse')} → ${nameOf('bird')} → ${nameOf('kedama')} ほか 1 段`);
     expect(summary()).not.toMatch(/（4 種類）/);
   });
 
   test.each([
-    [4, 2],
-    [5, 3],
-    [6, 4],
-    [7, 5],
-  ])('AC4.3.1・AC4.3.2 %i 種類のとき、「ほか」の数は %i（全部の数 − 2）。名前は並びの初めの 2 つだけ', (n, rest) => {
-    const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G'].slice(0, n);
-    expect(preySummaryLine(names)).toBe(`選んでいる獲物：A・B ほか ${rest} 種類`);
+    [4, 1],
+    [5, 2],
+    [6, 3],
+    [7, 4],
+    [14, 11],
+  ])('AC4.3.1・AC4.3.2 %i 段のとき、「ほか」の数は %i（段の数 − 3）。名前は並びの初めの 3 つだけ', (n, rest) => {
+    const names = Array.from({ length: n }, (_, i) => String.fromCharCode(65 + i));
+    expect(orderSummaryLine(names)).toBe(`獲物の順番：A → B → C ほか ${rest} 段`);
   });
 
-  test('AC4.3.1 3 種類までは、今までどおり全部の名前と「（○ 種類）」（境目は 3 と 4）', () => {
-    expect(preySummaryLine(['A', 'B', 'C'])).toBe('選んでいる獲物：A・B・C（3 種類）');
-    expect(preySummaryLine(['A', 'B', 'C', 'D'])).toBe('選んでいる獲物：A・B ほか 2 種類');
+  test('AC4.3.1 3 段までは、全部の名前（「ほか」は付かない）。境目は 3 と 4', () => {
+    expect(orderSummaryLine(['A', 'B', 'C'])).toBe('獲物の順番：A → B → C');
+    expect(orderSummaryLine(['A', 'B', 'C', 'D'])).toBe('獲物の順番：A → B → C ほか 1 段');
+    expect(orderSummaryLine([])).toBeUndefined();
   });
 
   test('AC4.3.3（自動の側。実機が要る）読み上げに渡る文は、見える文と同じ 1 つの文字（別の読み上げ用の文を持たない）', async () => {
-    await mountHome(createRig(), { settings: withSelected(ALL) });
+    await mountHome(createRig(), { settings: withOrder(ALL) });
     const el = screen.getByTestId('home-prey-summary');
     expect(el.props.accessibilityLabel).toBeUndefined(); // 見える文字がそのまま読まれる
     expect(typeof el.props.children).toBe('string');
@@ -288,10 +291,10 @@ describe('横尾さん：文字を最大にして読み上げが入っていて�
     await act(async () => flush(60));
   };
 
-  /** 7 種類とも ✓（要約が「ほか」の形になる）で、ネズミの間 12 秒・ばらつき 5 秒の設定を、本物の store に保存してある端末 */
+  /** 7 段（要約が「ほか ○ 段」の形になる）で、ネズミの間 12 秒・ばらつき 5 秒の設定を、本物の store に保存してある端末 */
   async function device() {
     const settings = createSettingsHarness();
-    const base = withSelected(ALL);
+    const base = withOrder(ALL);
     await settings.store.saveSettings({
       ...base,
       preySetups: base.preySetups.map((s) => (s.kindId === 'mouse' ? { ...s, count: 3, intervalSec: 12, spreadSec: 5 } : s)),
@@ -306,7 +309,7 @@ describe('横尾さん：文字を最大にして読み上げが入っていて�
 
     // ホーム（S2）：新しい要約「A・B ほか 5 種類」・版とビルド番号・ボタン
     expect(currentPath()).toBe('/');
-    expectReadable('home-prey-summary', { visible: `選んでいる獲物：${nameOf(ALL[0])}・${nameOf(ALL[1])} ほか 5 種類` });
+    expectReadable('home-prey-summary', { visible: `獲物の順番：${nameOf(ALL[0])} → ${nameOf(ALL[1])} → ${nameOf(ALL[2])} ほか 4 段` });
     expectReadable('home-version', { visible: 'v0.3.1 (29)' });
     for (const id of ['home-play', 'home-prey', 'home-records', 'home-settings']) expectReadable(id, { button: true });
 
@@ -352,11 +355,13 @@ describe('横尾さん：文字を最大にして読み上げが入っていて�
     await press('records-back');
     expect(currentPath()).toBe('/');
 
-    // 獲物の選び方（S7）→ ネズミの設定（S8）：4 つのスライダーが、名前と値を読み上げに渡し、見える名前・値と同じ
+    // 獲物の順番（S7）→ ネズミの設定（S8）：4 つのスライダーが、名前と値を読み上げに渡し、見える名前・値と同じ
+    // （S7 は、v0.4.0 U3 で「獲物の順番」の画面になった。この端末の順番は 7 段で、ネズミは 4 番目の段（位置 3））
     await press('home-prey');
     expect(currentPath()).toBe('/prey');
-    expectReadable('prey-select-heading');
-    await press('prey-row-mouse-settings');
+    expectReadable('prey-order-heading');
+    expect(ALL.indexOf('mouse')).toBe(3);
+    await press('prey-step-3-settings');
     expect(currentPath()).toBe('/prey/mouse');
     const sliders = [
       ['interval', '間', '12 秒'],
@@ -375,9 +380,9 @@ describe('横尾さん：文字を最大にして読み上げが入っていて�
       expect(cropRisks(shownName)).toEqual([]);
       expect(cropRisks(shownValue)).toEqual([]);
     }
-    expectReadable('prey-settings-back', { button: true, spoken: SETUP_TEXT.s8Back });
+    expectReadable('prey-settings-back', { button: true, spoken: SETUP_TEXT.s8BackToOrder });
     await press('prey-settings-back');
-    await press('prey-select-back');
+    await press('prey-order-back');
     expect(currentPath()).toBe('/');
 
     // 設定（S9）：「記録を守る」の見出し・説明・サインインのボタン・新しい名前の設定（AC4.5.2）
@@ -502,7 +507,9 @@ describe('横尾さん：0.3.1 で言い方を変えた文が、読み上げに�
     }
     expect(t('prey-settings-scroll').props.scrollEnabled).not.toBe(false);
     expect(t('prey-settings-scroll').props.showsVerticalScrollIndicator).toBe(false);
-    for (const id of ['prey-settings-count-dec', 'prey-settings-count-inc', 'prey-settings-reset']) {
+    expect(screen.queryByTestId('prey-settings-count-dec')).toBeNull(); // 数の行は S8 になくなった（U3。数は順番の段が持つ）
+    expect(screen.queryByTestId('prey-settings-count-inc')).toBeNull();
+    for (const id of ['prey-settings-reset']) {
       expect({ id, ...isTouchButton(t(id)) }).toMatchObject({ id, tall: true });
     }
   });

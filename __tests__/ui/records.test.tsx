@@ -9,12 +9,15 @@ import { AccessibilityInfo } from 'react-native';
 
 import type { ListedRecord, ListRecordsResult } from '../../src/account/recordSyncTypes';
 import { MEMO_MAX_LENGTH, type PlayRecord } from '../../src/domain/records';
+import { defaults } from '../../src/settings';
+import { HOME_TEXT } from '../../src/shell/homeTexts';
 import { RECORDS_TEXT } from '../../src/shell/recordsTexts';
 import { RecordsScreen } from '../../src/screens/RecordsScreen';
 import { AppStateProvider } from '../../src/state/AppStateProvider';
 import * as notice from '../../src/ui/retentionNotice';
 import { RETENTION_NOTICE_TEXT } from '../../src/ui/retentionNotice';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
+import { TEST_CATALOG } from '../helpers/settingsHarness';
 import { createRig, flush, type TestRig } from '../helpers/u7/services';
 
 jest.mock('expo-router', () => require('../helpers/routerMock'));
@@ -149,6 +152,44 @@ describe('UT-13: S6 の表示（FR6.1〜FR6.3・FR8.8）', () => {
     expect(screen.queryByText(RETENTION_NOTICE_TEXT)).toBeNull();
     await fireEvent.press(screen.getByTestId('records-play-button'));
     expect(mockRouter.push).toHaveBeenCalledWith('/guide');
+  });
+
+  describe('V4U3-BR3.1: 記録が 0 件のときの「遊ぶ」は、順番が空なら押せない（ホームと同じ答え・同じ理由の行）', () => {
+    const withOrder = (kinds: string[]) => ({
+      ...defaults(TEST_CATALOG),
+      preyOrder: kinds.map((kindId) => ({ kindId, count: 1, displaySeconds: 30 })),
+    });
+    const rigWith = (kinds: string[]) => {
+      const rig = createRig();
+      rig.settings.setRead({ status: 'ok', notice: false, settings: withOrder(kinds) });
+      return rig;
+    };
+
+    it('V4U3-BR3.1: 順番が空のとき、「遊ぶ」は押せない見た目で、押しても /guide へ進まない。理由の行が出る', async () => {
+      await mount(rigWith([]), ok([]));
+      const play = screen.getByTestId('records-play-button');
+      expect(play.props.accessibilityState.disabled).toBe(true);
+      expect(screen.getByTestId('records-play-blocked')).toHaveTextContent(HOME_TEXT.playBlocked);
+      await fireEvent.press(play);
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      expect(screen.getByText(RECORDS_TEXT.empty)).toBeTruthy(); // ほかの出し方は変えない
+      expect(screen.getByTestId('records-M13')).toBeTruthy();
+    });
+
+    it('V4U3-BR3.1: 段が 1 つでもあれば、押せる（理由の行は出ない）。押すと /guide へ', async () => {
+      await mount(rigWith(['mouse']), ok([]));
+      expect(screen.getByTestId('records-play-button').props.accessibilityState.disabled).toBe(false);
+      expect(screen.queryByTestId('records-play-blocked')).toBeNull();
+      await fireEvent.press(screen.getByTestId('records-play-button'));
+      expect(mockRouter.push).toHaveBeenCalledWith('/guide');
+    });
+
+    it('V4U3-BR3.1: 記録があるときは、順番が空でも、「遊ぶ」も理由の行も出ない（一覧の出し方は変えない）', async () => {
+      await mount(rigWith([]), ok(three.map(sent)));
+      expect(screen.queryByTestId('records-play-button')).toBeNull();
+      expect(screen.queryByTestId('records-play-blocked')).toBeNull();
+      expect(rows()).toHaveLength(3);
+    });
   });
 
   it('(f) 読み込み中は M43 も文も出ない（止めておく）。読めない（ok が偽）ときは、サーバーを読めず端末の記録だけでも、読めないときと同じ出し方で M43 も出ない', async () => {
