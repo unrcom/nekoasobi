@@ -41,6 +41,22 @@ export const BACKGROUND_OPTIONS = ['dark', 'light'] as const;
 export const ABSENT_END_DEFAULT = 30;
 export const BORED_DEFAULT = 10;
 
+/** 獲物の順番：段の数の上限（0 段は有効。BR1.1・FD-Q1） */
+export const PREY_ORDER_MAX = 14;
+/** 順番の 1 段の匹数（1〜5 の整数。BR1.4） */
+export const STEP_COUNT_MIN = 1;
+export const STEP_COUNT_MAX = 5;
+/** 順番の 1 段の見せる時間（5〜120 秒・5 秒刻み・初め 30 秒。BR1.4・BR1.8。FD-Q2） */
+export const STEP_SECONDS_MIN = 5;
+export const STEP_SECONDS_MAX = 120;
+export const STEP_SECONDS_STEP = 5;
+export const STEP_SECONDS_DEFAULT = 30;
+
+/** 遊んだ回数の上限（0〜99,999。BR5.1。上限の数は私の案） */
+export const PLAY_COUNT_MAX = 99999;
+/** 「0.3.1 でカメラを使っていた人」の印の 3 つの値（BR5.2）。初めは unmarked（まだ決めていない） */
+export const LEGACY_MARKS = ['unmarked', 'legacy', 'new'] as const;
+
 /** v0.2 までの 5 種類（読み替えで v0.2 の数を読むのは、この 5 つだけ。BR10.2・BR10.5） */
 export const LEGACY_KIND_IDS: readonly string[] = ['string', 'tail', 'teaser', 'mouse', 'bird'];
 

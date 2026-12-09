@@ -43,17 +43,20 @@ const LONG_TEXT = 'x'.repeat(3000);
 
 function longestSettings(): DeviceSettings {
   const base = defaults(PREY_KINDS);
+  // v0.4.0 U1：設定に新しい項目（順番・カメラ・回数と印）が足されたので、型の確かめが通るよう、新しい項目の初めの値だけを足した（BR8.2。動きは変えない）
   return {
+    ...base,
     preySetups: base.preySetups.map((s, i) => ({ ...s, selected: i < 2, count: 20, intervalSec: 30, spreadSec: 30, sizeScale: 2, speedScale: 2 })),
-    playPreferences: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light' },
+    playPreferences: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light', cameraOn: false },
   };
 }
 
 function shortestSettings(): DeviceSettings {
   const base = defaults(PREY_KINDS);
   return {
+    ...base, // v0.4.0 U1：新しい項目（順番・回数と印）の初めの値（BR8.2）
     preySetups: base.preySetups.map((s) => ({ ...s, count: 1, intervalSec: 0, spreadSec: 0, sizeScale: 0.5, speedScale: 0.5 })),
-    playPreferences: { playCapMinutes: 1, absentEndSeconds: 30, boredSeconds: 10, soundOn: true, background: 'dark' },
+    playPreferences: { playCapMinutes: 1, absentEndSeconds: 30, boredSeconds: 10, soundOn: true, background: 'dark', cameraOn: false },
   };
 }
 

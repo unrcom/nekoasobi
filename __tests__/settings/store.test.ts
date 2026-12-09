@@ -539,3 +539,222 @@ describe('U3 ログ（SD10。LOG1〜LOG3）', () => {
     expect(h.logs.filter((l) => l.startsWith('[settings] read_failed'))).toHaveLength(1);
   });
 });
+
+const stepOf = (kindId: string, count = 1, displaySeconds = 30) => ({ kindId, count, displaySeconds });
+const ALL_SEVEN_AT_30 = TEST_CATALOG.map((k) => stepOf(k.id));
+
+describe('V4 保存・読み直し：順番・カメラ・回数と印（BR4.1・BR4.4・BR4.6・BR4.7・BR4.8）', () => {
+  it('V4-BR4.1: 新しい項目も、同じ保存のキー（nekoui.settings.v2）の 1 つの書き込みで書く。ほかのキーを書かない', async () => {
+    const storage = createIosLikeStorage();
+    await createHarness({ storage }).store.saveSettings(longestSettings());
+    const writes = storage.calls.filter((c) => c.op === 'setItem');
+    expect(writes.map((c) => c.key)).toEqual([V2]);
+    expect(V2).toBe('nekoui.settings.v2');
+    const parsed = JSON.parse(String(storage.disk.file(V2)).trim());
+    expect(Object.keys(parsed).sort()).toEqual(['invitation', 'order', 'play', 'prey']);
+  });
+
+  it('V4-BR4.1: 書いて、起こし直して読み直すと、順番・カメラ・回数と印も、同じ設定（ok）', async () => {
+    const storage = createIosLikeStorage();
+    const settings = { ...longestSettings(), preyOrder: [stepOf('kedama', 3, 15), stepOf('string', 5, 120), stepOf('kedama', 1, 5)] };
+    expect((await createHarness({ storage }).store.saveSettings(settings)).ok).toBe(true);
+    const read = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(read.status).toBe('ok');
+    expect(read.settings).toEqual(settings);
+  });
+
+  it('V4-BR4.5: 0.3.1 までの保存（新しい項目がない文字）を読んでも、ok・知らせなし・ログなし。そのあと保存すると、新しい項目が書かれる', async () => {
+    const storage = createIosLikeStorage();
+    await storage.setItem(V2, padText(storedText({ prey: { bird: { selected: false } } })));
+    const run = storage.restart();
+    const h = createHarness({ storage: run });
+    const read = await h.store.loadSettings();
+    expect(read.status).toBe('ok');
+    expect(read.notice).toBe(false);
+    expect(h.logs).toEqual([]);
+    expect(read.settings.preyOrder.map((s) => s.kindId)).toEqual(['string', 'tail', 'teaser', 'mouse', 'ball', 'kedama']);
+    expect(String(run.disk.file(V2))).not.toMatch(/"order"/); // 読んだだけでは、書かない
+    expect((await h.store.saveSettings(read.settings)).ok).toBe(true);
+    expect(String(run.disk.file(V2))).toMatch(/"order":\[/);
+    expect((await createHarness({ storage: run.restart() }).store.loadSettings()).settings).toEqual(read.settings);
+  });
+
+  it('V4-BR4.4: 空の順番を保存して読み直すと、空のまま（ok）。初めの順番に戻らない', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    const empty = { ...defaults(TEST_CATALOG), preyOrder: [] };
+    expect(await h.store.saveSettings(empty)).toEqual({ ok: true, lastSaved: empty });
+    const read = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(read.status).toBe('ok');
+    expect(read.settings.preyOrder).toEqual([]);
+  });
+
+  it('V4-BR4.4: 空の順番を保存したあとに、段を 1 つ足した設定を保存すると、その 1 段だけが書かれる', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    await h.store.saveSettings({ ...defaults(TEST_CATALOG), preyOrder: [] });
+    await h.store.saveSettings({ ...defaults(TEST_CATALOG), preyOrder: [stepOf('mouse', 2, 10)] });
+    expect((await createHarness({ storage: storage.restart() }).store.loadSettings()).settings.preyOrder).toEqual([stepOf('mouse', 2, 10)]);
+  });
+
+  it('V4-BR4.6: 15 段の順番を保存すると、14 段に整えて書く（返す設定も 14 段）。整えた所は、ログに 1 回だけ（order.length）', async () => {
+    const h = createHarness();
+    const fifteen = Array.from({ length: 15 }, (_, i) => stepOf(TEST_CATALOG[i % 7].id, 1 + (i % 5)));
+    const out = await h.store.saveSettings({ ...defaults(TEST_CATALOG), preyOrder: fifteen });
+    expect(out.ok).toBe(true);
+    expect(out.lastSaved?.preyOrder).toEqual(fifteen.slice(0, 14));
+    await h.store.saveSettings({ ...defaults(TEST_CATALOG), preyOrder: fifteen });
+    expect(h.logs.filter((l) => l.startsWith('[settings] save_normalized'))).toEqual(['[settings] save_normalized part=order.length']);
+    expect((await h.store.loadSettings()).settings.preyOrder).toEqual(fifteen.slice(0, 14));
+  });
+
+  it('V4-BR4.6: 範囲の外の匹数・時間・おかしなカメラ・回数を保存すると、整えて書く。読み直すと ok', async () => {
+    const h = createHarness();
+    const broken = {
+      ...defaults(TEST_CATALOG),
+      preyOrder: [stepOf('bird', 99, 1)],
+      playPreferences: { ...defaults(TEST_CATALOG).playPreferences, cameraOn: 'yes' as unknown as boolean },
+      cameraInvitation: { playCount: 5.5, legacyCameraUserMark: 'new' as const },
+    };
+    const out = await h.store.saveSettings(broken);
+    expect(out.ok).toBe(true);
+    expect(out.lastSaved?.preyOrder).toEqual([stepOf('bird', 5, 5)]);
+    expect(out.lastSaved?.cameraInvitation.playCount).toBe(6);
+    const read = await h.store.loadSettings();
+    expect(read.status).toBe('ok');
+    expect(read.settings).toEqual(out.lastSaved);
+  });
+
+  it('V4-BR4.7: いちばん大きい設定（14 段・カメラ ON・回数は上限・印）を書くと、書く文字は 1,100〜16,384 文字。読み直すと同じ（ok）', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    const settings = longestSettings();
+    expect((await h.store.saveSettings(settings)).ok).toBe(true);
+    const lengths = storage.calls.filter((c) => c.op === 'setItem' && c.key === V2).map((c) => c.length as number);
+    expect(lengths).toHaveLength(1);
+    expect(lengths[0]).toBeGreaterThanOrEqual(PAD_MIN_LENGTH);
+    expect(lengths[0]).toBeLessThanOrEqual(16384);
+    const read = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(read.status).toBe('ok');
+    expect(read.settings).toEqual(settings);
+  });
+
+  it('V4-BR4.7: 14 段の順番で、いちばん大きい設定の保存が、16,384 文字の半分に収まる（余裕がある）', async () => {
+    const storage = createIosLikeStorage();
+    await createHarness({ storage }).store.saveSettings(longestSettings());
+    const length = (storage.calls.filter((c) => c.op === 'setItem' && c.key === V2)[0].length as number) ?? 0;
+    expect(length).toBeLessThan(16384 / 2);
+  });
+
+  it('V4-BR4.7: 保存の上限を超える文字（新しい項目の文字を含む）は、読まずに unreadable。全部が初めの値（順番・回数と印も）', async () => {
+    const storage = createIosLikeStorage();
+    await storage.setItem(V2, storedText({ order: ALL_SEVEN_AT_30, invitation: { playCount: 9, legacyMark: 'new' } }) + ' '.repeat(16384));
+    const h = createHarness({ storage: storage.restart() });
+    const read = await h.store.loadSettings();
+    expect(read.status).toBe('unreadable');
+    expect(read.settings).toEqual(defaults(TEST_CATALOG));
+    expect(read.settings.cameraInvitation.playCount).toBe(0);
+  });
+
+  it('V4-BR4.8: 書けなかったとき（回数を 1 足した設定の保存）は、最後に書けた設定（回数はそのまま）が返り、保存の中身は前のまま。投げない', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    const first = { ...defaults(TEST_CATALOG), cameraInvitation: { playCount: 4, legacyCameraUserMark: 'legacy' as const }, preyOrder: [stepOf('tail', 2, 20)] };
+    expect((await h.store.saveSettings(first)).ok).toBe(true);
+    const before = storage.disk.file(V2);
+    storage.faults.rejectSet.add(V2);
+    const out = await h.store.saveSettings({ ...first, cameraInvitation: { playCount: 5, legacyCameraUserMark: 'legacy' } });
+    expect(out.ok).toBe(false);
+    expect(out.lastSaved).toEqual(first);
+    expect(out.lastSaved?.cameraInvitation.playCount).toBe(4);
+    expect(storage.disk.file(V2)).toBe(before);
+  });
+
+  it('V4-BR4.8: 書けなかった回数のあと、書けるようになって、回数を足した設定を保存すると、その設定が書かれる（前の失敗が残らない）', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    const base = defaults(TEST_CATALOG);
+    await h.store.saveSettings(base);
+    storage.faults.rejectSet.add(V2);
+    expect((await h.store.saveSettings({ ...base, cameraInvitation: { playCount: 1, legacyCameraUserMark: 'unmarked' } })).ok).toBe(false);
+    storage.faults.rejectSet.delete(V2);
+    const again = { ...base, cameraInvitation: { playCount: 2, legacyCameraUserMark: 'unmarked' as const } };
+    expect(await h.store.saveSettings(again)).toEqual({ ok: true, lastSaved: again });
+    expect((await createHarness({ storage: storage.restart() }).store.loadSettings()).settings.cameraInvitation.playCount).toBe(2);
+  });
+
+  it('V4-BR4.8: 続けて来た保存の頼みでは、最後の頼みの設定（回数・順番を含む）が、最後に書かれる', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    const mk = (n: number) => ({ ...defaults(TEST_CATALOG), cameraInvitation: { playCount: n, legacyCameraUserMark: 'new' as const }, preyOrder: [stepOf('ball', 1 + (n % 5))] });
+    const results = await Promise.all([1, 2, 3, 4].map((n) => h.store.saveSettings(mk(n))));
+    expect(results.every((r) => typeof r.ok === 'boolean')).toBe(true);
+    const read = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(read.settings.cameraInvitation.playCount).toBe(4);
+    expect(read.settings.preyOrder).toEqual([stepOf('ball', 5)]);
+  });
+
+  it('V4-BR4.8: 読めなかった保存（読めないファイル）は、全部が初めの値（順番・カメラ・回数と印を含む）。知らせあり。投げない', async () => {
+    const storage = await launchWithUnreadableV2();
+    const read = await createHarness({ storage }).store.loadSettings();
+    expect(read.status).toBe('unreadable');
+    expect(read.notice).toBe(true);
+    expect(read.settings).toEqual(defaults(TEST_CATALOG));
+    expect(read.settings.preyOrder).toEqual(ALL_SEVEN_AT_30);
+  });
+
+  it('V4-BR4.9: 初めて開いた（保存がない）起動は、fresh・知らせなし・初めの値（順番は 7 段・カメラ OFF・回数 0）', async () => {
+    const read = await createHarness().store.loadSettings();
+    expect(read.status).toBe('fresh');
+    expect(read.notice).toBe(false);
+    expect(read.settings.preyOrder).toEqual(ALL_SEVEN_AT_30);
+    expect(read.settings.playPreferences.cameraOn).toBe(false);
+    expect(read.settings.cameraInvitation).toEqual({ playCount: 0, legacyCameraUserMark: 'unmarked' });
+  });
+
+  it('V4-BR5.1: 回数と印（上限の 99,999・「そうでない」）を保存して読み直すと、同じ。範囲の外の回数を読んだログに、値の文字が出ない', async () => {
+    const storage = createIosLikeStorage();
+    const s = { ...defaults(TEST_CATALOG), cameraInvitation: { playCount: 99999, legacyCameraUserMark: 'new' as const } };
+    await createHarness({ storage }).store.saveSettings(s);
+    expect((await createHarness({ storage: storage.restart() }).store.loadSettings()).settings.cameraInvitation).toEqual(s.cameraInvitation);
+    const bad = createIosLikeStorage();
+    await bad.setItem(V2, padText(storedText({ invitation: { playCount: 123456789, legacyMark: 'new' } })));
+    const h = createHarness({ storage: bad.restart() });
+    const read = await h.store.loadSettings();
+    expect(read.settings.cameraInvitation.playCount).toBe(99999);
+    expect(h.logs.join('\n')).toContain('invitation.playCount');
+    expect(h.logs.join('\n')).not.toMatch(/123456789/);
+  });
+
+  it('V4-BR5.2: 印の 3 つの値を、順に保存して読み直すと、そのとおり。最後に「まだ決めていない」に戻す保存も書ける（操作では戻せないが、保存の形としては読める）', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    for (const mark of ['legacy', 'new', 'unmarked'] as const) {
+      await h.store.saveSettings({ ...defaults(TEST_CATALOG), cameraInvitation: { playCount: 1, legacyCameraUserMark: mark } });
+      expect((await createHarness({ storage: storage.restart() }).store.loadSettings()).settings.cameraInvitation.legacyCameraUserMark).toBe(mark);
+    }
+  });
+
+  it('V4-BR6.1: カメラの ON・OFF を保存して読み直すと、そのとおり。ほかの遊びの設定は変わらない', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    const base = defaults(TEST_CATALOG);
+    for (const cameraOn of [true, false]) {
+      await h.store.saveSettings({ ...base, playPreferences: { ...base.playPreferences, cameraOn } });
+      const read = (await createHarness({ storage: storage.restart() }).store.loadSettings()).settings;
+      expect(read.playPreferences).toEqual({ ...base.playPreferences, cameraOn });
+    }
+  });
+
+  it('V4-BR4.3: 読んだときの直した所のログに、保存の中身（種類の文字・匹数・時間の値）が出ない（部品の名前と番号だけ）', async () => {
+    const storage = createIosLikeStorage();
+    await storage.setItem(V2, padText(storedText({ order: [stepOf('SECRET-KIND-XYZ'), stepOf('string', 77777, 31337), 'SECRET-STRING', stepOf('tail')] })));
+    const h = createHarness({ storage: storage.restart() });
+    const read = await h.store.loadSettings();
+    expect(read.status).toBe('repaired');
+    expect(read.settings.preyOrder).toEqual([stepOf('string', 5, 120), stepOf('tail')]);
+    const text = h.logs.join('\n');
+    expect(text).toMatch(/order\.0/);
+    expect(text).not.toMatch(/SECRET|77777|31337/);
+  });
+});

@@ -40,7 +40,8 @@ describe('U3 読み替えの結果（BR10。例 1・例 2）', () => {
     expect(read?.notice).toBe(false);
     expect(Object.values(countsOf(read!.settings))).toEqual([10, 10, 10, 9, 9, 1, 1]);
     expect(Object.values(selectedOf(read!.settings))).toEqual([true, true, true, true, true, true, true]);
-    expect(read!.settings.playPreferences).toEqual({ playCapMinutes: 10, absentEndSeconds: 60, boredSeconds: 30, soundOn: false, background: 'light' });
+    // U1（v0.4.0）：カメラ（cameraOn。初め OFF）が足されたので、見込みに足した（BR8.2）。v0.2 の 5 つの値は同じ
+    expect(read!.settings.playPreferences).toEqual({ playCapMinutes: 10, absentEndSeconds: 60, boredSeconds: 30, soundOn: false, background: 'light', cameraOn: false });
     expect(read!.settings.preySetups[3]).toMatchObject({ intervalSec: 6, spreadSec: 2, sizeScale: 1, speedScale: 1 }); // 初めの値（BR10.6）
     expect(await storage.getItem(V1)).toBeNull();
     const loaded = await createHarness({ storage: storage.restart() }).store.loadSettings();
@@ -99,7 +100,7 @@ describe('U3 読み替えの結果（BR10。例 1・例 2）', () => {
 
   it('U3-BR10.7: v0.1 の保存にない値（上限・飽き）は初めの値で、知らせは出さない。途切れの長さは捨てる', () => {
     const { result } = convertLegacy(JSON.stringify({ preyCount: 5, idleSeconds: 120, lookGraceSeconds: 30 }), TEST_CATALOG);
-    expect(result.settings.playPreferences).toEqual({ playCapMinutes: 5, absentEndSeconds: 120, boredSeconds: 10, soundOn: true, background: 'light' }); // 背景の保存がない v0.1 の値は初めの値。0.3.1 で初めの値が「白」になった
+    expect(result.settings.playPreferences).toEqual({ playCapMinutes: 5, absentEndSeconds: 120, boredSeconds: 10, soundOn: true, background: 'light', cameraOn: false }); // U1（v0.4.0）：cameraOn を足した（BR8.2）。背景の保存がない v0.1 の値は初めの値。0.3.1 で初めの値が「白」になった
     expect(result.notice).toBe(false);
   });
 
@@ -254,5 +255,92 @@ describe('U3 R07-g：読み替えの「v2 の確かめ」の読みが失敗し�
     expect(decided.settings).toEqual(outcome.readResult!.settings);
     expect(decided.notice).toBe(true);
     expect(setOrder(run).every((k) => k === READFAIL_MARK_KEY)).toBe(true);
+  });
+});
+
+const stepOf = (kindId: string, count = 1, displaySeconds = 30) => ({ kindId, count, displaySeconds });
+const ALL_SEVEN_AT_30 = TEST_CATALOG.map((k) => stepOf(k.id));
+
+describe('V4 v0.2 の読み替えでも、順番を作る（BR7.2・BR7.3・BR7.4）', () => {
+  it('V4-BR7.2: 例 1（5 種類を 10 匹ずつ）は、順番が 7 段。数は 5 に切りつめ（5・5・5・5・5・1・1）、時間は 30 秒', () => {
+    const { result } = convertLegacy(JSON.stringify({ preyCounts: { string: 10, tail: 10, teaser: 10, mouse: 10, bird: 10 }, ...V02_PLAY }), TEST_CATALOG);
+    expect(result.settings.preyOrder).toEqual([stepOf('string', 5), stepOf('tail', 5), stepOf('teaser', 5), stepOf('mouse', 5), stepOf('bird', 5), stepOf('ball'), stepOf('kedama')]);
+  });
+
+  it('V4-BR7.2: 一部の種類だけを書いた v0.2 は、書いた種類（数 1 以上）と新しい 2 種類だけが、並びの順に 1 段ずつ', () => {
+    const { result } = convertLegacy(JSON.stringify({ preyCounts: { string: 3, tail: 0, mouse: 2 } }), TEST_CATALOG);
+    expect(result.settings.preyOrder).toEqual([stepOf('string', 3), stepOf('mouse', 2), stepOf('ball'), stepOf('kedama')]);
+  });
+
+  it('V4-BR7.2: 5 種類とも 0 匹の v0.2 でも、新しい 2 種類（はねるボール・けだま）は「✓」なので、順番は 2 段', () => {
+    const { result } = convertLegacy(JSON.stringify({ preyCounts: { string: 0, tail: 0, teaser: 0, mouse: 0, bird: 0 } }), TEST_CATALOG);
+    expect(result.settings.preyOrder).toEqual([stepOf('ball'), stepOf('kedama')]);
+  });
+
+  it('V4-BR7.2: v0.1 のころの合計（25 匹）は、5 種類に 5 匹ずつ分けてから、順番にする（5 匹・新しい 2 種類は 1 匹）', () => {
+    const { result } = convertLegacy(JSON.stringify({ preyCount: 25 }), TEST_CATALOG);
+    expect(result.settings.preyOrder).toEqual([stepOf('string', 5), stepOf('tail', 5), stepOf('teaser', 5), stepOf('mouse', 5), stepOf('bird', 5), stepOf('ball'), stepOf('kedama')]);
+  });
+
+  it('V4-BR7.2: どちらも書いていない v0.2 は、5 種類とも 1 匹なので、順番は初めの順番と同じ。カメラ OFF・回数 0・印「まだ決めていない」', () => {
+    const { result } = convertLegacy(JSON.stringify({ soundOn: true }), TEST_CATALOG);
+    expect(result.settings.preyOrder).toEqual(ALL_SEVEN_AT_30);
+    expect(result.settings.playPreferences.cameraOn).toBe(false);
+    expect(result.settings.cameraInvitation).toEqual({ playCount: 0, legacyCameraUserMark: 'unmarked' });
+  });
+
+  it('V4-BR7.2: 読めない v0.2（JSON でない・まとまりでない）は、順番も初めの順番（BR4.9）。知らせあり', () => {
+    for (const text of ['{ nope', '[1,2]', 'null']) {
+      const { result } = convertLegacy(text, TEST_CATALOG);
+      expect(result.status).toBe('unreadable');
+      expect(result.settings).toEqual(defaults(TEST_CATALOG));
+      expect(result.settings.preyOrder).toEqual(ALL_SEVEN_AT_30);
+    }
+  });
+
+  it('V4-BR7.2: 読み替えて書いた新しい保存には、順番（order）がある。読み直すと同じ設定（順番も）で、v1 は取り除かれる', async () => {
+    const storage = await withV1({ preyCounts: { string: 4, tail: 1, mouse: 0 } });
+    const h = createHarness({ storage });
+    const out = await h.store.upgradeFromV2();
+    expect(out.result).toBe('converted');
+    const stored = JSON.parse(String(storage.disk.file(V2)).trim());
+    expect(stored.order).toEqual([stepOf('string', 4), stepOf('tail'), stepOf('ball'), stepOf('kedama')]);
+    expect(await storage.getItem(V1)).toBeNull();
+    const loaded = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(loaded.status).toBe('ok');
+    expect(loaded.settings).toEqual(out.readResult!.settings);
+  });
+
+  it('V4-BR7.3: 同じ v0.2 の保存からは、何度読み替えても、同じ設定（順番も）ができる', () => {
+    const text = JSON.stringify({ preyCounts: { string: 7, teaser: 2, bird: 12 }, idleSeconds: 120 });
+    const a = convertLegacy(text, TEST_CATALOG);
+    const b = convertLegacy(text, TEST_CATALOG);
+    expect(a).toEqual(b);
+    expect(a.result.settings.preyOrder).toEqual([stepOf('string', 5), stepOf('teaser', 2), stepOf('bird', 5), stepOf('ball'), stepOf('kedama')]);
+  });
+
+  it('V4-BR7.3: 書けなくて止まっても、次の起動でもう一度走ると、同じ順番ができる（v1 は残り、新しい保存は 1 度も書かれない）', async () => {
+    const storage = await withV1({ preyCounts: { string: 6, tail: 3 } });
+    storage.faults.rejectSet.add(V2);
+    const first = await createHarness({ storage }).store.upgradeFromV2();
+    expect(first.result).toBe('failed');
+    expect(await storage.getItem(V1)).not.toBeNull();
+    storage.faults.rejectSet.delete(V2);
+    const second = await createHarness({ storage: storage.restart() }).store.upgradeFromV2();
+    expect(second.result).toBe('converted');
+    expect(second.readResult!.settings.preyOrder).toEqual(first.readResult!.settings.preyOrder);
+    expect(second.readResult!.settings.preyOrder).toEqual([stepOf('string', 5), stepOf('tail', 3), stepOf('ball'), stepOf('kedama')]);
+  });
+
+  it('V4-BR7.4: 順番を作っただけなら、読み替えは ok・知らせなし。v0.2 の中に直す所があれば、今までどおり知らせ（順番は作られる）', () => {
+    const plain = convertLegacy(JSON.stringify({ preyCounts: { string: 2, tail: 2, teaser: 2, mouse: 2, bird: 2 } }), TEST_CATALOG).result;
+    expect(plain.status).toBe('ok');
+    expect(plain.notice).toBe(false);
+    expect(plain.settings.preyOrder).toHaveLength(7);
+    const broken = convertLegacy(JSON.stringify({ preyCounts: { string: 2, mouse: -3 }, idleSeconds: 45 }), TEST_CATALOG).result;
+    expect(broken.status).toBe('repaired');
+    expect(broken.notice).toBe(true);
+    expect(broken.repairedParts.some((p) => p.startsWith('order'))).toBe(false);
+    expect(broken.settings.preyOrder.map((s) => s.kindId)).toEqual(['string', 'ball', 'kedama']);
   });
 });

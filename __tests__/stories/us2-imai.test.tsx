@@ -100,7 +100,8 @@ describe('今井さん：「間」の最大は 30 秒（B-36。US2.1）', () => 
     expect(mouse.intervalSec).toBe(30);
     expect(mouse).toMatchObject({ spreadSec: 5, count: 3, sizeScale: 1.5, speedScale: 0.8, selected: true });
     expect(result.settings.preySetups.find((s) => s.kindId === 'ball')).toMatchObject({ count: 2 });
-    expect(result.settings.playPreferences).toEqual({ playCapMinutes: 7, absentEndSeconds: 60, boredSeconds: 30, soundOn: false, background: 'light' });
+    // v0.4.0 U1：新しい項目 cameraOn（保存にないので、知らせなしで OFF）を見込みに足した（BR8.2）。今の 5 つの値は同じ
+    expect(result.settings.playPreferences).toEqual({ playCapMinutes: 7, absentEndSeconds: 60, boredSeconds: 30, soundOn: false, background: 'light', cameraOn: false });
     // 画面に出る S8 の「間」の範囲も、30 秒まで
     expect(SLIDER_SPECS.interval.max).toBe(30);
   });
@@ -283,7 +284,8 @@ describe('今井さん：設定を保存していない端末の背景は「白�
     const result = await h.store.loadSettings();
     expect(result.status).toBe('ok');
     expect(result.notice).toBe(false);
-    expect(result.settings.playPreferences).toEqual(play);
+    // v0.4.0 U1：新しい項目 cameraOn（保存にないので、知らせなしで OFF）を見込みに足した（BR8.2）。今の 5 つの値は同じ
+    expect(result.settings.playPreferences).toEqual({ ...play, cameraOn: false });
     for (const s of result.settings.preySetups) {
       const stored = prey[s.kindId];
       expect(s).toEqual({ kindId: s.kindId, ...stored });

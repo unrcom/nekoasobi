@@ -2,7 +2,8 @@
  * 読み手（LC3。SD9・BR9.1〜BR9.7・BR5.3）。保存の文字から SettingsReadResult を作る。純粋（保存・ログに触れない）。
  * 項目の表（FieldSpec）だけを通る：決まった名前を 1 つずつ読み、`...raw`・`Object.assign` で保存の中身を写さない。
  * 保存の見出しの `__proto__`・`constructor` は、自分のキー（hasOwnProperty）として確かめた名前のときだけ読む。
- * 保存の形は `{ prey: { <種類の id>: {…6 つの値} }, play: {…5 つの値} }`（名前では保存しない。BR8.1）。
+ * 保存の形は `{ prey: { <種類の id>: {…6 つの値} }, play: {…5 つの値＋cameraOn}, order: [{kindId, count, displaySeconds}…], invitation: {playCount, legacyMark} }`
+ * （名前では保存しない。BR8.1。`order`・`cameraOn`・`invitation` は U1 で足した。ない保存＝0.3.1 までの保存も読める。BR4.1・BR4.5）。
  */
 import {
   ABSENT_END_OPTIONS,
@@ -23,6 +24,8 @@ import {
 } from './constants';
 import { scaleDownTo50, totalOf } from './countMath';
 import { defaultPlayPreferences, defaultPreySetup, defaults } from './defaults';
+import { readInvitation, toStoredInvitation } from './invitation';
+import { orderFromSetups, readOrder } from './order';
 import { isFiniteNumber, nearestOption, snapToStep } from './snap';
 import type { Catalog, DeviceSettings, PlayPreferences, PreySetup, SettingsReadResult } from './types';
 
@@ -105,15 +108,22 @@ function backgroundField(fallback: PlayPreferences['background']): Reader<PlayPr
   };
 }
 
-/** 遊びの設定の 5 つの値の項目の表（FieldSpec）。v0.2 の読み替えも同じ読み方を使う（legacy.ts） */
+/**
+ * 遊びの設定の項目の表（FieldSpec）。今の 5 つの値に、カメラ（cameraOn）を足した。v0.2 の読み替えも同じ読み方を使う（legacy.ts）。
+ * 今の 5 つの値は、ない値も直したに数える（今のまま）。カメラだけは、自分のキーがない（0.3.1 までの保存）ときは、
+ * 知らせなしで初めの値（OFF）にする。ある・おかしい（真偽でない）ときは、OFF にして直したに数える（BR4.5・BR6.1）。
+ */
 export function readPlayPreferences(raw: Record<string, unknown> | undefined, repaired: string[]): PlayPreferences {
   const d = defaultPlayPreferences();
+  const cameraOn =
+    raw !== undefined && hasOwn(raw, 'cameraOn') ? boolField(d.cameraOn)(raw.cameraOn, 'play.cameraOn', repaired) : d.cameraOn;
   return {
     playCapMinutes: playCapField(d.playCapMinutes)(ownValue(raw, 'playCapMinutes'), 'play.playCapMinutes', repaired),
     absentEndSeconds: optionField(d.absentEndSeconds, ABSENT_END_OPTIONS)(ownValue(raw, 'absentEndSeconds'), 'play.absentEndSeconds', repaired),
     boredSeconds: optionField(d.boredSeconds, BORED_OPTIONS)(ownValue(raw, 'boredSeconds'), 'play.boredSeconds', repaired),
     soundOn: boolField(d.soundOn)(ownValue(raw, 'soundOn'), 'play.soundOn', repaired),
     background: backgroundField(d.background)(ownValue(raw, 'background'), 'play.background', repaired),
+    cameraOn,
   };
 }
 
@@ -144,7 +154,10 @@ function readPreySetup(kind: Catalog[number], raw: Record<string, unknown> | und
 
 /**
  * 保存の形のまとまり（JSON.parse した値）から、決まりを満たす設定を作る。
- * まとまりの決まり（BR9.5）：「✓」が 1 つもなければ全部「✓」・合計が 50 を超えれば WF4 で 50 に。
+ * 読む順（`functional-spec.md` の手順 1）：種類ごとの設定 → 遊びの設定（カメラを含む）→ 回数と印 →
+ * まとまりの決め（BR9.5：「✓」が 1 つもなければ全部「✓」・合計が 50 を超えれば WF4 で 50 に）→ **そのあとに**順番。
+ * 順番（`order`）：項目がない（0.3.1 までの保存）→ 当てたあとの「✓」と数から作る（BR7.1。直したに数えない。BR7.4）。
+ * 項目がある → 段を 1 つずつ読む（BR4.3）。順番がある保存では、「✓」と数は順番に使わない（BR7.5）。
  */
 export function readObject(raw: Record<string, unknown>, catalog: Catalog): ObjectReadOutcome {
   const repaired: string[] = [];
@@ -163,7 +176,10 @@ export function readObject(raw: Record<string, unknown>, catalog: Catalog): Obje
   const play = ownValue(raw, 'play');
   const playPreferences = readPlayPreferences(isPlainObject(play) ? play : undefined, repaired);
 
-  let settings: DeviceSettings = { preySetups, playPreferences };
+  const cameraInvitation = readInvitation(ownValue(raw, 'invitation'), repaired);
+
+  // 順番は、「✓」と合計の直しのあとに作る（順番が空の間は、ここで使う設定の順番は見ない）
+  let settings: DeviceSettings = { preySetups, preyOrder: [], playPreferences, cameraInvitation };
   if (preySetups.length > 0 && !preySetups.some((s) => s.selected)) {
     repaired.push('selection');
     settings = { ...settings, preySetups: preySetups.map((s) => ({ ...s, selected: true })) };
@@ -175,7 +191,8 @@ export function readObject(raw: Record<string, unknown>, catalog: Catalog): Obje
     settings = scaled.settings;
     overflowTrimmed = scaled.overflowTrimmed;
   }
-  return { settings, repairedParts: repaired, overflowTrimmed };
+  const preyOrder = hasOwn(raw, 'order') ? readOrder(ownValue(raw, 'order'), catalog, repaired) : orderFromSetups(settings.preySetups);
+  return { settings: { ...settings, preyOrder }, repairedParts: repaired, overflowTrimmed };
 }
 
 /** 設定を、保存の形のまとまりにする（種類の id を見出しにする。名前を書かない。BR8.1） */
@@ -194,13 +211,17 @@ export function toStored(settings: DeviceSettings): Record<string, unknown> {
   const p = settings.playPreferences;
   return {
     prey,
+    // 順番：段の並び。各段は kindId・count・displaySeconds（位置は保存しない。BR1.3。`entities.md` の置き場と名前）
+    order: settings.preyOrder.map((s) => ({ kindId: s.kindId, count: s.count, displaySeconds: s.displaySeconds })),
     play: {
       playCapMinutes: p.playCapMinutes,
       absentEndSeconds: p.absentEndSeconds,
       boredSeconds: p.boredSeconds,
       soundOn: p.soundOn,
       background: p.background,
+      cameraOn: p.cameraOn,
     },
+    invitation: toStoredInvitation(settings.cameraInvitation),
   };
 }
 

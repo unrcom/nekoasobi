@@ -10,6 +10,8 @@ import {
   PLAY_CAP_DEFAULT,
   SECONDS_STEP,
 } from './constants';
+import { defaultCameraInvitation } from './invitation';
+import { defaultPreyOrder } from './order';
 import { snapToStep } from './snap';
 import type { Catalog, CatalogKind, DeviceSettings, PlayPreferences, PreySetup } from './types';
 
@@ -32,12 +34,16 @@ export function defaultPlayPreferences(): PlayPreferences {
     boredSeconds: BORED_DEFAULT,
     soundOn: true,
     background: 'light',
+    cameraOn: false, // カメラは初め OFF（BR6.1。FD-Q5）
   };
 }
 
+/** 初めの値（BR4.9）：順番＝カタログの全種類を 1 段ずつ（各 1 匹・30 秒）・カメラ OFF・回数 0・印「まだ決めていない」 */
 export function defaults(catalog: Catalog): DeviceSettings {
   return {
     preySetups: catalog.map(defaultPreySetup),
+    preyOrder: defaultPreyOrder(catalog),
     playPreferences: defaultPlayPreferences(),
+    cameraInvitation: defaultCameraInvitation(),
   };
 }

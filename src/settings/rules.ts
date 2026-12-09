@@ -3,6 +3,12 @@
  * おかしな値（数でない・NaN・無限・知らない種類の id）を受け取っても、投げず・変えず・理由を返す（SD8）。
  * check は、画面が押す前にボタンを押せなくするため。apply は、押したときに使い、中で同じ check をする。
  * 押せないときは、受け取った settings をそのまま（同じ参照で）返す。
+ *
+ * v0.4.0 U1 で、次を足した（古い check・apply の場合・applyPreset・resetKind・toPlayInput は、変えていない。BR8.1）：
+ *   順番の段の操作 7 つ（BR1.7）：addStep・removeStep・moveStepUp・moveStepDown・setStepKind・stepStepCount・setStepSeconds。
+ *     段は位置（0 から）で指す（BR1.3）。押せない理由は 5 つだけ：step_full・step_not_found・at_edge・unknown_kind・invalid_value。
+ *     理由の決め方（私の案）：種類を渡す操作は、位置→種類の順に見る。足す操作は、種類→段の数の順に見る
+ *   カメラ（setCameraOn。BR6.1・BR6.3）・回数を 1 足す（addPlayCount。上限 99,999 は at_max。BR5.3）・印を付ける（setLegacyMark。BR5.4）
  */
 import { scaleDownTo50, totalOf as totalOfSettings } from './countMath';
 import {
@@ -15,14 +21,19 @@ import {
   INTERVAL_MIN,
   PLAY_CAP_MAX,
   PLAY_CAP_MIN,
+  PLAY_COUNT_MAX,
+  PREY_ORDER_MAX,
   PRESET_V0_KIND_IDS,
   SCALE_MAX,
   SCALE_MIN,
   SCALE_STEP,
   SECONDS_STEP,
+  STEP_COUNT_MAX,
+  STEP_COUNT_MIN,
   TOTAL_MAX,
 } from './constants';
 import { defaultPreySetup } from './defaults';
+import { defaultPreyStep, snapStepSeconds } from './order';
 import { isFiniteNumber, snapToStep } from './snap';
 import type {
   Catalog,
@@ -33,6 +44,7 @@ import type {
   DeviceSettings,
   PlayInput,
   PlayPreferences,
+  PreyStep,
   PreySetup,
 } from './types';
 
@@ -65,9 +77,70 @@ function isOption<T extends number>(value: unknown, options: readonly T[]): valu
   return typeof value === 'number' && (options as readonly number[]).includes(value);
 }
 
+/** 位置が、順番の中（0 以上・段の数より小さい整数）か。小数・NaN・数でないものは、順番の外（BR1.3） */
+function hasStep(settings: DeviceSettings, position: unknown): position is number {
+  return typeof position === 'number' && Number.isInteger(position) && position >= 0 && position < settings.preyOrder.length;
+}
+
+function replaceOrder(settings: DeviceSettings, preyOrder: readonly PreyStep[]): DeviceSettings {
+  return { ...settings, preyOrder };
+}
+
+function replaceStepAt(settings: DeviceSettings, position: number, patch: Partial<PreyStep>): DeviceSettings {
+  return replaceOrder(
+    settings,
+    settings.preyOrder.map((s, i) => (i === position ? { ...s, ...patch } : s)),
+  );
+}
+
+/** 位置の 2 つの段を入れかえる（位置は、呼ぶ側が順番の中だと確かめたもの） */
+function swapSteps(settings: DeviceSettings, a: number, b: number): DeviceSettings {
+  const next = [...settings.preyOrder];
+  [next[a], next[b]] = [next[b], next[a]];
+  return replaceOrder(settings, next);
+}
+
 /** 押せるか・変えられるかの答え（BR2.2〜BR4.4・BR13.1。SD8） */
 export function check(settings: DeviceSettings, change: Change): ChangeCheck {
   switch (change.type) {
+    // ---- 順番の段の操作（BR1.1〜BR1.4・BR1.7・BR1.8）----
+    case 'addStep': {
+      if (!setupOf(settings, change.kindId)) return refuse('unknown_kind');
+      return settings.preyOrder.length >= PREY_ORDER_MAX ? refuse('step_full') : ALLOWED;
+    }
+    case 'removeStep':
+      return hasStep(settings, change.position) ? ALLOWED : refuse('step_not_found');
+    case 'moveStepUp': {
+      if (!hasStep(settings, change.position)) return refuse('step_not_found');
+      return change.position === 0 ? refuse('at_edge') : ALLOWED;
+    }
+    case 'moveStepDown': {
+      if (!hasStep(settings, change.position)) return refuse('step_not_found');
+      return change.position === settings.preyOrder.length - 1 ? refuse('at_edge') : ALLOWED;
+    }
+    case 'setStepKind': {
+      if (!hasStep(settings, change.position)) return refuse('step_not_found');
+      return setupOf(settings, change.kindId) ? ALLOWED : refuse('unknown_kind');
+    }
+    case 'stepStepCount': {
+      if (!hasStep(settings, change.position)) return refuse('step_not_found');
+      if (change.delta !== 1 && change.delta !== -1) return refuse('invalid_value');
+      const count = settings.preyOrder[change.position].count;
+      if (change.delta === -1) return count <= STEP_COUNT_MIN ? refuse('at_edge') : ALLOWED;
+      return count >= STEP_COUNT_MAX ? refuse('at_edge') : ALLOWED;
+    }
+    case 'setStepSeconds': {
+      if (!hasStep(settings, change.position)) return refuse('step_not_found');
+      return isFiniteNumber(change.value) ? ALLOWED : refuse('invalid_value');
+    }
+    // ---- カメラ・回数・印（BR5.3・BR5.4・BR6.1）----
+    case 'setCameraOn':
+      return typeof change.value === 'boolean' ? ALLOWED : refuse('invalid_value');
+    case 'addPlayCount':
+      return settings.cameraInvitation.playCount >= PLAY_COUNT_MAX ? refuse('at_max') : ALLOWED;
+    case 'setLegacyMark':
+      // 書けるのは「そう」「そうでない」だけ。「まだ決めていない」は、操作では戻せない（BR5.4）
+      return change.value === 'legacy' || change.value === 'new' ? ALLOWED : refuse('invalid_value');
     case 'toggleSelected': {
       const setup = setupOf(settings, change.kindId);
       if (!setup) return refuse('unknown_kind');
@@ -131,6 +204,29 @@ export function check(settings: DeviceSettings, change: Change): ChangeCheck {
 export function apply(settings: DeviceSettings, change: Change): DeviceSettings {
   if (!check(settings, change).allowed) return settings;
   switch (change.type) {
+    case 'addStep':
+      return replaceOrder(settings, [...settings.preyOrder, defaultPreyStep(change.kindId)]); // 末尾に、匹数 1・30 秒の段（BR1.8）
+    case 'removeStep':
+      return replaceOrder(
+        settings,
+        settings.preyOrder.filter((_, i) => i !== change.position), // 残りの位置は、詰まる
+      );
+    case 'moveStepUp':
+      return swapSteps(settings, change.position - 1, change.position);
+    case 'moveStepDown':
+      return swapSteps(settings, change.position, change.position + 1);
+    case 'setStepKind':
+      return replaceStepAt(settings, change.position, { kindId: change.kindId }); // 種類だけを変える。匹数・時間は変えない
+    case 'stepStepCount':
+      return replaceStepAt(settings, change.position, { count: settings.preyOrder[change.position].count + change.delta });
+    case 'setStepSeconds':
+      return replaceStepAt(settings, change.position, { displaySeconds: snapStepSeconds(change.value) });
+    case 'setCameraOn':
+      return replacePlay(settings, { cameraOn: change.value as boolean }); // カメラの値だけを変える。回数と印は変えない（BR6.3）
+    case 'addPlayCount':
+      return { ...settings, cameraInvitation: { ...settings.cameraInvitation, playCount: settings.cameraInvitation.playCount + 1 } };
+    case 'setLegacyMark':
+      return { ...settings, cameraInvitation: { ...settings.cameraInvitation, legacyCameraUserMark: change.value } };
     case 'toggleSelected': {
       const setup = setupOf(settings, change.kindId) as PreySetup;
       return replaceSetup(settings, setup.kindId, { selected: !setup.selected });

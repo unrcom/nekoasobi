@@ -103,6 +103,7 @@ describe('田中さん：初めて入れた端末の背景は「白」（B-37。
       boredSeconds: 10,
       soundOn: true,
       background: 'light',
+      cameraOn: false, // v0.4.0 U1：新しい項目（初め OFF）を見込みに足した（BR8.2）。今の 5 つの値は同じ
     });
   });
 });

@@ -5,6 +5,7 @@
 import { DEBUG_FLAGS_KEY, SETTINGS_KEY_V2 } from '../../src/settings/constants';
 import { defaults } from '../../src/settings/defaults';
 import type { KeyValueStorage } from '../../src/settings/keyValueStorage';
+import type { DeviceSettings } from '../../src/settings/types';
 import { createIosLikeStorage, setOrder } from '../helpers/iosLikeStorage';
 import { createHarness, longestSettings, shortestSettings, TEST_CATALOG } from '../helpers/settingsHarness';
 
@@ -169,5 +170,109 @@ describe('U3 GR02：消す頼みの間に来た保存（R-02）', () => {
     await r;
     for (const o of results) expect(o).toMatchObject({ ok: false, error: 'superseded_by_reset' });
     expect(storage.calls.filter((c) => c.op === 'setItem' && c.key === V2)).toHaveLength(1);
+  });
+});
+
+/** 順番・カメラ・回数・印が、全部、初めの値と違う設定 */
+function played(): DeviceSettings {
+  const base = longestSettings();
+  return {
+    ...base,
+    preyOrder: [{ kindId: 'bird', count: 2, displaySeconds: 45 }, { kindId: 'string', count: 5, displaySeconds: 5 }],
+    playPreferences: { ...base.playPreferences, cameraOn: true },
+    cameraInvitation: { playCount: 7, legacyCameraUserMark: 'legacy' },
+  };
+}
+
+describe('V4 「この端末で消した」で、順番・カメラ・回数・印も初めの値に戻る（BR5.6・BR4.9・BR6.1・BR5.5）', () => {
+  it('V4-BR5.6: 消すと、順番・カメラ・回数・印が初めの値に戻る（先に、ある（7 回・「そう」）ことを確かめる）。次に読むと fresh', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    expect((await h.store.saveSettings(played())).ok).toBe(true);
+    const before = await createHarness({ storage: storage.restart() }).store.loadSettings(); // 先に「ある（1）」
+    expect(before.settings.cameraInvitation).toEqual({ playCount: 7, legacyCameraUserMark: 'legacy' });
+    expect(before.settings.playPreferences.cameraOn).toBe(true);
+    expect(before.settings.preyOrder).toHaveLength(2);
+    const out = await h.store.resetDeviceSettings();
+    expect(out).toEqual({ ok: true, lastSaved: defaults(TEST_CATALOG) });
+    expect(out.lastSaved?.cameraInvitation).toEqual({ playCount: 0, legacyCameraUserMark: 'unmarked' });
+    const read = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(read.status).toBe('fresh');
+    expect(read.settings).toEqual(defaults(TEST_CATALOG));
+  });
+
+  it('V4-BR5.6: 回数と印だけを残す道はない：消したあと、保存のどのキーにも、回数・印・順番が残らない', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    await h.store.saveSettings(played());
+    expect(storage.disk.file(V2)).toMatch(/playCount/); // 先に「ある」
+    await h.store.resetDeviceSettings();
+    expect(storage.disk.file(V2)).toBeUndefined();
+    for (const key of Object.keys(storage.disk.manifest())) expect(String(storage.disk.file(key) ?? '')).not.toMatch(/playCount|legacyMark|cameraOn|"order"/);
+  });
+
+  it('V4-BR5.6: 消せなかったとき（取り除けない偽物）は、失敗を返し、回数・印・順番は、前のまま残る。返す設定は初めの値（今の決まり）', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    await h.store.saveSettings(played());
+    storage.faults.rejectRemove.add(V2);
+    const out = await h.store.resetDeviceSettings();
+    expect(out.ok).toBe(false);
+    expect(out.lastSaved).toEqual(defaults(TEST_CATALOG));
+    const still = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(still.settings.cameraInvitation.playCount).toBe(7);
+    expect(still.settings.cameraInvitation.legacyCameraUserMark).toBe('legacy');
+  });
+
+  it('V4-BR5.6: 消したあと、続けて保存すると、初めの値からではなく渡した設定（回数・印を含む）が書かれる（窓が残らない）', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    await h.store.saveSettings(played());
+    await h.store.resetDeviceSettings();
+    const next = { ...defaults(TEST_CATALOG), cameraInvitation: { playCount: 1, legacyCameraUserMark: 'new' as const } };
+    expect((await h.store.saveSettings(next)).ok).toBe(true);
+    expect((await createHarness({ storage: storage.restart() }).store.loadSettings()).settings).toEqual(next);
+  });
+
+  it('V4-BR4.9: 消したあとの初めの値は、順番＝カタログの全種類を 1 段ずつ（各 1 匹・30 秒）・カメラ OFF', async () => {
+    const h = createHarness();
+    await h.store.saveSettings(shortestSettings()); // 順番は空
+    const out = await h.store.resetDeviceSettings();
+    expect(out.lastSaved?.preyOrder).toEqual(TEST_CATALOG.map((k) => ({ kindId: k.id, count: 1, displaySeconds: 30 })));
+    expect(out.lastSaved?.playPreferences.cameraOn).toBe(false);
+  });
+
+  it('V4-BR4.9: 空の順番を消すと、初めの順番に戻る（空は、消した後に残らない）', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    await h.store.saveSettings({ ...defaults(TEST_CATALOG), preyOrder: [] });
+    expect((await h.store.loadSettings()).settings.preyOrder).toEqual([]);
+    await h.store.resetDeviceSettings();
+    expect((await createHarness({ storage: storage.restart() }).store.loadSettings()).settings.preyOrder).toHaveLength(7);
+  });
+
+  it('V4-BR6.1: カメラを ON にして保存したあと消すと、OFF に戻る。続けて ON を保存すると、ON になる', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    await h.store.saveSettings(played());
+    expect((await h.store.loadSettings()).settings.playPreferences.cameraOn).toBe(true);
+    await h.store.resetDeviceSettings();
+    expect((await h.store.loadSettings()).settings.playPreferences.cameraOn).toBe(false);
+    await h.store.saveSettings(played());
+    expect((await createHarness({ storage: storage.restart() }).store.loadSettings()).settings.playPreferences.cameraOn).toBe(true);
+  });
+
+  it('V4-BR5.5: アカウントのキー（別の部品が持つ）を書いても消しても、設定の保存の回数と印は変わらない', async () => {
+    const storage = createIosLikeStorage();
+    const h = createHarness({ storage });
+    await h.store.saveSettings(played());
+    const before = storage.disk.file(V2);
+    await storage.setItem('nekoui.account.v1', JSON.stringify({ userId: 'u-1', linkedEmail: 'a@example.com' }));
+    await storage.removeItem('nekoui.account.v1');
+    await storage.setItem('nekoui.account.v1', JSON.stringify({ userId: 'u-2' }));
+    expect(storage.disk.file(V2)).toBe(before);
+    const read = await createHarness({ storage: storage.restart() }).store.loadSettings();
+    expect(read.settings.cameraInvitation).toEqual({ playCount: 7, legacyCameraUserMark: 'legacy' });
+    expect(before).not.toMatch(/u-1|u-2|a@example\.com|userId/);
   });
 });

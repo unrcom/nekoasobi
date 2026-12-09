@@ -61,7 +61,8 @@ describe('U3 ソースを調べる（SD13。T14）', () => {
   });
 
   it('U3-T14: 純粋な部品（LC1〜LC4）は、保存・書き手の列・ログ・包みを import しない（向きの決め）', () => {
-    const pure = ['constants.ts', 'types.ts', 'snap.ts', 'defaults.ts', 'countMath.ts', 'rules.ts', 'reader.ts', 'legacy.ts', 'startup.ts'];
+    // U1（v0.4.0）：新しい 2 ファイル（order.ts・invitation.ts）も、純粋な部品の一覧に足した（保存・ログ・時計・乱数・通信を import しない）
+    const pure = ['constants.ts', 'types.ts', 'snap.ts', 'defaults.ts', 'countMath.ts', 'rules.ts', 'reader.ts', 'legacy.ts', 'startup.ts', 'order.ts', 'invitation.ts'];
     const impure = ['keyValueStorage', 'safe', 'logPort', 'paddedStore', 'writeQueue', 'store'];
     for (const file of pure) {
       for (const spec of imports(file)) {
@@ -85,6 +86,40 @@ describe('U3 ソースを調べる（SD13。T14）', () => {
         expect({ file, spec, hit: /\.\.\/(data|ui|state|prey|domain)/.test(spec) }).toMatchObject({ hit: false });
       }
     }
+  });
+});
+
+describe('V4 新しい 2 ファイル（order.ts・invitation.ts）は純粋（NFR6.1・NFR1.1。BR3.2・BR7.3）', () => {
+  const NEW_FILES = ['order.ts', 'invitation.ts'];
+
+  it('V4-BR3.2: 新しい 2 ファイルが、調べるファイルの一覧にあり、中身がある（一覧が空でないことの確かめ）', () => {
+    for (const file of NEW_FILES) {
+      expect(FILES).toContain(file);
+      expect(code(file).length).toBeGreaterThan(200);
+    }
+  });
+
+  it('V4-BR3.2: 新しい 2 ファイルが import するのは、定数・刻み合わせ・型だけ（保存・ログ・包み・書き手の列・通信・画面の部品を import しない）', () => {
+    for (const file of NEW_FILES) {
+      const specs = imports(file);
+      expect(specs.length).toBeGreaterThan(0);
+      for (const spec of specs) expect({ file, spec, ok: ['./constants', './snap', './types'].includes(spec) }).toMatchObject({ ok: true });
+    }
+  });
+
+  it('V4-BR3.2: 新しい 2 ファイルに、時計・乱数・ログ・通信・端末の保存の呼び出しがない（Date・Math.random・console・fetch・AsyncStorage・setTimeout・await・async）', () => {
+    for (const file of NEW_FILES) {
+      const text = code(file);
+      for (const pattern of [/\bDate\b/, /Math\.random/, /\bconsole\b/, /\bfetch\b/, /AsyncStorage/, /setTimeout|setInterval/, /\bawait\b/, /\basync\b/, /\bPromise\b/, /\brequire\(/]) {
+        expect({ file, pattern: String(pattern), hit: pattern.test(text) }).toMatchObject({ hit: false });
+      }
+    }
+  });
+
+  it('V4-BR7.3: 新しい 2 ファイルは、保存のキーの文字（nekoui.）を持たない。キーは constants.ts だけ（保存のキーは変えていない）', () => {
+    for (const file of NEW_FILES) expect(code(file)).not.toMatch(/nekoui\./);
+    const constants = readFileSync(join(DIR, 'constants.ts'), 'utf8');
+    expect(constants).toMatch(/SETTINGS_KEY_V2 = 'nekoui\.settings\.v2'/);
   });
 });
 

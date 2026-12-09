@@ -7,6 +7,8 @@
 import { COUNT_MAX, LEGACY_KIND_IDS, MAX_STORED_LENGTH, TOTAL_MAX } from './constants';
 import { scaleDownTo50, splitEvenly, totalOf } from './countMath';
 import { defaultPreySetup, defaults } from './defaults';
+import { defaultCameraInvitation } from './invitation';
+import { orderFromSetups } from './order';
 import { hasOwn, isPlainObject, ownValue, readPlayPreferences } from './reader';
 import { isFiniteNumber } from './snap';
 import type { Catalog, DeviceSettings, PreySetup, SettingsReadResult } from './types';
@@ -102,7 +104,8 @@ export function convertLegacy(text: string, catalog: Catalog): LegacyConversion 
     if (hasOwn(mapped, name.replace(/^play\./, ''))) repaired.push(name);
   }
 
-  let settings: DeviceSettings = { preySetups, playPreferences };
+  // 順番は、「✓」と合計の直しのあとに、できあがった「✓」と数から作る（BR7.2。同じ作り方 BR7.1。知らせなし・BR7.4）。回数と印は初めの値
+  let settings: DeviceSettings = { preySetups, preyOrder: [], playPreferences, cameraInvitation: defaultCameraInvitation() };
   if (preySetups.length > 0 && !preySetups.some((s) => s.selected)) {
     settings = { ...settings, preySetups: preySetups.map((s) => ({ ...s, selected: true })) };
   }
@@ -112,6 +115,7 @@ export function convertLegacy(text: string, catalog: Catalog): LegacyConversion 
     settings = scaled.settings;
     overflowTrimmed = scaled.overflowTrimmed;
   }
+  settings = { ...settings, preyOrder: orderFromSetups(settings.preySetups) };
   const notice = repaired.length > 0;
   return { result: { status: notice ? 'repaired' : 'ok', settings, notice, repairedParts: repaired }, overflowTrimmed };
 }

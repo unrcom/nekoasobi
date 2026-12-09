@@ -40,9 +40,14 @@ export function createHarness(options: { storage?: IosLikeStorage | KeyValueStor
   return { storage, store, padded, logs };
 }
 
-/** 保存の中身（`prey`・`play` のまとまり）の文字を作る。overrides で、種類ごとの値や遊びの値を変える */
+/**
+ * 保存の中身（`prey`・`play` のまとまり）の文字を作る。overrides で、種類ごとの値や遊びの値を変える。
+ * 何も渡さない作りは、0.3.1 までの保存の形（新しい項目 `order`・`play.cameraOn`・`invitation` がない）。
+ * 新しい項目は、`order`・`invitation` のキーを渡したときだけ書く（`undefined` を渡しても書かない。値が null の保存を作るには null を渡す）。
+ * `play` の中の `cameraOn` は、`play: { cameraOn: … }` で渡す
+ */
 export function storedText(
-  overrides: { prey?: Record<string, Record<string, unknown>>; play?: Record<string, unknown> } = {},
+  overrides: { prey?: Record<string, Record<string, unknown>>; play?: Record<string, unknown>; order?: unknown; invitation?: unknown } = {},
   catalog: Catalog = TEST_CATALOG,
 ): string {
   const prey: Record<string, unknown> = {};
@@ -60,6 +65,8 @@ export function storedText(
   return JSON.stringify({
     prey,
     play: { playCapMinutes: 5, absentEndSeconds: 30, boredSeconds: 10, soundOn: true, background: 'dark', ...(overrides.play ?? {}) },
+    ...(overrides.order !== undefined ? { order: overrides.order } : {}),
+    ...(overrides.invitation !== undefined ? { invitation: overrides.invitation } : {}),
   });
 }
 
@@ -89,22 +96,33 @@ export function longestSettings(): DeviceSettings {
       sizeScale: 2,
       speedScale: 2,
     })),
-    playPreferences: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light' },
+    // U1（v0.4.0）：順番は 14 段（匹数 5・120 秒）・カメラ ON・回数は上限・印は「そう」が、いちばん長い（BR4.7）
+    preyOrder: Array.from({ length: 14 }, (_, i) => ({ kindId: TEST_CATALOG[i % TEST_CATALOG.length].id, count: 5, displaySeconds: 120 })),
+    playPreferences: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light', cameraOn: true },
+    cameraInvitation: { playCount: 99999, legacyCameraUserMark: 'legacy' },
   };
 }
 
-/** 文字が最も短い設定（初めの値。1 匹・間 0・ばらつき 0・0.5 倍）。縮むときの確かめ用 */
+/** 文字が最も短い設定（初めの値。1 匹・間 0・ばらつき 0・0.5 倍）。縮むときの確かめ用。順番は空（0 段は有効。BR4.4） */
 export function shortestSettings(): DeviceSettings {
   const base = defaults(TEST_CATALOG);
   return {
     preySetups: base.preySetups.map((s) => ({ ...s, count: 1, intervalSec: 0, spreadSec: 0, sizeScale: 0.5, speedScale: 0.5 })),
-    playPreferences: { playCapMinutes: 1, absentEndSeconds: 30, boredSeconds: 10, soundOn: true, background: 'dark' },
+    preyOrder: [],
+    playPreferences: { playCapMinutes: 1, absentEndSeconds: 30, boredSeconds: 10, soundOn: true, background: 'dark', cameraOn: false },
+    cameraInvitation: { playCount: 0, legacyCameraUserMark: 'unmarked' },
   };
 }
 
-/** いちばん大きい設定（7 種類とも 20 匹・間 30・ばらつき 30・2 倍）の保存の文字（合計 140 なので、読むと 50 匹に減らされる） */
+/** いちばん大きい設定（7 種類とも 20 匹・間 30・ばらつき 30・2 倍）の保存の文字（合計 140 なので、読むと 50 匹に減らされる）。新しい項目も、いちばん長い値で付ける */
 export function longestStoredText(): string {
   const prey: Record<string, Record<string, unknown>> = {};
   for (const k of TEST_CATALOG) prey[k.id] = { count: 20, intervalSec: 30, spreadSec: 30, sizeScale: 2, speedScale: 2 };
-  return storedText({ prey, play: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120 } });
+  const order = Array.from({ length: 14 }, (_, i) => ({ kindId: TEST_CATALOG[i % TEST_CATALOG.length].id, count: 5, displaySeconds: 120 }));
+  return storedText({
+    prey,
+    play: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, cameraOn: true },
+    order,
+    invitation: { playCount: 99999, legacyMark: 'legacy' },
+  });
 }
