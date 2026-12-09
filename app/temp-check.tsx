@@ -41,22 +41,30 @@ const D0_SHORT = 'u6check.s';
 const D0_PADDED_SHORT = 'u6check.p';
 const LONG_TEXT = 'x'.repeat(3000);
 
-function longestSettings(): DeviceSettings {
+/**
+ * 保存の文字がいちばん長くなる設定（U4：本当の最長。BR9.2）：順番は 14 段（各 5 匹・各 120 秒）・回数は上限（99,999）・印「そう」・カメラ ON。
+ * 種類ごとの設定は、間 30・ばらつき 30・2 倍・遊びの設定は最長の値（古い項目 selected・count は、0.3.1 の保存を読み替える道のために残る）。
+ */
+export function longestSettings(): DeviceSettings {
   const base = defaults(PREY_KINDS);
-  // v0.4.0 U1：設定に新しい項目（順番・カメラ・回数と印）が足されたので、型の確かめが通るよう、新しい項目の初めの値だけを足した（BR8.2。動きは変えない）
   return {
     ...base,
     preySetups: base.preySetups.map((s, i) => ({ ...s, selected: i < 2, count: 20, intervalSec: 30, spreadSec: 30, sizeScale: 2, speedScale: 2 })),
-    playPreferences: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light', cameraOn: false },
+    preyOrder: Array.from({ length: 14 }, (_, i) => ({ kindId: PREY_KINDS[i % PREY_KINDS.length].id, count: 5, displaySeconds: 120 })),
+    playPreferences: { playCapMinutes: 120, absentEndSeconds: 300, boredSeconds: 120, soundOn: false, background: 'light', cameraOn: true },
+    cameraInvitation: { playCount: 99999, legacyCameraUserMark: 'legacy' },
   };
 }
 
-function shortestSettings(): DeviceSettings {
+/** 保存の文字がいちばん短くなる設定（U4：本当の最短。BR9.2）：順番は空・回数 0・印「まだ決めていない」・カメラ OFF（縮むときの確かめ） */
+export function shortestSettings(): DeviceSettings {
   const base = defaults(PREY_KINDS);
   return {
-    ...base, // v0.4.0 U1：新しい項目（順番・回数と印）の初めの値（BR8.2）
+    ...base,
     preySetups: base.preySetups.map((s) => ({ ...s, count: 1, intervalSec: 0, spreadSec: 0, sizeScale: 0.5, speedScale: 0.5 })),
+    preyOrder: [],
     playPreferences: { playCapMinutes: 1, absentEndSeconds: 30, boredSeconds: 10, soundOn: true, background: 'dark', cameraOn: false },
+    cameraInvitation: { playCount: 0, legacyCameraUserMark: 'unmarked' },
   };
 }
 
@@ -101,7 +109,7 @@ export default function TempCheck() {
     return raw === null ? 'なし' : `${raw.length} 文字`;
   };
   const describeRead = (r: { status: string; settings: DeviceSettings; notice: boolean }) =>
-    `status=${r.status} notice=${r.notice} ✓=${r.settings.preySetups.filter((s) => s.selected).length} 合計=${r.settings.preySetups.filter((s) => s.selected).reduce((n, s) => n + s.count, 0)}`;
+    `status=${r.status} notice=${r.notice} 順番=${r.settings.preyOrder.length}段 カメラ=${r.settings.playPreferences.cameraOn ? 'ON' : 'OFF'} 回数=${r.settings.cameraInvitation.playCount} 印=${r.settings.cameraInvitation.legacyCameraUserMark}`;
 
   const readDirect = (key: string) => async () => {
     const v = await AsyncStorage.getItem(key);

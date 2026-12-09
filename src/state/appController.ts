@@ -13,6 +13,9 @@
  *  - 消したあと（C-S3・SD6）：`gone` では設定を戻さない。「この端末で消した」のときだけ、`resetDeviceSettings`（1 回失敗したらもう 1 回。
  *    2 回とも失敗なら、画面は初めの値にしたうえで、聞き手が投げる＝U6 が次の起動でもう一度知らせる）。窓の間の保存の頼みは捨てる。
  *  - 設定の保存の失敗が `marks_unsaved` のときは M56（M22 とは別。値は戻さない。止めない。次の保存が通ると消える。C-S5）。
+ *  - U4（カメラの案内）：`setCameraOn`・`addPlayCount` は、S2a・S3 から呼ぶ小さい保存の道（画面の知らせを出さない。設定の画面 S7〜S9 の「最後の頼み」の番号に触れない。
+ *    失敗は `save_failed_after_leave` を 1 つ残すだけ）。起動の印（「0.3.1 でカメラを使っていた人」）は、アカウントの状態が確かに読めた最初の知らせで、1 回だけ決める
+ *    （決める式は `play/cameraInvitation.ts`。許可の状態は聞かずに読む。遊びの間・設定を読めなかったときは決めない）。
  *  - U7 のこのファイルに、時計（`setTimeout`・`setInterval`）・NetInfo・端末の保存の import を置かない（PD2・UT-17）。
  */
 import { readAccount, readOperation, readPending, readProviders, readStorageKinds, type AccountRead, type OperationRead, type PendingRead } from '../shell/boundary';
@@ -22,7 +25,8 @@ import { SCREEN_TEXT } from '../shell/screenTexts';
 import type { AccountOperation, AccountOperationKind, LoginRestore, Provider, StorageKind } from '../account/types';
 import type { AccountView } from '../account/accountTypes';
 import { DEFAULT_DEBUG_FLAGS, type DebugFlags } from '../data/debugFlagsStore';
-import { decideStartupSettings, defaults, NO_LEGACY_OUTCOME } from '../settings';
+import { decideLegacyMark, type CameraPermissionStatus } from '../play/cameraInvitation';
+import { apply, decideStartupSettings, defaults, isSettingsHandoverComplete, NO_LEGACY_OUTCOME } from '../settings';
 import type { DeviceSettings, UpgradeOutcome } from '../settings';
 import type { Announcer } from '../ui/announcer';
 import type { ScreenName } from '../ui/hooks';
@@ -97,6 +101,13 @@ export type AppController = {
   subscribe(slice: SliceName, listener: () => void): () => void;
   // play
   updateSettings(next: DeviceSettings, screen: ScreenName, field: string): void;
+  /**
+   * 設定のカメラを書く（U4。S2a の「カメラを使う」・許可を断られたときの OFF）。呼ばれた時点の、いちばん新しい設定から作る。
+   * 画面の知らせは出さない（失敗はログだけ）。「この端末で消した」の途中は捨てる
+   */
+  setCameraOn(on: boolean): void;
+  /** 遊んだ回数を 1 足す（U4。S3 が開いた時に 1 回。上限 99,999 では足さない）。`setCameraOn` と同じ小さい保存の道 */
+  addPlayCount(): void;
   toggleCameraDebug(): void;
   enterPlay(): void;
   leavePlay(): Promise<void>;
@@ -137,7 +148,7 @@ const IDLE_OPERATION: OperationRead = { kind: 'unknown', status: 'idle', notice:
 const UNREAD_ACCOUNT: AccountRead = { readStatus: 'unreadable', phase: 'unknown', cleanupPending: false };
 
 export function createAppController(services: AppServices, announcer: Announcer, env: ControllerEnv): AppController {
-  const { log, account, records, settings: settingsStore, legacyUpgrade, debugFlags: flagsStore, net, platform } = services;
+  const { log, account, records, settings: settingsStore, legacyUpgrade, debugFlags: flagsStore, net, platform, cameraPermission } = services;
 
   const initialSettings = defaults(services.catalog);
   let state: ControllerState = {
@@ -189,6 +200,10 @@ export function createAppController(services: AppServices, announcer: Announcer,
   let resetWindowOpen = false;
   let savedSinceReset = false;
   let deletedThisRun = false;
+  /** U4：印を決めたか（1 回の起動で 1 度だけ。「この端末で消した」のあとは、設定が初めの値に戻るので、もう 1 度決める） */
+  let markDecided = false;
+  /** U4：起動で設定を読めたか。読めなかった（`unreadable`・読む関数が投げた）ときは、起動の自動の保存（印）をしない（読めなかった保存を、初めの値で書き換えない） */
+  let settingsReadable = false;
   const present: Record<ScreenName, boolean> = noNotices();
   let operationRunning = false;
   let appStateSub: { remove(): void } | undefined;
@@ -244,6 +259,7 @@ export function createAppController(services: AppServices, announcer: Announcer,
     // 最初の知らせ：ready（通信は待たない。時計で打ち切らない）
     if (!state.screen.ready) patch('screen', { ready: true });
     recomputeRoute();
+    maybeDecideLegacyMark(); // U4：確かに読めた最初の知らせで、印を 1 回だけ決める
   }
 
   function readLoginRestore(): LoginRestore {
@@ -470,6 +486,105 @@ export function createAppController(services: AppServices, announcer: Announcer,
     })();
   }
 
+  /* ---------- カメラ・回数・印（U4。S2a・S3・起動から書く、画面の知らせを出さない小さい保存の道） ---------- */
+  /** U4 の道のログ：出し口が投げても、保存・印の決め・遊びは止めない（出し口は投げない約束だが、投げても結果を変えない。SD6） */
+  function quietReport(event: Parameters<typeof log.report>[0], fields?: Parameters<typeof log.report>[1]): void {
+    try {
+      log.report(event, fields);
+    } catch {
+      // 出し口の失敗は、持ち込まない
+    }
+  }
+
+  /** 保存が失敗したときに、メモリの設定を戻す先（`handleSaveResult` と同じ決め：保存できた最後の値） */
+  function fallbackSettings(outcome: { lastSaved?: DeviceSettings }): DeviceSettings {
+    return deletedThisRun && !savedSinceReset ? defaults(services.catalog) : outcome.lastSaved ?? lastSavedLocal ?? startupSettings;
+  }
+
+  /**
+   * 呼ばれた時点のいちばん新しい設定（メモリ）から次の設定を作って、1 回の保存を頼む（古い値から作って、ほかの変更を消さない）。
+   * 設定の画面（S7〜S9）の「最後の頼み」の番号（`saveSeq`・`latest`）に触れない（S9 の人の保存の失敗を、黙って捨てない）。
+   * 失敗は、`save_failed_after_leave` を 1 つ残すだけ（画面の知らせは出さない。遊びを止めない。BR3.4）。「この端末で消した」の途中は捨てる。
+   * 作った設定が今と同じ（上限で足せない・すでに同じ値）なら、保存しない
+   */
+  function writeQuietly(build: (current: DeviceSettings) => DeviceSettings, kind: 'camera' | 'count' | 'mark'): void {
+    if (resetWindowOpen) return void quietReport('update_dropped_during_reset', { place: 'play', kind });
+    const current = state.play.settings;
+    const next = build(current);
+    if (next === current) return;
+    patch('play', { settings: next });
+    const myEpoch = epoch;
+    void (async () => {
+      let outcome: { ok: boolean; lastSaved?: DeviceSettings; error?: string };
+      try {
+        outcome = await settingsStore.saveSettings(next);
+      } catch {
+        outcome = { ok: false, error: 'threw' };
+      }
+      if (myEpoch !== epoch) return; // 消したあとに届いた、消す前の頼みの結果は、触れない
+      if (outcome.ok) {
+        savedSinceReset = true;
+        lastSavedLocal = outcome.lastSaved ?? next;
+        try {
+          log.clear('save_failed_after_leave');
+        } catch {
+          // 出し口の失敗は、持ち込まない
+        }
+        return;
+      }
+      if (outcome.error === 'superseded_by_reset') {
+        patch('play', { settings: defaults(services.catalog) }); // 画面を初めの値にするだけ（`handleSaveResult` と同じ）
+        return;
+      }
+      quietReport('save_failed_after_leave', { place: 'play', kind });
+      if (outcome.error === 'marks_unsaved') return; // 値は戻さない（メモリの設定が正。M56 と同じ決め。ここでは帯を出さない）
+      // もっと新しい変更がまだないときだけ、保存できた最後の値に戻す（新しい変更は、それ自身の保存が、この変更も含めて運ぶ）
+      if (state.play.settings === next) patch('play', { settings: fallbackSettings(outcome) });
+    })();
+  }
+
+  /** OS の許可の状態を、聞かずに読む。読む口が投げても、読めない（`unreadable`）として続ける */
+  function readPermission(): CameraPermissionStatus {
+    try {
+      return cameraPermission();
+    } catch {
+      return 'unreadable';
+    }
+  }
+
+  /**
+   * 「0.3.1 でカメラを使っていた人」の印を、1 回の起動で 1 度だけ決める（BR4.1〜BR4.4・NFR4.2・NFR4.3）。
+   * 決めない（次の機会に回す）とき：すでに決めた・遊びの間・「この端末で消した」の途中・起動で設定を読めなかった／読み替えが済んでいない・アカウントの状態が確かに読めていない
+   * （読み込み中の初めの値・`readStatus` が `ok` でない・知らない `phase`）。印が「まだ決めていない」でなければ、何もしない。
+   * 許可の状態を読むのは、アカウントがあり（`not_started` でない）、印がまだのときだけ。読めなかったときは、何も書かず、その起動では決め直さない（次の起動で、もう一度）。
+   * `markLegacy` は、印と設定のカメラ ON を、1 回の保存で書く（片方だけ書かれた状態を残さない）。`markNew` は印だけ。
+   */
+  function maybeDecideLegacyMark(): void {
+    if (markDecided || disposed || resetWindowOpen || !settingsReadable || state.play.playing) return;
+    const read = state.account.account;
+    if (read.readStatus !== 'ok' || read.phase === 'unknown') return;
+    if (state.play.settings.cameraInvitation.legacyCameraUserMark !== 'unmarked') {
+      markDecided = true;
+      return;
+    }
+    markDecided = true;
+    const permission = read.phase === 'not_started' ? 'unreadable' : readPermission();
+    const action = decideLegacyMark({ readStatus: read.readStatus, phase: read.phase, permission });
+    if (action === 'leave') return void quietReport('legacy_mark_skipped', { place: 'boot', kind: 'permission_unreadable' });
+    if (action === 'markLegacy') {
+      writeQuietly((cur) => apply(apply(cur, { type: 'setLegacyMark', value: 'legacy' }), { type: 'setCameraOn', value: true }), 'mark');
+      quietReport('legacy_mark_set', { place: 'boot', kind: 'legacy' });
+      return;
+    }
+    writeMarkNew();
+  }
+
+  /** 印「そうでない」だけを、小さい保存の道で書き、ログ `legacy_mark_set`（kind は `new`）を 1 つ残す。起動の決めと、「この端末で消した」のあとが同じ道を使う */
+  function writeMarkNew(): void {
+    writeQuietly((cur) => apply(cur, { type: 'setLegacyMark', value: 'new' }), 'mark');
+    quietReport('legacy_mark_set', { place: 'boot', kind: 'new' });
+  }
+
   /* ---------- 「この端末で消した」（C-S3・SD6） ---------- */
   async function handleDeviceDeleted(): Promise<void> {
     resetWindowOpen = true;
@@ -495,6 +610,15 @@ export function createAppController(services: AppServices, announcer: Announcer,
     patch('screen', { notices: noNotices(), saveError: {}, saveBlocked: false });
     log.clear('update_dropped_during_reset');
     resetWindowOpen = false;
+    // U4（R-01・本人の指示 2026-12-10）：消したあとは、新しく入れた端末と同じ扱いにする。許可の状態は読まず、
+    // 消す前の phase（not_started でも gone でも）も見ずに、印「そうでない」を直接書く（カメラは初めの値の OFF のまま）。
+    // 決め直しの道（`maybeDecideLegacyMark`）には戻らない：消す前から gone で許可ずみの端末が、「使っていた人」と読まれるのを防ぐ。
+    // 印が初めの値（まだ決めていない）に戻っているときだけ書く（消すのに失敗して、前の印が残っているときは触れない）。
+    // 保存が失敗しても、消す流れも遊びも止めない（`writeQuietly` が戻して、印は「まだ決めていない」のまま。次の起動で、アカウントの状態から決める）
+    if (!disposed && settingsReadable) {
+      markDecided = true;
+      if (state.play.settings.cameraInvitation.legacyCameraUserMark === 'unmarked') writeMarkNew();
+    }
     // 2 回とも失敗したら、聞き手が投げる。U6 は「消せた」のメモを残し、次の起動でもう一度知らせる
     if (!ok) throw new Error('reset_failed');
   }
@@ -532,6 +656,9 @@ export function createAppController(services: AppServices, announcer: Announcer,
     try {
       const read = await settingsStore.loadSettings();
       const decision = decideStartupSettings(outcome, read);
+      // 起動の自動の保存（印）をしてよいか：設定を読めて、0.3.1 までの設定の読み替えが終わっているとき。読めなかった保存・読み替えが済んでいない保存を、
+      // 初めの値で書き換えない（新しいキーを先に書くと、あとの読み替えが「すでに変換ずみ」として走らなくなる）
+      settingsReadable = read.status !== 'unreadable' && isSettingsHandoverComplete(outcome);
       startupSettings = lastSavedLocal = decision.settings;
       patch('play', { settings: decision.settings });
       if (decision.notice) patch('screen', { notices: allNotices() });
@@ -590,6 +717,7 @@ export function createAppController(services: AppServices, announcer: Announcer,
     recomputeRoute(); // 遊び中に gone になっていれば、ここで S0
     callNetworkRestored(); // 遊びを出たとき、1 回だけ（Q-F）
     startRetryLoop(); // また始める（案 A）
+    maybeDecideLegacyMark(); // U4：遊びの間は決めなかった印を、遊びを出たとき決める（すでに決めていれば何もしない）
   }
 
   /* ---------- 公開 ---------- */
@@ -612,6 +740,11 @@ export function createAppController(services: AppServices, announcer: Announcer,
       return () => void listeners[slice].delete(listener);
     },
     updateSettings,
+    setCameraOn: (on) => {
+      if (state.play.settings.playPreferences.cameraOn === on) return; // すでに同じ値なら、書かない
+      writeQuietly((cur) => apply(cur, { type: 'setCameraOn', value: on }), 'camera');
+    },
+    addPlayCount: () => writeQuietly((cur) => apply(cur, { type: 'addPlayCount' }), 'count'),
     toggleCameraDebug() {
       const next: DebugFlags = { cameraDebugOn: !state.play.debugFlags.cameraDebugOn };
       patch('play', { debugFlags: next });

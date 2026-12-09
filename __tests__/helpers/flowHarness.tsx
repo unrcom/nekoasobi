@@ -23,7 +23,8 @@ import { WelcomeScreen } from '../../src/screens/WelcomeScreen';
 import { AppStateProvider, useScreen } from '../../src/state/AppStateProvider';
 import type { AppServices } from '../../src/state/assemble';
 import { createAccountHarness, NOW, USER_A, type AccountHarness } from './account/accountHarness';
-import { createHarness as createSettingsHarness, type Harness as SettingsHarness } from './settingsHarness';
+import { defaults } from '../../src/settings';
+import { createHarness as createSettingsHarness, TEST_CATALOG, type Harness as SettingsHarness } from './settingsHarness';
 import { mockRouter } from './routerMock';
 import { setParams } from './u9/routerU9';
 import { createRig, flush, type TestRig } from './u7/services';
@@ -118,6 +119,17 @@ export function createFlow(options: { account: AccountHarness; settings?: Settin
     versionLabel: VERSION,
   };
   return { rig, account: options.account, settings, services };
+}
+
+/**
+ * 設定のカメラが ON の端末（保存に書いてある）。カメラを使う遊びの流れ全体のテストが、`createFlow({ settings })` に渡す。
+ * U4：カメラを使うのは、設定のカメラが ON の遊びだけ（初めは OFF。1〜10 回目は、案内も許可もない）。
+ */
+export async function cameraOnSettings(): Promise<SettingsHarness> {
+  const harness = createSettingsHarness();
+  const base = defaults(TEST_CATALOG);
+  await harness.store.saveSettings({ ...base, playPreferences: { ...base.playPreferences, cameraOn: true } });
+  return harness;
 }
 
 /** 本物の AccountService の読みを済ませる（`us3-yoshida` の `open` と同じ） */

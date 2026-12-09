@@ -1,20 +1,29 @@
 /**
- * S2a 遊ぶ前の案内（FR3.1, FR8.1、RF-Q1）
- * 「α」の描き方を線が描かれていく動きで見せ、5秒数えてから遊び画面へ。「すぐ始める」で待たずに入る。
- * 端末の置き方は、床置き・立てかけのどちらでもよいと分かる文言にする（FR8.1。カメラで見分けるため）。
+ * S2a 遊ぶ前の案内（FR3.1, FR8.1、RF-Q1。U4：カメラの案内 BR1.1〜BR1.4・BR5.1〜BR5.4・BR6.2・BR8.3）
+ * 「α」の描き方を線が描かれていく動きで見せ、5秒（カメラの案内を出す回は 10 秒）数えてから遊び画面へ。「すぐ始める」で待たずに入る。
+ * 端末の置き方は、床置き・立てかけのどちらでもよいと分かる文言にする（FR8.1）。カメラの文は、この遊びでカメラを使うときだけ足す。
+ * 開いた時に 1 回だけ、設定から「案内を出すか・この遊びでカメラを使うか・秒数」を決め（`decideInvitation`）、画面の間は持つ（設定が変わっても変えない。BR5.1）。
+ * 案内の枠（`CameraInvitationCard`）：「カメラを使う」は設定のカメラを ON にして、「今回は使わない」は何も書かずに、どちらも待たずに遊びへ進む。
+ * 進むのは 1 回だけ（2 度押し・押しとカウントダウンの重なりで、2 回進まない）。「戻る」では、回数を変えない（回数は遊びの画面が開いた時に足す。BR3.2）。
+ * 獲物の順番が空（段が 0）のときは、理由の 1 行と「< 戻る」だけを出す（枠・カウントダウン・「すぐ始める」は出さず、遊びに進まない。BR8.3）。
+ * 許可は、この画面では頼まない（読むだけ。頼むのは遊びの画面が開いた直後の 1 回。BR2.2・BR6.2）。
  */
 import { useRouter } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
-import { usePlay } from '../src/state/AppStateProvider';
+import { decideInvitation, type CameraPermissionStatus } from '../src/play/cameraInvitation';
+import { canStartPlay } from '../src/settings';
+import { GUIDE_TEXT } from '../src/shell/screenTexts';
+import { HOME_TEXT } from '../src/shell/homeTexts';
+import { usePlay, usePorts, useScreen } from '../src/state/AppStateProvider';
+import { CameraInvitationCard } from '../src/ui/CameraInvitationCard';
 import { Button, Heading } from '../src/ui/controls';
 import { guideArrangement, useLayout } from '../src/ui/layout';
+import { LoadingView } from '../src/ui/LoadingView';
 import { colors, fontSize, spacing } from '../src/ui/theme';
-
-const GUIDE_COUNTDOWN_SECONDS = 5;
 
 /**
  * 「α」の書き順の線。判定（src/domain/alphaGesture.ts）と同じ形：
@@ -81,10 +90,41 @@ function AlphaDrawing() {
   );
 }
 
+/** 端末（OS）が許可を聞けない状態（断った・制限）か。読めない・まだ聞いていない・許可ずみは、端末の設定の文を足さない（BR6.2） */
+function permissionBlocked(status: CameraPermissionStatus): boolean {
+  return status === 'denied' || status === 'restricted';
+}
+
+/** 設定が読めるまでは、何も決めず「読み込み中」（いまの `useScreen().ready` の扱い）。読めてから開いた時に、案内の有無などを 1 回決める */
 export default function GuideScreen() {
+  const { ready } = useScreen();
+  return ready ? <GuideBody /> : <LoadingView />;
+}
+
+function GuideBody() {
   const router = useRouter();
-  const { enterPlay, leavePlay } = usePlay();
-  const [secondsLeft, setSecondsLeft] = useState(GUIDE_COUNTDOWN_SECONDS);
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  const { settings, enterPlay, leavePlay, setCameraOn } = usePlay();
+  const { platform, readCameraPermission } = usePorts();
+
+  // 開いた時に 1 回だけ決め、画面の間は持つ（BR5.1。設定が変わっても、描き直しても、案内の有無・秒数は変わらない）。
+  // 許可の状態は、案内の枠を出すときだけ、聞かずに 1 回読む（BR6.2。読む口が投げても、読めないとして続ける）
+  const [shown] = useState(() => {
+    const verdict = decideInvitation(settings);
+    const empty = !canStartPlay(settings).canStart;
+    let osHint = false;
+    if (!empty && verdict.invite) {
+      try {
+        osHint = permissionBlocked(readCameraPermission());
+      } catch {
+        osHint = false;
+      }
+    }
+    return { verdict, empty, osHint };
+  });
+  const { verdict, empty, osHint } = shown;
+  const [secondsLeft, setSecondsLeft] = useState(verdict.countdownSeconds);
   const started = useRef(false);
 
   // LC7：案内に入ると「遊び中」にし（1 回）、遊びに進まずに離れたら（「< 戻る」・スワイプ・Android の戻る）戻す。
@@ -96,22 +136,28 @@ export default function GuideScreen() {
     };
   }, [enterPlay, leavePlay]);
 
-  const start = () => {
-    if (started.current) return;
-    started.current = true;
-    router.replace('/play');
-  };
+  /** 遊びへ進む（1 回だけ）。`before` は、進む前に 1 回だけ呼ぶ（「カメラを使う」の設定の書き込み）。保存は待たない */
+  const go = useCallback(
+    (before?: () => void) => {
+      if (started.current) return;
+      started.current = true;
+      before?.();
+      routerRef.current.replace('/play');
+    },
+    [],
+  );
+  const start = useCallback(() => go(), [go]);
+  const chooseCamera = useCallback(() => go(() => setCameraOn(true)), [go, setCameraOn]);
 
   useEffect(() => {
+    if (empty) return undefined; // 順番が空：数えない（遊びに進まない）
     const timer = setInterval(() => setSecondsLeft((s) => Math.max(0, s - 1)), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [empty]);
 
   useEffect(() => {
-    if (secondsLeft === 0) start();
-    // start は ref で一度きりにしているので、依存に入れなくてよい
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft]);
+    if (!empty && secondsLeft === 0) start();
+  }, [empty, secondsLeft, start]);
 
   // B-13：iPhone の横向き（タブレットでない横向き）は、絵を左・文とボタンを右に並べて、ふつうの文字の大きさなら、ずらさずに 1 画面に入れる。
   // 縦向き・タブレット・文字を大きくしたときは、上から積む（高さが足りないときは、ずらせる。切れない）
@@ -126,10 +172,13 @@ export default function GuideScreen() {
   );
   const rest = (
     <>
-      {/* FR8.1：カメラで見分けるので、床置き・立てかけのどちらでもよい */}
+      {/* FR8.1：床置き・立てかけのどちらでもよい。カメラの文は、この遊びでカメラを使うときだけ（1〜10 回目の、カメラを使わない遊びには出さない） */}
       <Text style={[styles.body, side && styles.bodySide]} testID="guide-placement">
-        端末は、床に置いても、立てかけても、どちらでも遊べます。カメラでネコを見分けます。
+        {verdict.useCamera ? `${GUIDE_TEXT.placement}${GUIDE_TEXT.placementCamera}` : GUIDE_TEXT.placement}
       </Text>
+      {verdict.invite ? (
+        <CameraInvitationCard variant={platform === 'android' ? 'android' : 'ios'} osHint={osHint} onUse={chooseCamera} onSkip={start} />
+      ) : null}
       <View style={[styles.row, side && styles.rowSide]}>
         <Text style={[styles.body, side && styles.bodySide]} accessibilityLiveRegion="polite" testID="guide-countdown">
           {secondsLeft} 秒後に始まります
@@ -147,11 +196,16 @@ export default function GuideScreen() {
       {/* 高さが足りないとき（文字を大きくしたときなど）でも、ボタンが下の端で切れないよう、中身をスクロールできる形にする（Q-H） */}
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.content, side && styles.contentSide]}
+        contentContainerStyle={[styles.content, side && !empty && styles.contentSide]}
         showsVerticalScrollIndicator={false}
         testID="guide-scroll"
       >
-        {side ? (
+        {empty ? (
+          // BR8.3：順番が空。理由の 1 行と「< 戻る」だけ（枠・カウントダウン・「すぐ始める」は出さない）
+          <Text style={styles.body} testID="guide-empty-reason">
+            {HOME_TEXT.playBlocked}
+          </Text>
+        ) : side ? (
           <>
             <AlphaDrawing />
             <View style={styles.sideText} testID="guide-side-text">

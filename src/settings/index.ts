@@ -1,6 +1,6 @@
 /**
  * U3 端末の設定（画面のないコード）の外への約束。
- * 決まりの関数（純粋）：defaults・totalOf・check・apply・resetKind・applyPreset・toPlayInput・scaleDownTo50・decideStartupSettings
+ * 決まりの関数（純粋）：defaults・check・apply・resetKind・scaleDownTo50・decideStartupSettings
  * 保存の関数：createSettingsStore が返す loadSettings・saveSettings・upgradeFromV2・resetDeviceSettings
  * 共有の包み：createPaddedStore・padText（U6 も使う）
  *
@@ -14,13 +14,14 @@
  *   カメラの ON / OFF（PlayPreferences.cameraOn。初め OFF）：check / apply の setCameraOn
  *   回数と印（DeviceSettings.cameraInvitation。端末に 1 つ）：check / apply の addPlayCount（上限 99,999 は at_max）・setLegacyMark（legacy か new だけ）。
  *     足す時・付ける時・見分け方・「この遊びでカメラを使うか」は U4 が決める（U1 は決めない）
- *   古い項目（PreySetup.selected・count）・古い決まり（toggleSelected・stepCount・applyPreset・合計の上限・toPlayInput・countMath）は、
- *   U4 が消すまで残す（BR8.1）。順番がある保存では、読んでも順番に使わない（BR7.5）
+ *   古い決まり（toggleSelected・stepCount・applyPreset・合計 totalOf・toPlayInput）は、U4 が消した（BR9.1）。
+ *   古い項目（PreySetup.selected・count）は、0.3.1 までの保存を新しい形に読み替える道（reader・legacy・orderFromSetups）のために残る。
+ *   順番がある保存では、読んでも順番に使わない（BR7.5）
  *   読み手の中だけで使う関数（readOrder・orderFromSetups・readInvitation・toStoredInvitation）は、ここから出さない。
  *   保存の道（整えてから書く）を通らずに呼ばれないようにするため。試験は order.ts・invitation.ts から直接 import する
  */
 export * from './constants';
-export { scaleDownTo50, splitEvenly, toPreyCounts, totalOfCounts } from './countMath';
+export { scaleDownTo50, splitEvenly } from './countMath';
 export { defaultPlayPreferences, defaultPreySetup, defaults } from './defaults';
 export { defaultCameraInvitation } from './invitation';
 export { createAsyncStorageAdapter } from './keyValueStorage';
@@ -30,7 +31,7 @@ export { canStartPlay, defaultPreyOrder, defaultPreyStep, snapStepSeconds, toPla
 export type { LogPort, LogSink } from './logPort';
 export { createPaddedStore, padText } from './paddedStore';
 export type { PaddedStore } from './paddedStore';
-export { apply, applyPreset, check, resetKind, toPlayInput, totalOf } from './rules';
+export { apply, check, resetKind } from './rules';
 export { decideStartupSettings, isSettingsHandoverComplete, NO_LEGACY_OUTCOME } from './startup';
 export { createSettingsStore } from './store';
 export type { CreateSettingsStoreOptions, SettingsStore } from './store';

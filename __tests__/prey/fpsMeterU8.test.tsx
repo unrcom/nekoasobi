@@ -163,7 +163,7 @@ describe('V4-NFR3.1：遊びの画面の測りの文（45 の線・始めの 5 �
 });
 
 describe('U8-PT-12：確かめ用の表示がオフなら FpsMeter がない・オンならある', () => {
-  const props = { background: 'light' as const, soundOn: false, preyItems: [], onStrokeEnd: () => undefined };
+  const props = { background: 'light' as const, soundOn: false, onStrokeEnd: () => undefined };
 
   it('U8-PT-12: オフ（既定）：fps-meter がない', async () => {
     await render(<PlayField {...props} />);

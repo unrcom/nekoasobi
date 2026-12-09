@@ -20,6 +20,11 @@ const changed = (n: number): DeviceSettings => ({
   playPreferences: { ...defaults(TEST_CATALOG).playPreferences, bored: n } as never,
 });
 const read = (status: SettingsReadResult['status'], notice: boolean): Partial<SettingsReadResult> => ({ status, notice });
+/** 「この端末で消した」のあとの設定：初めの値に戻り、印だけ「そうでない」（新しく入れた端末と同じ扱い。U4 の R-01・本人の指示 2026-12-10。カメラは OFF のまま） */
+const afterDeviceDeleted = (): DeviceSettings => {
+  const base = defaults(TEST_CATALOG);
+  return { ...base, cameraInvitation: { ...base.cameraInvitation, legacyCameraUserMark: 'new' } };
+};
 
 describe('CT-10: ・CT-12: 起動の順（C-S1・C-S3。PD5）', () => {
   it('CT-10: ensureMarkKey を止めておくと、終わるまで loadSettings も U6 の読み（reread・checkOnOpen）も 1 回も呼ばれず、終わると始まる', async () => {
@@ -868,7 +873,7 @@ describe('UT-11: ・CT-14: 設定の保存（番号つきの頼み。SD6）', ()
 });
 
 describe('UT-12: ・CT-12: 消したあと（SD6・C-S3）', () => {
-  const DEFAULTS = defaults(TEST_CATALOG);
+  const DEFAULTS = afterDeviceDeleted(); // 初めの値＋印「そうでない」（消したあとは、新しく入れた端末と同じ）
 
   it('gone（ほかの端末で消された・使われなくて消えた）では、設定を戻さない（resetDeviceSettings が 0 回）', async () => {
     const rig = createRig();
@@ -1180,7 +1185,7 @@ describe('6 章の約束（U6 → U7）：聞き手は状態を読まない・�
     await rig.account.deviceDeleted();
     expect(stateCalls).not.toHaveBeenCalled();
     expect(rig.settings.counts.reset).toBe(1);
-    expect(rig.controller.getSlice('play').settings).toEqual(defaults(TEST_CATALOG));
+    expect(rig.controller.getSlice('play').settings).toEqual(afterDeviceDeleted()); // 止めている間（gone）でも、印は「そうでない」
   });
 
   it('開いた直後の確かめ（checkOnOpen）が終わるまで、読み直しを始めない（押しても、前面に戻っても）。終わると始められる', async () => {

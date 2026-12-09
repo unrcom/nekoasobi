@@ -96,6 +96,7 @@ function buildReal(storage: IosLikeStorage, shared: Shared = newShared()): Real 
     },
     debugFlags: { load: async () => ({ cameraDebugOn: false }), save: async () => undefined },
     net: netInfo,
+    cameraPermission: () => 'unreadable',
     page: { openPage: createFakePageOpener().open, isOnline: async () => true },
     log: createRecordingLogSink(),
     versionLabel: 'v0.3.0 (13)',
@@ -300,7 +301,11 @@ describe('UT-25: I-1〜I-7（U3 の 8.2）本物の SettingsStore・LegacyUpgrad
     const second = first.restart(); // 書ける状態（偽物の失敗は、起こし直すと消える）
     const r2 = buildReal(second);
     await r2.boot();
-    expect(r2.controller.getSlice('play').settings).toEqual(settings1);
+    // U4：新しく入れた端末（アカウントがない）なので、起動で印が「そうでない」になる。それ以外は I-2 と同じ
+    const marked = { ...settings1, cameraInvitation: { ...settings1.cameraInvitation, legacyCameraUserMark: 'new' as const } };
+    expect(r2.controller.getSlice('play').settings).toEqual(marked);
+    for (let i = 0; i < 10; i += 1) await flush();
+    await r2.services.padded.whenMarksSettled();
     expect(keysOf(second)).toContain(V2);
     expect(keysOf(second)).not.toContain(V1);
     expect(r2.services.legacyUpgrade.marker()?.status).toBe('completed'); // 終わった印がある
@@ -310,7 +315,7 @@ describe('UT-25: I-1〜I-7（U3 の 8.2）本物の SettingsStore・LegacyUpgrad
     // 3 回目：LegacyUpgrade は、設定の読み替え（upgradeFromV2）を走らせない
     await r3.boot();
     expect(r3.order).not.toContain('settings.upgradeFromV2');
-    expect(r3.controller.getSlice('play').settings).toEqual(settings1);
+    expect(r3.controller.getSlice('play').settings).toEqual(marked); // 印は、保存に書かれている（もう決め直さない）
   });
 
   it('I-4: v1 を読めない偽物。設定は初めの値で notice = true（知らせなしの初めの値にならない）。v2 に何も書かれない。v1 が残る。印がない。偽物を直して起動すると、I-3 と同じに読み替わる', async () => {
@@ -362,14 +367,21 @@ describe('UT-25: I-1〜I-7（U3 の 8.2）本物の SettingsStore・LegacyUpgrad
     expect(diskDump(third, V2)).toBe(v2Before);
   });
 
-  it('I-6: v1 も v2 もない（新しく入れた）。設定は初めの値で notice = false。知らせなしの初めの値になるのは、この道だけ。保存に何も書かない', async () => {
+  it('I-6: v1 も v2 もない（新しく入れた）。設定は初めの値で notice = false。知らせなしの初めの値になるのは、この道だけ。保存に書くのは、起動の印（「そうでない」）だけ（U4）', async () => {
     const storage = createIosLikeStorage();
     const r = buildReal(storage.restart());
     await r.boot();
-    expect(r.controller.getSlice('play').settings).toEqual(defaults(TEST_CATALOG));
+    // U4：アカウントがない端末なので、起動で印が「そうでない」になる（ほかは、初めの値のまま）
+    const fresh = defaults(TEST_CATALOG);
+    expect(r.controller.getSlice('play').settings).toEqual({ ...fresh, cameraInvitation: { ...fresh.cameraInvitation, legacyCameraUserMark: 'new' } });
     expect(r.controller.getSlice('screen').notices).toEqual({ S7: false, S8: false, S9: false });
-    expect(keysOf(r.storage)).not.toContain(V2);
+    for (let i = 0; i < 10; i += 1) await flush();
+    await r.services.padded.whenMarksSettled();
+    expect(keysOf(r.storage)).toContain(V2); // 印だけを書いた保存
     expect(keysOf(r.storage)).not.toContain(V1);
+    const loaded = await r.services.settings.loadSettings();
+    expect(loaded.status).toBe('ok');
+    expect(loaded.settings.cameraInvitation).toEqual({ playCount: 0, legacyCameraUserMark: 'new' });
   });
 
   it('I-7: 読み替えは書けたが、v1 を取り除けない偽物。飼い主が設定を変えて保存し、もう一度起動すると、印があるので、読み替えは走らず、飼い主の設定のまま', async () => {

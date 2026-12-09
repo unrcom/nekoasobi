@@ -4,51 +4,35 @@
  * check は、画面が押す前にボタンを押せなくするため。apply は、押したときに使い、中で同じ check をする。
  * 押せないときは、受け取った settings をそのまま（同じ参照で）返す。
  *
- * v0.4.0 U1 で、次を足した（古い check・apply の場合・applyPreset・resetKind・toPlayInput は、変えていない。BR8.1）：
+ * v0.4.0 U4 で、古い「✓」と数の決まり（toggleSelected・stepCount・applyPreset・toPlayInput・合計 `totalOf`）を消した（使い手が 0 になったので。BR9.1）。
+ * 古い項目（`PreySetup.selected`・`count`）は、0.3.1 までの保存を新しい形に読み替えるために残る（読み手・`legacy.ts` が使う）。
+ * v0.4.0 U1 で、次を足した（BR8.1）：
  *   順番の段の操作 7 つ（BR1.7）：addStep・removeStep・moveStepUp・moveStepDown・setStepKind・stepStepCount・setStepSeconds。
  *     段は位置（0 から）で指す（BR1.3）。押せない理由は 5 つだけ：step_full・step_not_found・at_edge・unknown_kind・invalid_value。
  *     理由の決め方（私の案）：種類を渡す操作は、位置→種類の順に見る。足す操作は、種類→段の数の順に見る
  *   カメラ（setCameraOn。BR6.1・BR6.3）・回数を 1 足す（addPlayCount。上限 99,999 は at_max。BR5.3）・印を付ける（setLegacyMark。BR5.4）
  */
-import { scaleDownTo50, totalOf as totalOfSettings } from './countMath';
 import {
   ABSENT_END_OPTIONS,
   BACKGROUND_OPTIONS,
   BORED_OPTIONS,
-  COUNT_MAX,
-  COUNT_MIN,
   INTERVAL_MAX,
   INTERVAL_MIN,
   PLAY_CAP_MAX,
   PLAY_CAP_MIN,
   PLAY_COUNT_MAX,
   PREY_ORDER_MAX,
-  PRESET_V0_KIND_IDS,
   SCALE_MAX,
   SCALE_MIN,
   SCALE_STEP,
   SECONDS_STEP,
   STEP_COUNT_MAX,
   STEP_COUNT_MIN,
-  TOTAL_MAX,
 } from './constants';
 import { defaultPreySetup } from './defaults';
 import { defaultPreyStep, snapStepSeconds } from './order';
 import { isFiniteNumber, snapToStep } from './snap';
-import type {
-  Catalog,
-  Change,
-  ChangeCheck,
-  ChangeReason,
-  CountPresetId,
-  DeviceSettings,
-  PlayInput,
-  PlayPreferences,
-  PreyStep,
-  PreySetup,
-} from './types';
-
-export { totalOfSettings as totalOf };
+import type { Catalog, Change, ChangeCheck, ChangeReason, DeviceSettings, PlayPreferences, PreyStep, PreySetup } from './types';
 
 const ALLOWED: ChangeCheck = Object.freeze({ allowed: true, reason: 'none' });
 
@@ -141,27 +125,6 @@ export function check(settings: DeviceSettings, change: Change): ChangeCheck {
     case 'setLegacyMark':
       // 書けるのは「そう」「そうでない」だけ。「まだ決めていない」は、操作では戻せない（BR5.4）
       return change.value === 'legacy' || change.value === 'new' ? ALLOWED : refuse('invalid_value');
-    case 'toggleSelected': {
-      const setup = setupOf(settings, change.kindId);
-      if (!setup) return refuse('unknown_kind');
-      if (setup.selected) {
-        // 外す：最後の 1 つは外せない（BR2.3）
-        const selectedCount = settings.preySetups.filter((s) => s.selected).length;
-        return selectedCount <= 1 ? refuse('last_one') : ALLOWED;
-      }
-      // 付ける：合計が 50 を超えるなら付けられない（BR2.2）
-      return totalOfSettings(settings) + setup.count > TOTAL_MAX ? refuse('total_over') : ALLOWED;
-    }
-    case 'stepCount': {
-      const setup = setupOf(settings, change.kindId);
-      if (!setup) return refuse('unknown_kind');
-      if (change.delta !== 1 && change.delta !== -1) return refuse('invalid_value');
-      if (change.delta === -1) return setup.count <= COUNT_MIN ? refuse('at_min') : ALLOWED;
-      if (setup.count >= COUNT_MAX) return refuse('at_max');
-      // 「✓」の獲物だけが合計に入る（BR2.4・BR3.3）
-      if (setup.selected && totalOfSettings(settings) >= TOTAL_MAX) return refuse('total_full');
-      return ALLOWED;
-    }
     case 'setInterval':
     case 'setSize':
     case 'setSpeed': {
@@ -227,14 +190,6 @@ export function apply(settings: DeviceSettings, change: Change): DeviceSettings 
       return { ...settings, cameraInvitation: { ...settings.cameraInvitation, playCount: settings.cameraInvitation.playCount + 1 } };
     case 'setLegacyMark':
       return { ...settings, cameraInvitation: { ...settings.cameraInvitation, legacyCameraUserMark: change.value } };
-    case 'toggleSelected': {
-      const setup = setupOf(settings, change.kindId) as PreySetup;
-      return replaceSetup(settings, setup.kindId, { selected: !setup.selected });
-    }
-    case 'stepCount': {
-      const setup = setupOf(settings, change.kindId) as PreySetup;
-      return replaceSetup(settings, setup.kindId, { count: setup.count + change.delta });
-    }
     case 'setInterval': {
       const setup = setupOf(settings, change.kindId) as PreySetup;
       const intervalSec = snapToStep(change.value as number, INTERVAL_MIN, INTERVAL_MAX, SECONDS_STEP);
@@ -283,37 +238,3 @@ export function resetKind(settings: DeviceSettings, kindId: string, catalog: Cat
   });
 }
 
-/** 確かめ用のまとめて選ぶボタン（FR4.4。BR7.1〜BR7.4）。「✓」と数だけを変え、間・ばらつき・大きさ・速さは変えない。 */
-export function applyPreset(settings: DeviceSettings, presetId: CountPresetId): DeviceSettings {
-  if (presetId === 'v0') {
-    // v0.0.0 と同じ：紐・しっぽ・じゃらし・ネズミを「✓」・1 匹。ほかは「✓」なし（数はそのまま）
-    return {
-      ...settings,
-      preySetups: settings.preySetups.map((s) =>
-        PRESET_V0_KIND_IDS.includes(s.kindId) ? { ...s, selected: true, count: 1 } : { ...s, selected: false },
-      ),
-    };
-  }
-  if (presetId === 'each6' || presetId === 'each10') {
-    const each = presetId === 'each6' ? 6 : 10;
-    const all: DeviceSettings = { ...settings, preySetups: settings.preySetups.map((s) => ({ ...s, selected: true, count: each })) };
-    return presetId === 'each6' ? all : scaleDownTo50(all).settings;
-  }
-  return settings;
-}
-
-/** 遊びに渡す、「✓」の獲物の出し方の並び（PreyCatalog の並び順。BR11.1。FR4.2） */
-export function toPlayInput(settings: DeviceSettings): PlayInput {
-  return {
-    items: settings.preySetups
-      .filter((s) => s.selected)
-      .map((s) => ({
-        kindId: s.kindId,
-        count: s.count,
-        intervalSec: s.intervalSec,
-        spreadSec: s.spreadSec,
-        sizeScale: s.sizeScale,
-        speedScale: s.speedScale,
-      })),
-  };
-}

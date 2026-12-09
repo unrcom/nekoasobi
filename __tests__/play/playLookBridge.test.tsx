@@ -100,6 +100,69 @@ describe('U8-UT-15: 許可を頼む回数（D5・NFR8.1）', () => {
   });
 });
 
+describe('V4U4-BR6.1: 許可を断られたことを、上へ 1 回だけ知らせる（onPermissionDenied）', () => {
+  function setupDenied(onPermissionDenied?: () => void) {
+    const base = setup();
+    const view = (look: LookFeed) => (
+      <PlayLookBridge
+        look={look}
+        controls={base.controls}
+        startedAt={T0}
+        update={(next) => {
+          base.box.session = next(base.box.session);
+        }}
+        onCatVisibleOnlyChange={() => undefined}
+        logSink={base.log}
+        now={() => base.box.clock}
+        onPermissionDenied={onPermissionDenied}
+      />
+    );
+    return { ...base, view };
+  }
+
+  it('V4U4-BR6.1: denied になると 1 回だけ呼ぶ。denied が続いても・描き直しても、2 回目は呼ばない', async () => {
+    const denied = jest.fn();
+    const { box, view } = setupDenied(denied);
+    const r = await render(view(feed('asking')));
+    expect(denied).not.toHaveBeenCalled();
+    await r.rerender(view(feed('denied')));
+    expect(denied).toHaveBeenCalledTimes(1);
+    await r.rerender(view(feed('denied')));
+    await advance(box, 5_000);
+    await r.rerender(view(feed('denied', { unsupportedReason: null })));
+    expect(denied).toHaveBeenCalledTimes(1);
+    expect(box.session.cameraMode).toBe('denied'); // いまの道（noteCameraStatus）は、そのまま
+  });
+
+  it('V4U4-BR6.3: 部品がない（unsupported）・ほかの状態では、呼ばない（unsupported は設定を変えない）', async () => {
+    const denied = jest.fn();
+    const { view } = setupDenied(denied);
+    const r = await render(view(feed('off')));
+    for (const status of ['checking', 'ready', 'asking', 'running'] as const) await r.rerender(view(feed(status)));
+    await r.rerender(view(feed('unsupported', { unsupportedReason: 'no_native_module' })));
+    expect(denied).not.toHaveBeenCalled();
+  });
+
+  it('V4U4-BR6.1: 知らせる関数が投げても、遊びは止まらず（描画も落ちず）、camera_permission_request_failed を 1 回出す。本文は出さない', async () => {
+    const { box, view } = setupDenied(() => {
+      throw new Error('secret-body');
+    });
+    const r = await render(view(feed('asking')));
+    await r.rerender(view(feed('denied')));
+    await advance(box, 3_000);
+    expect(box.session.phase).not.toBe('ended');
+    expect(box.lines.filter((l) => l.includes('camera_permission_request_failed') && l.includes('denied_notice'))).toHaveLength(1);
+    expect(box.lines.join('\n')).not.toContain('secret-body');
+  });
+
+  it('V4U4-BR6.1: 知らせる関数を渡さなくても、これまでどおり動く（denied は cameraMode だけ）', async () => {
+    const { box, view } = setupDenied(undefined);
+    const r = await render(view(feed('asking')));
+    await r.rerender(view(feed('denied')));
+    expect(box.session.cameraMode).toBe('denied');
+  });
+});
+
 describe('U8-UT-24: ログの出し口が投げても、見分けの結果は届く（SD6・R-03）', () => {
   /** どの出し口も投げる LogSink */
   const throwingLog = (): LogSink => ({

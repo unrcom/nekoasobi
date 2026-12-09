@@ -109,29 +109,23 @@ describe('V4-BR4.1: sequence を渡すと、順番で動く', () => {
   });
 });
 
-describe('V4-BR4.1: preyItems だけなら今のとおり。両方なら sequence。どちらもなくても落ちない', () => {
-  const items: PreySpawnSpec[] = [{ kindId: 'string', count: 3, intervalSec: 0, spreadSec: 0, sizeScale: 1, speedScale: 1 }];
-
-  it('V4-BR4.1: preyItems だけ → 今の世界（順番の状態を持たない）。匹数ぶんの獲物が、今のとおり出る', async () => {
-    await render(<PlayField {...BASE} preyItems={items} />);
-    grabPlayFrame();
-    const w = worldOf();
-    expect(w.sequenceCursor).toBeUndefined();
-    expect(w.sequenceSteps).toBeUndefined();
-    expect(w.agents).toHaveLength(3);
-    frames(2);
-    expect(outOf(w)).toHaveLength(3);
-  });
-
-  it('V4-BR4.1: 両方 → sequence を使い、preyItems は読まない（string の獲物がいない）', async () => {
-    await render(<PlayField {...BASE} preyItems={items} sequence={{ steps: [quick(0, 'ball', 2, 30)] }} />);
+describe('V4-BR4.1: sequence で順番の世界。渡さなくても落ちない（古い入口 preyItems は U4 が消した）', () => {
+  it('V4-BR4.1: sequence → 順番の世界（順番の状態を持つ）。最初の段の獲物が出る', async () => {
+    await render(<PlayField {...BASE} sequence={{ steps: [quick(0, 'ball', 2, 30)] }} />);
     grabPlayFrame();
     const w = worldOf();
     expect(w.sequenceCursor).toBeDefined();
     expect(w.agents.map((a) => a.kind)).toEqual(['ball', 'ball']);
   });
 
-  it('V4-BR4.1: どちらもない → 獲物のいない世界。毎コマ進めても落ちない', async () => {
+  it('V4U4-BR9.1: 古い入口（preyItems）の props を、PlayField は持たない（渡しても、世界は作られず、獲物のいない世界）', async () => {
+    const stale = { preyItems: [{ kindId: 'string', count: 3, intervalSec: 0, spreadSec: 0, sizeScale: 1, speedScale: 1 }] } as unknown as Record<string, never>;
+    await render(<PlayField {...BASE} {...stale} />);
+    grabPlayFrame();
+    expect(worldOf().agents).toHaveLength(0);
+  });
+
+  it('V4-BR4.1: sequence を渡さない → 獲物のいない世界。毎コマ進めても落ちない', async () => {
     await render(<PlayField {...BASE} />);
     grabPlayFrame();
     expect(worldOf().agents).toHaveLength(0);
@@ -158,14 +152,14 @@ describe('V4-BR4.1: preyItems だけなら今のとおり。両方なら sequenc
 });
 
 describe('V4-BR4.2: 世界は 1 回だけ作る', () => {
-  it('V4-BR4.2: 描き直しで別の sequence・preyItems が渡されても、世界は作り直さず、順番の位置も戻らない', async () => {
+  it('V4-BR4.2: 描き直しで別の sequence が渡されても、世界は作り直さず、順番の位置も戻らない', async () => {
     const view = await render(<PlayField {...BASE} sequence={{ steps: [quick(0, 'ball', 2, 30)] }} />);
     grabPlayFrame();
     const before = worldOf();
     frames(3);
     expect(before.sequenceCursor?.phase).toBe('counting');
     const cursor = before.sequenceCursor;
-    await view.rerender(<PlayField {...BASE} sequence={{ steps: [quick(0, 'mouse', 4, 5)] }} preyItems={[]} />);
+    await view.rerender(<PlayField {...BASE} sequence={{ steps: [quick(0, 'mouse', 4, 5)] }} />);
     expect(worldOf()).toBe(before);
     expect(worldOf().agents.map((a) => a.kind)).toEqual(['ball', 'ball']);
     expect(worldOf().sequenceCursor).toBe(cursor);
@@ -201,8 +195,8 @@ describe('V4-NFR3.1: 測りの画面の匹数は、順番のときは、いま�
     });
   });
 
-  it('V4-NFR3.1: 古い入口（preyItems だけ）では、匹数を知らせる呼びは出ない', async () => {
-    await render(<PlayField {...BASE} preyItems={[{ kindId: 'string', count: 3, intervalSec: 0, spreadSec: 0, sizeScale: 1, speedScale: 1 }]} />);
+  it('V4-NFR3.1: sequence を渡さない世界（獲物のいない世界）では、匹数を知らせる呼びは出ない', async () => {
+    await render(<PlayField {...BASE} />);
     grabPlayFrame();
     frames(50);
     expect(sentCounts()).toEqual([]);

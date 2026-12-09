@@ -6,6 +6,8 @@
  * - 許可は、この部品が出た直後に 1 回だけ頼む（D5・FR3.1・NFR8.1）。denied のあとも頼み直さない。頼みが投げても遊びは止めない
  *   （`camera_permission_request_failed` を 1 回出す）
  * - status の読み替え（WF4）：off・checking・ready・asking・running は何もしない。unsupported・denied は `noteCameraStatus`
+ * - 許可を断られたら、`onPermissionDenied` で上（`app/play.tsx`）に 1 回だけ知らせる（U4。BR6.1）。設定のカメラ・回数・印は、読まず、書かない（知らせるだけ）。
+ *   部品がない（`unsupported`）では知らせない（BR6.3）。知らせる関数が投げても、遊びは止めない（`camera_permission_request_failed` を 1 回出す）
  * - 新しい結果は、時刻を整えてから `observeLook`。整えたときは `look_time_clamped` を 1 回だけ出す（遊び 1 回につき 1 回。SD8）
  * - 結果が空（見分けなし）の間は、tick ごとに「見分けなし」を渡す（FR1.4・FR1.5）
  * - 知らない status・LookState は数えない側に倒し、`unknown_look_value` を 1 回だけ出す（SD8）
@@ -42,11 +44,13 @@ export type PlayLookBridgeProps = {
   logSink: LogSink;
   /** 許可を頼んだ時刻・今の status・後ろに回った時刻の共有（PauseWatcher と同じものを渡す。なくてもよい） */
   pause?: PauseState;
+  /** 許可を断られたとき、1 回だけ呼ぶ（U4。BR6.1）。投げても、遊びは止めない。なくてもよい */
+  onPermissionDenied?: () => void;
   /** 時計（テストが渡す。ふだんは `Date.now`） */
   now?: () => number;
 };
 
-export function PlayLookBridge({ look, controls, startedAt, update, onCatVisibleOnlyChange, logSink, pause, now = Date.now }: PlayLookBridgeProps) {
+export function PlayLookBridge({ look, controls, startedAt, update, onCatVisibleOnlyChange, logSink, pause, onPermissionDenied, now = Date.now }: PlayLookBridgeProps) {
   const forPlay = useMemo(() => lookFeedForPlay(look), [look]);
   const forPlayRef = useRef(forPlay);
   forPlayRef.current = forPlay;
@@ -79,6 +83,21 @@ export function PlayLookBridge({ look, controls, startedAt, update, onCatVisible
     if (forPlay.unsupported) update((s) => noteCameraStatus(s, 'unsupported'));
     else if (forPlay.permissionDenied) update((s) => noteCameraStatus(s, 'denied'));
   }, [forPlay.unsupported, forPlay.permissionDenied, update]);
+
+  // U4（BR6.1）：許可を断られたことを、上に 1 回だけ知らせる（設定のカメラを OFF に戻すのは、上の仕事）
+  const onPermissionDeniedRef = useRef(onPermissionDenied);
+  onPermissionDeniedRef.current = onPermissionDenied;
+  const deniedNotified = useRef(false);
+  useEffect(() => {
+    if (!forPlay.permissionDenied || deniedNotified.current) return;
+    deniedNotified.current = true;
+    try {
+      onPermissionDeniedRef.current?.();
+    } catch {
+      // 知らせが投げても、遊びは見分けなしで続ける（FR3.2）
+      safeReport(logSink, 'camera_permission_request_failed', { place: 'play', kind: 'denied_notice' });
+    }
+  }, [forPlay.permissionDenied, logSink]);
 
   const lastAppliedAt = useRef<number | null>(null);
   useEffect(() => {

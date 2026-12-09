@@ -4,7 +4,8 @@
  *  - 「手放して続ける」は、開き直しても読めないときのもの。悪いほうの場合で書く
  *  - M46 は「読めませんでした」の形（もう読めている場合に外れる「まだ読めません」・待つ案内は使わない）
  */
-import { LOSS_BUTTON_TEXT, LOSS_TEXT, SCREEN_TEXT, unreadableGuide } from '../../src/shell/screenTexts';
+import { CAMERA_INVITATION_TEXT, GUIDE_TEXT, LOSS_BUTTON_TEXT, LOSS_TEXT, SCREEN_TEXT, unreadableGuide } from '../../src/shell/screenTexts';
+import { SETTINGS_TEXT } from '../../src/shell/settingsTexts';
 
 const KINDS = ['records', 'state', 'session', 'upgrade'] as const;
 
@@ -81,5 +82,34 @@ describe('読めなかった画面の文', () => {
     expect(all).not.toMatch(/nekoui\.|@|https?:/);
     expect(all).not.toMatch(/\d/);
     expect(all).not.toContain('認め');
+  });
+});
+
+describe('V4U4-BR5.1: カメラの案内の枠・S2a の置き方・設定の「カメラ」の行の文（U4）', () => {
+  it('V4U4-BR11.2: 案内の枠の説明は、iOS と Android で分ける。どちらも「映像は、端末の外に出さず、保存しません」と言う', () => {
+    expect(CAMERA_INVITATION_TEXT.bodyIos).not.toBe(CAMERA_INVITATION_TEXT.bodyAndroid);
+    expect(CAMERA_INVITATION_TEXT.bodyIos).toContain('ネコが見ている間');
+    expect(CAMERA_INVITATION_TEXT.bodyAndroid).toContain('ネコも人もいなくなったとき');
+    for (const body of [CAMERA_INVITATION_TEXT.bodyIos, CAMERA_INVITATION_TEXT.bodyAndroid, SETTINGS_TEXT.cameraNote]) {
+      expect(body).toContain('映像は、端末の外に出さず、保存しません');
+    }
+  });
+
+  it('V4U4-BR5.2: 見出しと 2 つのボタンの文（案）。端末の設定の文は「端末の設定で、カメラを許可してください」を含む', () => {
+    expect(CAMERA_INVITATION_TEXT.heading).toBe('カメラのご案内');
+    expect(CAMERA_INVITATION_TEXT.use).toBe('カメラを使う');
+    expect(CAMERA_INVITATION_TEXT.skip).toBe('今回は使わない');
+    expect(CAMERA_INVITATION_TEXT.osHint).toContain('端末の設定で、カメラを許可してください');
+  });
+
+  it('V4U4-BR5.1: S2a の置き方の文：基本の文にカメラの文はない。カメラの文は、別の文として持つ（使うときだけ足す）', () => {
+    expect(GUIDE_TEXT.placement).toContain('床に置いても、立てかけても');
+    expect(GUIDE_TEXT.placement).not.toContain('カメラ');
+    expect(GUIDE_TEXT.placementCamera).toContain('カメラでネコを見分けます');
+  });
+
+  it('V4U4-BR7.1: 設定の行の名前は「カメラ」で、説明がある', () => {
+    expect(SETTINGS_TEXT.camera).toBe('カメラ');
+    expect(SETTINGS_TEXT.cameraNote.length).toBeGreaterThan(0);
   });
 });

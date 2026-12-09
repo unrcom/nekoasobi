@@ -1,10 +1,10 @@
 /**
  * AppState の React の側（PD1）。4 つの context と、読み口の hook 4 つ（`usePlay`・`useAccount`・`useScreen`・`usePorts`）。
- *   PlayContext     settings・debugFlags・playing ＋ updateSettings・toggleCameraDebug・enterPlay・leavePlay
+ *   PlayContext     settings・debugFlags・playing ＋ updateSettings・setCameraOn・addPlayCount（U4）・toggleCameraDebug・enterPlay・leavePlay
  *   AccountContext  account・operation・result・providers・pendingStatus・showLegacyNotice・loginRestore・storageKinds・rereading・rereadFailed
  *                   ＋ start・restoreAtWelcome・link・restoreIntoLinked・deleteAccount・retryPending・leaveWelcome・rereadAccountState
  *   ScreenContext   ready・route・notices・saveError・saveBlocked・cameraProbeOn
- *   PortsContext    records・log・page・netProbe・platform・versionLabel（作ったときの 1 つの値のまま）
+ *   PortsContext    records・log・page・netProbe・platform・versionLabel・readCameraPermission（U4。聞かずに読む）（作ったときの 1 つの値のまま）
  * 中身（controller）は React に依存しない（`appController.ts`）。ここは、束ごとに `useSyncExternalStore` で読み、束の値を `useMemo` で作る。
  * 関数は controller が 1 回だけ作ったものを渡す（参照が変わらない）。provider は、聞き耳（AppState）を 1 つだけ持つ（controller が持つ）。
  * 今の `AppProvider.tsx`・`useApp()`（1 つの context）は、Step 24 でなくなった。`app/_layout.tsx` は、この provider の下に `RootNavigator` を置く。
@@ -27,6 +27,8 @@ import {
 type ControllerFns = Pick<
   AppController,
   | 'updateSettings'
+  | 'setCameraOn'
+  | 'addPlayCount'
   | 'toggleCameraDebug'
   | 'enterPlay'
   | 'leavePlay'
@@ -41,7 +43,8 @@ type ControllerFns = Pick<
   | 'acknowledgeLoss'
 >;
 
-export type PlayValue = PlayState & Pick<ControllerFns, 'updateSettings' | 'toggleCameraDebug' | 'enterPlay' | 'leavePlay'>;
+export type PlayValue = PlayState &
+  Pick<ControllerFns, 'updateSettings' | 'setCameraOn' | 'addPlayCount' | 'toggleCameraDebug' | 'enterPlay' | 'leavePlay'>;
 export type AccountValue = AccountState &
   Pick<
     ControllerFns,
@@ -55,6 +58,8 @@ export type PortsValue = {
   netProbe: () => Promise<boolean>;
   platform: AppServices['platform'];
   versionLabel: string;
+  /** 端末（OS）のカメラの許可の状態を、聞かずに読む（U4。許可は頼まない） */
+  readCameraPermission: AppServices['cameraPermission'];
 };
 
 const PlayContext = createContext<PlayValue | null>(null);
@@ -116,6 +121,8 @@ export function AppStateProvider({ services, children, appState, speak }: AppSta
   const fns = useMemo<ControllerFns>(
     () => ({
       updateSettings: controller.updateSettings,
+      setCameraOn: controller.setCameraOn,
+      addPlayCount: controller.addPlayCount,
       toggleCameraDebug: controller.toggleCameraDebug,
       enterPlay: controller.enterPlay,
       leavePlay: controller.leavePlay,
@@ -137,7 +144,15 @@ export function AppStateProvider({ services, children, appState, speak }: AppSta
   const screen = useSlice(controller, 'screen');
 
   const playValue = useMemo<PlayValue>(
-    () => ({ ...play, updateSettings: fns.updateSettings, toggleCameraDebug: fns.toggleCameraDebug, enterPlay: fns.enterPlay, leavePlay: fns.leavePlay }),
+    () => ({
+      ...play,
+      updateSettings: fns.updateSettings,
+      setCameraOn: fns.setCameraOn,
+      addPlayCount: fns.addPlayCount,
+      toggleCameraDebug: fns.toggleCameraDebug,
+      enterPlay: fns.enterPlay,
+      leavePlay: fns.leavePlay,
+    }),
     [play, fns],
   );
   const accountValue = useMemo<AccountValue>(
@@ -163,6 +178,7 @@ export function AppStateProvider({ services, children, appState, speak }: AppSta
       netProbe: () => services.net.isOnline(),
       platform: services.platform,
       versionLabel: services.versionLabel,
+      readCameraPermission: services.cameraPermission,
     }),
     [services],
   );

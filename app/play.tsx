@@ -5,6 +5,8 @@
  * - 通信は使わない（通信が切れても遊びは止まらない）
  * - カメラでネコ・人間を見分け、見ている間は自動で終わらせない（FR2）。許可は始めた直後に 1 回だけ聞く（FR3.1・D5）。
  *   断られた・使えない端末では、見分けなしと同じに動く（FR3.2）。映像は画面に出さない（Assumption A4）
+ * - U4（カメラの案内）：カメラを使うのは、始めた時の写しの「使うか」（設定のカメラと同じ。`decideInvitation`）が真の遊びだけ。使わない遊びは、許可も頼まない。
+ *   許可を断られたら、設定のカメラを OFF に戻すよう 1 回だけ頼む（使えない端末では、何も書かない）。遊んだ回数は、画面が開いた時に 1 回足す（印が「そう」の端末では足さない）
  * - 遊びの長さの上限（FR2.3）は、始めた時点の設定から渡す。世界も設定も、始めたときの値のまま（途中で設定が変わっても変えない）
  * - 遊びの状態は ref で持つ。React の状態は、メニューを開いているかと、飽きの合図だけ（PD2。tick・見分けの結果では描き直さない）
  * - 遊びが終わったら `finish`（SD1）：tick を止める → 記録の値を作る → 結果の置き場に置く → `saveRecord` を呼ぶ（返事は待たない）
@@ -40,7 +42,8 @@ import { nextPlayNumber, trackProbe, type ProbeValues } from '../src/play/orient
 import { orientationProbeOn } from '../src/play/probeFlag';
 import { PauseWatcher } from '../src/play/PauseWatcher';
 import { PlayLookBridge } from '../src/play/PlayLookBridge';
-import { toPlayInput, type DeviceSettings } from '../src/settings';
+import { decideInvitation, shouldCountPlay } from '../src/play/cameraInvitation';
+import { toPlaySequence, type DeviceSettings } from '../src/settings';
 import type { LogEvent, LogFields, LogSink } from '../src/shell/logSink';
 import { usePlay, usePorts } from '../src/state/AppStateProvider';
 import { setLatestResult, settleResult, type SaveReply } from '../src/state/resultStore';
@@ -52,8 +55,6 @@ import { PlayField } from '../src/ui/PlayField';
 import { useHideNavigationBar } from '../src/ui/useHideNavigationBar';
 
 const TICK_MS = 250;
-/** カメラでの見分けを使うか。NFR1 の映像不送信は LookDetection.tsx 側で守られている。 */
-const CAMERA_ENABLED = true;
 const KNOWN_OUTCOMES: ReadonlySet<string> = new Set(['sent', 'kept', 'failed', 'discarded']);
 
 /** ログの出し口が投げても、遊びと結果は変えない（SD6） */
@@ -124,11 +125,17 @@ function useBlockBackButton() {
   }, []);
 }
 
-/** 遊びを始めた時点の設定の写し（途中で設定が変わっても、世界と終わり方は始めたときのまま。WF1） */
+/**
+ * 遊びを始めた時点の設定の写し（途中で設定が変わっても、世界と終わり方は始めたときのまま。WF1・BR8.2）。
+ * 獲物は、順番の写し（`toPlaySequence`）で渡す（古い `preyItems` の入口は使わない。BR8.1）。
+ * この遊びでカメラを使うか（`useCamera`）と、回数を足すか（`countPlay`）は、決めの関数（`cameraInvitation.ts`）が決める（画面で計算しない。BR2.1・BR3.3）
+ */
 function capturePlayStart(settings: DeviceSettings) {
   const { playCapMinutes, absentEndSeconds, boredSeconds, soundOn, background } = settings.playPreferences;
   return {
-    items: toPlayInput(settings).items,
+    sequence: toPlaySequence(settings),
+    useCamera: decideInvitation(settings).useCamera,
+    countPlay: shouldCountPlay(settings),
     soundOn,
     background,
     boredSeconds,
@@ -162,6 +169,36 @@ export default function PlayScreen() {
     return { config, session: startSession(Date.now(), config.prefs) };
   });
   const sessionRef = useRef<PlaySession>(start.session);
+
+  // 回数を足す（U4。BR3.1）：遊びの画面が開いた時の効果の中で、1 回だけ（足した印を持つ。作り直し・厳しい描き（StrictMode）でも、2 回足さない）。
+  // 描画の途中（`useState` の初めの値の関数の中）には置かない。画面がすぐ外れても、開いた時に足してあるので、数に入る。保存の失敗は、遊びを止めない
+  const { addPlayCount, setCameraOn } = play;
+  const counted = useRef(false);
+  useEffect(() => {
+    if (counted.current) return;
+    counted.current = true;
+    if (!start.config.countPlay) return;
+    try {
+      addPlayCount();
+    } catch {
+      safeReport(log, 'save_failed_after_leave', { place: 'play', kind: 'count' });
+    }
+  }, [addPlayCount, log, start.config.countPlay]);
+
+  // 許可を断られた（`PlayLookBridge` の知らせ。BR6.1）：その回はカメラなしで遊ぶ（いまの道）。設定のカメラを OFF に戻すよう、1 回の遊びで 1 回だけ頼む。
+  // 保存の失敗は、遊びを止めない（`AppController` がログだけ残す）。使えない端末（unsupported）では、知らせが来ないので、設定を変えない（BR6.3）
+  const deniedHandled = useRef(false);
+  const handlePermissionDenied = useCallback(() => {
+    if (deniedHandled.current) return;
+    deniedHandled.current = true;
+    safeReport(log, 'camera_off_by_denial', { place: 'play' });
+    try {
+      setCameraOn(false);
+    } catch {
+      safeReport(log, 'save_failed_after_leave', { place: 'play', kind: 'camera' });
+    }
+  }, [log, setCameraOn]);
+
   const fingersDown = useRef(0);
   /** 許可を頼んだ時刻・今の status・許可を聞いている間に後ろに回った時刻（PD2：React の状態にしない） */
   const pauseRef = useRef(createPauseState());
@@ -352,19 +389,24 @@ export default function PlayScreen() {
       </Text>
       {/* 後ろに回った知らせを聞く（S3・S4 が出ている間だけ。SD4・WF7） */}
       <PauseWatcher platform={platform} pause={pauseRef.current} getSession={getSession} update={update} onAway={saveAwayDraft} />
-      {/* カメラでの見分け（FR1〜FR3）。断られた・使えない端末では、結果が一度も来ないので、見分けなしと同じに遊べる（FR3.2） */}
-      <LookDetectionHost enabled={CAMERA_ENABLED}>
+      {/* カメラでの見分け（FR1〜FR3）。この遊びでカメラを使うとき（写しの答え。BR2.1）だけ有効にし、橋を置く。
+          使わない遊びは、部品の読み込み・許可の確認・コマの処理を行わず、許可も頼まない（BR2.3）。
+          断られた・使えない端末では、結果が一度も来ないので、見分けなしと同じに遊べる（FR3.2） */}
+      <LookDetectionHost enabled={start.config.useCamera}>
         {(look, controls) => (
           <>
-            <PlayLookBridge
-              look={look}
-              controls={controls}
-              startedAt={start.session.startedAt}
-              update={update}
-              onCatVisibleOnlyChange={setCatVisibleOnly}
-              logSink={log}
-              pause={pauseRef.current}
-            />
+            {start.config.useCamera ? (
+              <PlayLookBridge
+                look={look}
+                controls={controls}
+                startedAt={start.session.startedAt}
+                update={update}
+                onCatVisibleOnlyChange={setCatVisibleOnly}
+                logSink={log}
+                pause={pauseRef.current}
+                onPermissionDenied={handlePermissionDenied}
+              />
+            ) : null}
             {debugFlags.cameraDebugOn ? <CameraDebugOverlay look={look} /> : null}
           </>
         )}
@@ -372,7 +414,7 @@ export default function PlayScreen() {
       <PlayField
         background={start.config.background}
         soundOn={start.config.soundOn}
-        preyItems={start.config.items}
+        sequence={start.config.sequence}
         onStrokeEnd={handleStroke}
         onActiveCountChange={handleActiveCount}
         onHit={handleHit}

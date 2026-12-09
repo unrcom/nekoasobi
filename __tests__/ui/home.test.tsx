@@ -10,12 +10,11 @@ import { AccessibilityInfo, Dimensions } from 'react-native';
 import type { PendingStatus } from '../../src/account/recordSyncTypes';
 import { defaults } from '../../src/settings';
 import type { DeviceSettings } from '../../src/settings';
-import { HOME_TEXT, loginRestoreLine, preySummaryLine, selectedPreyNames } from '../../src/shell/homeTexts';
+import { HOME_TEXT, loginRestoreLine } from '../../src/shell/homeTexts';
 import { HomeScreen } from '../../src/screens/HomeScreen';
 import { AppStateProvider } from '../../src/state/AppStateProvider';
 import { PENDING_BLOCKED_TEXT, RETRY_ERROR_TEXT } from '../../src/ui/PendingBanner';
 import { SAVE_STATUS_TEXT } from '../../src/ui/SaveStatus';
-import { PREY_KINDS } from '../../src/prey/kinds';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
 import { TEST_CATALOG } from '../helpers/settingsHarness';
 import { createRig, flush, type TestRig } from '../helpers/u7/services';
@@ -25,12 +24,6 @@ jest.mock('expo-router', () => require('../helpers/routerMock'));
 const VERSION = 'v0.3.0 (13)';
 
 beforeEach(() => resetRouter());
-
-/** 「✓」の獲物の id を決めた設定（それ以外は ✓ なし）。古い要約・古い操作の試験（U4 が消すまで残る）だけが使う */
-function withSelected(ids: string[]): DeviceSettings {
-  const base = defaults(TEST_CATALOG);
-  return { ...base, preySetups: base.preySetups.map((s) => ({ ...s, selected: ids.includes(s.kindId) })) };
-}
 
 /** 獲物の順番（段の種類の id を、並びの順に）を決めた設定。各 1 匹・30 秒（U3） */
 function withOrder(ids: string[]): DeviceSettings {
@@ -408,20 +401,6 @@ describe('CT-07: 確かめ用の表示の「ログインの復元」（C-A7。�
 });
 
 describe('UT-28: S2 の文を作る関数（homeTexts）', () => {
-  it('preySummaryLine：0 種類は出さない。1・3 種類は全部の名前。4 種類から「ほか」', () => {
-    expect(preySummaryLine([])).toBeUndefined();
-    expect(preySummaryLine(['紐'])).toBe('選んでいる獲物：紐（1 種類）');
-    expect(preySummaryLine(['紐', 'ネズミ', 'けだま'])).toBe('選んでいる獲物：紐・ネズミ・けだま（3 種類）');
-    expect(preySummaryLine(['a', 'b', 'c', 'd'])).toBe('選んでいる獲物：a・b ほか 2 種類');
-    expect(preySummaryLine(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('選んでいる獲物：a・b ほか 5 種類');
-  });
-
-  it('selectedPreyNames：種類の一覧の並びで、「✓」のものだけ。設定にあっても一覧にない id・一覧にあっても設定にない id は数えない', () => {
-    const settings = withSelected(['kedama', 'string', 'not-in-catalog']);
-    expect(selectedPreyNames(settings, PREY_KINDS)).toEqual(['紐', 'けだま']);
-    expect(selectedPreyNames({ ...settings, preySetups: [] }, PREY_KINDS)).toEqual([]);
-  });
-
   it('loginRestoreLine：3 つの値だけ。ほかは出さない', () => {
     expect(loginRestoreLine('none')).toBe('ログインの復元：none');
     expect(loginRestoreLine('decrypted')).toBe('ログインの復元：decrypted');

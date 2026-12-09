@@ -33,7 +33,8 @@ type Prefs = Partial<ReturnType<typeof defaults>['playPreferences']>;
 async function start(options: { prefs?: Prefs; platform?: 'ios' | 'android'; logSink?: Parameters<typeof makeHarness>[0] extends infer T ? (T extends { logSink?: infer L } ? L : never) : never } = {}) {
   const h = makeHarness({ platform: options.platform, logSink: options.logSink });
   const base = defaults(TEST_CATALOG);
-  h.settings.setRead({ status: 'ok', settings: { ...base, playPreferences: { ...base.playPreferences, ...(options.prefs ?? {}) } } });
+  // U4：カメラを使うのは、設定のカメラが ON の遊びだけ。ここの試験は、カメラを使う遊び（これまでの形）を見るので、初めから ON にする
+  h.settings.setRead({ status: 'ok', settings: { ...base, playPreferences: { ...base.playPreferences, cameraOn: true, ...(options.prefs ?? {}) } } });
   const os = createU8AppState();
   jest.spyOn(AppState, 'addEventListener').mockImplementation(os.addEventListener as never);
   const view = await renderWithApp(<PlayScreen />, h);
@@ -278,7 +279,8 @@ describe('U8-UT-07: 前の遊びの saveRecord の返事が、次の遊びが始
 
 describe('U8-PT-01・U8-PT-05・U8-FT-12：世界は 1 回・後片付け・設定', () => {
   it('U8-PT-01: 見分けの結果・tick・メニューの開け閉め・設定の入れ直しを何度やっても、世界は 1 回だけ作る', async () => {
-    const createWorld = jest.spyOn(preyWorld, 'createWorld');
+    // U4：遊びの画面は、順番の入口（createSequenceWorld）で世界を作る（古い入口 createWorld は使わない）
+    const createWorld = jest.spyOn(preyWorld, 'createSequenceWorld');
     const { h } = await start({ prefs: { playCapMinutes: 'unlimited' } });
     expect(createWorld).toHaveBeenCalledTimes(1);
     for (let i = 0; i < 50; i++) {

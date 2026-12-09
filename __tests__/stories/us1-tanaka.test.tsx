@@ -45,7 +45,7 @@ import { createRig, flush, mountHome, mountRecords, mountSettings, playRecord, V
 import { findInAppTexts, literalsOf, stringsIn } from '../helpers/screenTextScan';
 import { alphaStroke, lineStroke } from '../fixtures/strokes';
 import { flowLook } from '../helpers/flowLookHost';
-import { createFlow, currentPath, firstInstall, mountFlow } from '../helpers/flowHarness';
+import { cameraOnSettings, createFlow, currentPath, firstInstall, mountFlow } from '../helpers/flowHarness';
 import { feed, running } from '../helpers/u8/fakeLookFeed';
 import { lookHost } from '../helpers/u8/fakeLookHost';
 import * as homeTexts from '../../src/shell/homeTexts';
@@ -722,7 +722,8 @@ describe('田中さん：初めて入れた端末で、通信がなくても、�
   /** S0 → はじめる → ホーム → 遊ぶ前に → 遊び（ネコの写真を見せるか、許可を断る）→ 「α」でメニュー → 終える → 結果 → ホームへ → 記録 */
   async function walk(camera: 'cat' | 'denied') {
     const h = await offlineFirstInstall();
-    const flow = createFlow({ account: h });
+    // U4：カメラを使う遊びの流れ。設定のカメラが ON の端末（初めは OFF で、1〜10 回目はカメラを使わない）
+    const flow = createFlow({ account: h, settings: await cameraOnSettings() });
     await mountFlow(flow);
 
     // S0：はじめる（通信がない：エラーを出さず、ホームの側（pending）へ）

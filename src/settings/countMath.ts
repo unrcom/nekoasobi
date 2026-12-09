@@ -1,20 +1,12 @@
 /**
  * 数の計算（LC2。BR6.1〜BR6.4・WF4）。整数の商と余りだけで計算し、小数・乱数・時計を使わない（NFR7.4）。
- * 保存・ログに触れない。今の `src/prey/mix.ts` の 3 つの計算（splitEvenly・totalOf・toPreyCounts）は、
- * ここに写してある（Q-E の A：今の mix.ts は U3 では書きかえない。U7 が古い部品を消すときに終わる）。
+ * 保存・ログに触れない。0.3.1 までの保存（古い項目 selected・count）を新しい形に読み替える道（`reader.ts`・`legacy.ts`）だけが使う。
+ * v0.4.0 U4 で、使い手のなくなった `toPreyCounts`・`totalOfCounts` を消した（BR9.1）。
  */
 import { TOTAL_MAX } from './constants';
 import type { DeviceSettings, PreySetup, ScaleDownResult } from './types';
 
 export type KindCount = { kind: string; count: number };
-
-/** 種類ごとの数（種類の id → 匹数）。書いていない種類は 0 匹。 */
-export type PreyCounts = Readonly<Record<string, number>>;
-
-function countOf(counts: PreyCounts, kind: string): number {
-  const n = Object.prototype.hasOwnProperty.call(counts, kind) ? counts[kind] : 0;
-  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
 
 /** 合計を、種類の一覧の数で同じ数ずつに分ける（一覧の順番）。割り切れないときは先頭の種類から 1 匹ずつ足す。 */
 export function splitEvenly(total: number, kindIds: readonly string[]): KindCount[] {
@@ -23,18 +15,6 @@ export function splitEvenly(total: number, kindIds: readonly string[]): KindCoun
   const extra = n % kindIds.length;
   const each = (n - extra) / kindIds.length;
   return kindIds.map((kind, i) => ({ kind, count: each + (i < extra ? 1 : 0) }));
-}
-
-/** 種類ごとの数の一覧（KindCount の並び）を、種類の id → 匹数 の形にする。 */
-export function toPreyCounts(mix: readonly KindCount[]): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const { kind, count } of mix) out[kind] = count;
-  return out;
-}
-
-/** 種類ごとの数の合計（kindIds にある種類だけを数える）。 */
-export function totalOfCounts(counts: PreyCounts, kindIds: readonly string[]): number {
-  return kindIds.reduce((sum, kind) => sum + countOf(counts, kind), 0);
 }
 
 /** 設定の「✓」の獲物の数の合計（BR2.1）。「✓」なしは数えない。 */

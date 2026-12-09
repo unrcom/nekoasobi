@@ -1,7 +1,7 @@
 /**
  * S0 はじめに（WelcomeScreen。WF3・4.3。Step 19）。route が welcome のとき（`RootNavigator` の `Stack.Protected`）に出る。
  * 並び（フォーカスの順。interaction-spec §5）：見出し「ネコあそび」→ 片付け中の帯（M54）→ わけの 1 行（M26・M27・M35・M36）→ 説明 →
- * 前の版の記録の帯（M12）→ カメラの説明（本人の言葉のまま。FR7.6）→ プライバシーポリシー → 待つ間の文・まちがいの文 → 「はじめる」→ 前に使っていたアカウントで入る（サインイン）。
+ * 前の版の記録の帯（M12）→ カメラの説明（0.4.0 の新しい流れに合わせた案。U4。0.3.1 までは本人の言葉のまま。FR7.6）→ プライバシーポリシー → 待つ間の文・まちがいの文 → 「はじめる」→ 前に使っていたアカウントで入る（サインイン）。
  * 3 つのボタン（はじめる・Apple・Google）は、押した同期でまとめて押せなくなり（`usePressOnce` の 1 つの latch）、操作が走っている間は、結果が返るまで押せない。
  * 待つ間（M1・M3）は、出たとき 1 回読み上げる。結果の文（M2・M5・M8・M9・M42）は、controller が 1 回読み上げ済み。ここは出すだけ。
  * 通信がない・返事がないときの「はじめる」は、エラーを出さず、U6 が S2 の側（pending）へ進める。ここで時計は使わない（NFR2.3）。
@@ -107,6 +107,7 @@ export function WelcomeScreen({ focusHandleOf }: WelcomeScreenProps) {
               {item}
             </Text>
           ))}
+          <Text style={styles.body}>{WELCOME_TEXT.cameraWhen}</Text>
           <Text style={styles.body}>{WELCOME_TEXT.cameraDenied}</Text>
           <Text style={styles.body}>{WELCOME_TEXT.cameraPrivacy}</Text>
         </View>

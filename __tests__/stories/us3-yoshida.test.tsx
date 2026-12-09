@@ -29,7 +29,7 @@ import { findInAppTexts } from '../helpers/screenTextScan';
 import { resetRouter } from '../helpers/routerMock';
 import { createRig, flush, mountRecords, mountSettings, mountWelcome, playRecord } from '../helpers/storyMounts';
 import { drawStroke } from '../helpers/appHarness';
-import { createFlow, currentPath, firstInstall, mountFlow, serveInsertedRecords } from '../helpers/flowHarness';
+import { cameraOnSettings, createFlow, currentPath, firstInstall, mountFlow, serveInsertedRecords } from '../helpers/flowHarness';
 import { flowLook } from '../helpers/flowLookHost';
 import { running } from '../helpers/u8/fakeLookFeed';
 import { lookHost } from '../helpers/u8/fakeLookHost';
@@ -556,7 +556,8 @@ describe('吉田さん：新しい端末で、前のアカウントに入り、�
 
   test('AC3.7.1 S0 で記録が 5 回分あるアカウントでサインイン → ホーム → 遊ぶ（ネコの写真を 3 枚、順に映す）→ 飼い主メニューで終える → 結果 → 記録の画面：前の 5 回分と、今の 1 回分が、続けて並ぶ（自動の側だけ。実機（本物）が要る）', async () => {
     const h = await newDeviceWithFiveRecords();
-    await mountFlow(createFlow({ account: h }));
+    // U4：カメラを使う遊び（ネコの写真を映す）。設定のカメラが ON の端末（初めは OFF で、1〜10 回目はカメラを使わない）
+    await mountFlow(createFlow({ account: h, settings: await cameraOnSettings() }));
 
     // S0：前に使っていたアカウントで入る（Google）→ ホームへ。文は出さない（今までどおり）
     expect(screen.getByTestId('welcome-start')).toBeTruthy();

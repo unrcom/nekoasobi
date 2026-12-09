@@ -29,7 +29,7 @@ import { resetRouter } from '../helpers/routerMock';
 import { createHarness, storedText, TEST_CATALOG } from '../helpers/settingsHarness';
 import { createRig, flush } from '../helpers/u7/services';
 import { drawStroke } from '../helpers/appHarness';
-import { anonymousDevice, createFlow, currentPath, mountFlow, serveInsertedRecords } from '../helpers/flowHarness';
+import { anonymousDevice, cameraOnSettings, createFlow, currentPath, mountFlow, serveInsertedRecords } from '../helpers/flowHarness';
 import { flowLook } from '../helpers/flowLookHost';
 import { mockRouter } from '../helpers/routerMock';
 import { running } from '../helpers/u8/fakeLookFeed';
@@ -497,7 +497,8 @@ describe('今井さん：ネコが 2 匹で見ている遊びの流れ全体（U
 
   /** ホーム → 遊ぶ前に → 遊び（2 匹が 20 秒見る）→ 「α」でメニュー（20 秒）→ 5 秒 → 遊びを終える → 結果 */
   async function playWithTwoCats(h: Awaited<ReturnType<typeof anonymousDevice>>) {
-    const flow = createFlow({ account: h });
+    // U4：カメラを使う遊び。設定のカメラが ON の端末（初めは OFF で、1〜10 回目はカメラを使わない）
+    const flow = createFlow({ account: h, settings: await cameraOnSettings() });
     await mountFlow(flow);
     await press('home-play');
     await press('guide-start-button');

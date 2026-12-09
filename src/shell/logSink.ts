@@ -31,7 +31,11 @@ export type LogEvent =
   | 'unknown_look_value'
   | 'stale_result_ignored'
   | 'orientation_lock_failed'
-  | 'camera_permission_request_failed';
+  | 'camera_permission_request_failed'
+  // U4（カメラの案内）の出来事。種類の名前だけ（回数・印の値・許可の値は入れない）
+  | 'legacy_mark_set'
+  | 'legacy_mark_skipped'
+  | 'camera_off_by_denial';
 
 /**
  * 付けてよい項目。名前は決まっていて、値は文字・数・真偽だけ。
@@ -76,6 +80,9 @@ const ONCE: Readonly<Record<LogEvent, 'pair' | 'each'>> = {
   stale_result_ignored: 'pair', // 前の遊びの遅い返事（SD9）
   orientation_lock_failed: 'pair',
   camera_permission_request_failed: 'pair',
+  legacy_mark_set: 'pair', // 起動で 1 回（kind は legacy か new だけ）
+  legacy_mark_skipped: 'pair', // 許可の状態を読めなくて、印を付けずに見送った（次の起動でもう一度決める）
+  camera_off_by_denial: 'each', // 許可を断られて、設定のカメラを OFF に戻した（1 回の遊びで 1 回）
 };
 
 const MAX_VALUE_LENGTH = 40;

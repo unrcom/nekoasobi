@@ -34,16 +34,10 @@ type Props = {
   background: Background;
   soundOn: boolean;
   /**
-   * 遊びを始めたときに世界へ渡す、獲物の出し方の並び（`toPlayInput` の並び。FR4.2・FR5.1）。**世界は、画面が出たときの 1 回だけ作る**
-   * （PD2。あとで値が変わっても作り直さない・渡す側は、始めたときの値を渡し続ける）。
-   * 古い入口（U2 では残す。U4 が `sequence` に替えて消す。BR4.4）。`sequence` と両方渡されたら、`sequence` を使い、これは読まない（BR4.1）。
-   * どちらも渡されないときは、獲物のいない世界（落ちない）
-   */
-  preyItems?: readonly PreySpawnSpec[];
-  /**
    * 獲物の順番の入口（U2。U1 の `PlaySequence`。遊びを始めた時の写し）。渡されたら、画面が出たときの 1 回だけ順番の世界を作り（BR4.2）、
    * 毎コマ stepFrame（順番の決め → 頼みを世界へ → 世界を進める）を動かす。段が 0 なら獲物のいない世界。
-   * あとで値が変わっても、作り直さない
+   * あとで値が変わっても、作り直さない（**世界は、画面が出たときの 1 回だけ作る**。PD2）。
+   * 古い入口（`preyItems`。種類ごとの出し方の並び）は、U4 が消した。渡されないときは、獲物のいない世界（落ちない）
    */
   sequence?: PlaySequence;
   onStrokeEnd: (stroke: StrokeEnd) => void;
@@ -89,7 +83,6 @@ const EMPTY_PICTURE: SkPicture = createPicture(() => undefined);
 export const PlayField = React.memo(function PlayField({
   background,
   soundOn,
-  preyItems,
   sequence,
   onStrokeEnd,
   onActiveCountChange,
@@ -120,15 +113,14 @@ export const PlayField = React.memo(function PlayField({
   // 獲物の世界は、遊び画面を開いたときの 1 回だけ作る（PD2。画面の大きさ・出し方は、作った時点のもの）。
   // 滑らかさの測り（B4。NFR2.5・U2-LD6）：確かめ用の表示がオンで、測りの条件が入っているときだけ、その条件を渡す。ふだんは null で、設定のとおり。
   // 測りの条件の文は、画面に出す（Release ではログの行が見えない）。showDebug は、この世界を作るときの値だけを使う
-  // 入口の選び方（U2。BR4.1）：測りの条件が段の並びを持つ → その順番／測りの条件が出し方だけ → その出し方（古い入口）／
-  // 条件がなくて `sequence` が渡された → 順番（`preyItems` は読まない）／`preyItems` だけ → 今のとおり／どちらもない → 獲物のいない世界
+  // 入口の選び方（U2。BR4.1。U4 で `preyItems` の入口を消した）：測りの条件が段の並びを持つ → その順番／測りの条件が出し方だけ → その出し方（測りの古い形）／
+  // 条件がなくて `sequence` が渡された → 順番／どちらもない → 獲物のいない世界
   const measureAtStart = useRef(showDebug && MEASURE_CONDITION !== null ? measureEntranceOf(MEASURE_CONDITION) : null);
   const measure = measureAtStart.current;
   const sequenceAtStart = useRef<PlaySequence | null>(measure !== null ? measure.sequence : (sequence ?? null));
-  const preyItemsAtStart = useRef(preyItems);
   const sizeAtStart = useRef({ width, height, isTablet });
   const measureSpecsAtStart = useRef<PreySpawnSpec[] | null>(measure !== null ? measure.specs : null);
-  const preyTotal = (measureSpecsAtStart.current ?? preyItemsAtStart.current ?? []).reduce((sum, item) => sum + item.count, 0);
+  const preyTotal = (measureSpecsAtStart.current ?? []).reduce((sum, item) => sum + item.count, 0);
   const worldMade = useRef(false);
   useEffect(() => {
     if (worldMade.current) return; // 1 回だけ（`world` の入れ物が作り直されても、世界は作り直さない）
@@ -139,7 +131,7 @@ export const PlayField = React.memo(function PlayField({
       world.value = createSequenceWorld({ steps: steps.steps, field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
       return;
     }
-    const specs = measureSpecsAtStart.current ?? preyItemsAtStart.current ?? [];
+    const specs = measureSpecsAtStart.current ?? [];
     world.value = createWorld({ specs: [...specs], field: { width: w, height: h }, isTablet: tablet, now: Date.now() });
   }, [world]);
 

@@ -44,7 +44,11 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 const MOUSE = { selected: true, count: 3, intervalSec: 12, spreadSec: 5, sizeScale: 1, speedScale: 1 };
-const mouseOnly = (over: Partial<typeof MOUSE> = {}) => noneSelected({ mouse: { ...MOUSE, ...over } });
+/** ネズミだけの設定。U4：遊びは順番で動くので、順番も、ネズミの 1 段（匹数 3・30 秒）だけにする */
+const mouseOnly = (over: Partial<typeof MOUSE> = {}): DeviceSettings => ({
+  ...noneSelected({ mouse: { ...MOUSE, ...over } }),
+  preyOrder: [{ kindId: 'mouse', count: 3, displaySeconds: 30 }],
+});
 const t = (id: string) => screen.getByTestId(id);
 /** 見える文字（名前・値・両端）は、読み上げからは外してある（二重に読まない）ので、隠れたものも含めて探す */
 const textOf = (id: string) => screen.getByTestId(id, { includeHiddenElements: true }).props.children as string;
@@ -373,7 +377,8 @@ describe('今井さん：右端から引いても、前の画面へ戻る操作�
 
 // ======================================================================
 // Step 19：流れ全体（US2.9。AC2.9.3）。本物の設定の保存（偽物は端末の保存だけ）・controller・画面・遊びの画面を通し、遊びが使う値を見る。
-// 遊びの世界（`createWorld`）はこのファイルでは偽物（見本の偽物と同じ）なので、世界に渡った出し方（specs）を見る
+// 遊びの世界（順番の入口 `createSequenceWorld`）はこのファイルでは偽物（見本の偽物と同じ）なので、世界に渡った順番の段（steps）を見る。
+// U4：遊びの画面は、古い入口（`createWorld`・`specs`）を使わず、順番の写し（`toPlaySequence`）を渡す
 // ======================================================================
 
 describe('今井さん：S8 で「間」と「大きさ」を変えて保存し、ホームへ戻って次の遊びを始めると、その値で遊ぶ（US2.9。AC2.9.3）', () => {
@@ -391,9 +396,10 @@ describe('今井さん：S8 で「間」と「大きさ」を変えて保存し�
     await act(async () => t(id).props.onResponderRelease(touch(x, 3)));
     await act(async () => flush(60));
   }
+  /** 遊びの画面が世界に渡した順番の段を、種類ごとの出し方の形（kindId・count・間・ばらつき・大きさ・速さ）にして返す */
   const startedSpecs = (): PreySpawnSpec[] => {
-    const made = rig.createWorldArgs as Array<{ specs: PreySpawnSpec[] }>;
-    return made[made.length - 1].specs;
+    const made = rig.createSequenceWorldArgs as Array<{ steps: Array<PreySpawnSpec & { position: number; displaySeconds: number }> }>;
+    return made[made.length - 1].steps.map(({ kindId, count, intervalSec, spreadSec, sizeScale, speedScale }) => ({ kindId, count, intervalSec, spreadSec, sizeScale, speedScale }));
   };
 
   /** ホーム → S7 → S8（ネズミ）で、「間」を 20 秒・「大きさ」を 1.5 倍にして離し、S7 → ホームへ戻る */
@@ -401,7 +407,7 @@ describe('今井さん：S8 で「間」と「大きさ」を変えて保存し�
     await mountFlow(flow);
     await press('home-prey');
     expect(currentPath()).toBe('/prey');
-    await press('prey-step-3-settings'); // 順番の 4 番目の段（初めの順番は、7 種類をカタログの並びで 1 段ずつ。ネズミは位置 3）
+    await press('prey-step-0-settings'); // 順番の 1 番目の段（このテストの設定は、順番がネズミの 1 段だけ）
     expect(currentPath()).toBe('/prey/mouse');
     expect(textOf('prey-settings-interval-value')).toBe('12 秒'); // 保存してあった値
     await drag('prey-settings-interval', 100); // 0〜30 秒（幅 150 pt）の 100 pt = 20 秒

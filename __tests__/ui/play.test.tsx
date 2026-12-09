@@ -5,7 +5,7 @@ import React from 'react';
 
 import PlayScreen from '../../app/play';
 import * as preyWorld from '../../src/prey/engine/world';
-import { defaults, toPlayInput } from '../../src/settings';
+import { defaults, toPlaySequence } from '../../src/settings';
 import { clearLatestResult, getLatestResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
@@ -40,21 +40,31 @@ describe('S3 遊び画面', () => {
     expect(screen.queryAllByText(/.+/).map((el) => el.props.testID)).toEqual(['play-sr-heading']);
   });
 
-  it('U8-FT-12: puts out the prey that are checked, as many of each kind as the settings say, in the order of toPlayInput (FR4.2, FR5.1, FR5.2)', async () => {
-    // U3 の設定の形（✓の種類と数）で渡す。✓のない種類は世界に渡さない（`toPlayInput` の並び）
-    const preyCounts = { string: 1, tail: 1, teaser: 1, mouse: 2, bird: 0 };
+  it('U8-FT-12: puts out the prey of the order, as many of each step as the settings say, in the order of toPlaySequence (FR10.9, AC1.5.7)', async () => {
+    // U4：獲物は、設定の順番の写し（`toPlaySequence`）で渡す。古い入口（`createWorld`・`preyItems`）は使わない
     const base = defaults(TEST_CATALOG);
     const harness = makeHarness();
     const settings = {
       ...base,
-      preySetups: base.preySetups.map((s) => ({ ...s, selected: (preyCounts as Record<string, number>)[s.kindId] > 0, count: (preyCounts as Record<string, number>)[s.kindId] || 1 })),
+      preyOrder: [
+        { kindId: 'string', count: 1, displaySeconds: 30 },
+        { kindId: 'mouse', count: 2, displaySeconds: 20 },
+        { kindId: 'tail', count: 3, displaySeconds: 10 },
+      ],
     };
     harness.settings.setRead({ status: 'ok', settings });
+    const createSequenceWorld = jest.spyOn(preyWorld, 'createSequenceWorld');
     const createWorld = jest.spyOn(preyWorld, 'createWorld');
     await renderWithApp(<PlayScreen />, harness);
-    expect(createWorld).toHaveBeenLastCalledWith(expect.objectContaining({ specs: toPlayInput(settings).items, isTablet: true }));
-    const agents = createWorld.mock.results[createWorld.mock.results.length - 1].value.agents as { kind: string }[];
-    expect(agents.map((a) => a.kind)).toEqual(['string', 'tail', 'teaser', 'mouse', 'mouse']);
+    expect(createWorld).not.toHaveBeenCalled();
+    expect(createSequenceWorld).toHaveBeenCalledTimes(1);
+    expect(createSequenceWorld).toHaveBeenLastCalledWith(expect.objectContaining({ steps: toPlaySequence(settings).steps, isTablet: true }));
+    const steps = createSequenceWorld.mock.calls[0][0].steps;
+    expect(steps.map((s) => [s.kindId, s.count, s.displaySeconds])).toEqual([
+      ['string', 1, 30],
+      ['mouse', 2, 20],
+      ['tail', 3, 10],
+    ]);
   });
 
   it('keeps the screen awake and locks the current orientation (NFR2)', async () => {

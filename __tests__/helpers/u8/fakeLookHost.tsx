@@ -17,6 +17,8 @@ let current: LookFeed = feed('off');
 
 export const lookHost = {
   requests: 0,
+  /** U4：部品が受け取った `enabled` の値（描かれるたびに 1 つ。本物は、false の間、部品の読み込み・許可の確認・コマの処理をしない） */
+  enabledSeen: [] as boolean[],
   set(next: LookFeed) {
     current = next;
     for (const listener of [...listeners]) listener();
@@ -24,6 +26,7 @@ export const lookHost = {
   reset() {
     current = feed('off');
     lookHost.requests = 0;
+    lookHost.enabledSeen = [];
   },
   hostCount: () => listeners.size,
 };
@@ -34,7 +37,8 @@ const controls: Controls = {
   },
 };
 
-export function LookDetectionHost({ children }: { enabled?: boolean; children: (feed: LookFeed, controls: Controls) => React.ReactNode }) {
+export function LookDetectionHost({ enabled, children }: { enabled?: boolean; children: (feed: LookFeed, controls: Controls) => React.ReactNode }) {
+  lookHost.enabledSeen.push(enabled === true);
   const [, force] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     listeners.add(force);

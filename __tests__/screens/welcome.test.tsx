@@ -4,10 +4,13 @@
  * 偽物の U6・U3・通信・ページだけで、本物の provider・controller を動かす。
  */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import React from 'react';
 import { BackHandler } from 'react-native';
 
 import type { AccountOperation, AccountOperationKind } from '../../src/account/types';
+import { INVITE_FROM_PLAY_COUNT } from '../../src/play/cameraInvitation';
 import { MESSAGES } from '../../src/shell/operationMessages';
 import { WELCOME_TEXT } from '../../src/shell/screenTexts';
 import { WelcomeScreen } from '../../src/screens/WelcomeScreen';
@@ -64,8 +67,10 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
     expect(screen.getByRole('header', { name: 'ネコあそび' })).toBeTruthy();
     expect(screen.getByText('ネコが画面の獲物を追って遊ぶアプリです。')).toBeTruthy();
     expect(screen.getByText('・登録はいりません')).toBeTruthy();
-    // FR7.6：この 1 文は、そのまま
-    expect(screen.getByText('カメラの利用を許可しない場合は、決めた時間遊んで終わります。')).toBeTruthy();
+    // U4（0.4.0）：FR7.6 の本人の言葉を、新しい流れ（はじめの 10 回はカメラなし・11 回目から案内・設定で変えられる）に合わせて直した（案）。映像の文は、そのまま
+    expect(screen.getByText('カメラを使わないときは、決めた時間遊んで終わります。')).toBeTruthy();
+    expect(screen.getByText('はじめの 10 回の遊びでは、カメラを使いません。11 回目から、使うかどうかをたずねます。設定でも、いつでも変えられます。')).toBeTruthy();
+    expect(screen.queryByText(/許可しない場合/)).toBeNull();
     expect(screen.getByText('カメラの映像は保存せず、外にも送りません。')).toBeTruthy();
     for (const item of WELCOME_TEXT.cameraItems) expect(screen.getByText(item)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'プライバシーポリシー' })).toBeTruthy();
@@ -80,14 +85,15 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
   it('U8-UT-22: Android のカメラの説明（H9）：「ネコが映っているか」「ネコも人もいないか（…）」。「見ているか」「目をそらしているか」は出ない。iOS は今のまま', async () => {
     const android = createRig({ platform: 'android' });
     const first = await mount(android, {}, ['google']);
-    expect(screen.getByText('カメラの利用を許可すると、次のことを見分けます。')).toBeTruthy();
+    expect(screen.getByText('カメラは、使うかどうかを選べます。使うと、次のことを見分けます。')).toBeTruthy();
     expect(screen.getByText('・ネコが映っているか')).toBeTruthy();
     expect(screen.getByText('・ネコも人もいないか（いない時間が続くと、遊びを終えます）')).toBeTruthy();
     expect(screen.queryByText('・ネコが画面を見ているか')).toBeNull();
     expect(screen.queryByText('・ネコが目をそらしているか（飽きてきたか）')).toBeNull();
     expect(screen.queryByText(WELCOME_TEXT.cameraLead)).toBeNull();
-    // Android でも、許可しないときの文とプライバシーの文は同じ
-    expect(screen.getByText('カメラの利用を許可しない場合は、決めた時間遊んで終わります。')).toBeTruthy();
+    // Android でも、カメラを使わないときの文・新しい流れの文・プライバシーの文は同じ
+    expect(screen.getByText('カメラを使わないときは、決めた時間遊んで終わります。')).toBeTruthy();
+    expect(screen.getByText(WELCOME_TEXT.cameraWhen)).toBeTruthy();
     expect(screen.getByText('カメラの映像は保存せず、外にも送りません。')).toBeTruthy();
     await first.unmount();
 
@@ -98,6 +104,40 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
     expect(screen.getByText('・ネコが目をそらしているか（飽きてきたか）')).toBeTruthy();
     expect(screen.getByText('・ネコがいないか')).toBeTruthy();
     expect(screen.queryByText('・ネコが映っているか')).toBeNull();
+  });
+
+  it('V4U4-BR10.1: S0 のカメラの文は新しい流れ：「許可すると」の前提の言い方をやめ、はじめの 10 回はカメラなし・11 回目から案内・設定でいつでも変えられる・映像は保存せず外に送らない', () => {
+    const all = [
+      WELCOME_TEXT.cameraLead,
+      WELCOME_TEXT.cameraLeadAndroid,
+      WELCOME_TEXT.cameraWhen,
+      WELCOME_TEXT.cameraDenied,
+      WELCOME_TEXT.cameraPrivacy,
+    ].join('\n');
+    expect(all).not.toMatch(/許可/);
+    expect(WELCOME_TEXT.cameraWhen).toContain(`はじめの ${INVITE_FROM_PLAY_COUNT} 回の遊びでは、カメラを使いません`);
+    expect(WELCOME_TEXT.cameraWhen).toContain(`${INVITE_FROM_PLAY_COUNT + 1} 回目から`);
+    expect(WELCOME_TEXT.cameraWhen).toContain('設定でも、いつでも変えられます');
+    expect(WELCOME_TEXT.cameraPrivacy).toBe('カメラの映像は保存せず、外にも送りません。');
+  });
+
+  it('V4U4-BR10.1: プライバシーポリシーの「3. カメラ」の章に、新しい流れの段落がある（いまの文と Android の部品の説明は残る）', () => {
+    const html = readFileSync(join(__dirname, '../../../../docs/release/privacy-policy.html'), 'utf8');
+    const start = html.indexOf('<h2>3. カメラ</h2>');
+    const end = html.indexOf('<h2>4.');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const chapter = html.slice(start, end);
+    expect(chapter).toContain('カメラを使うかどうかは、あなたが決められます。');
+    expect(chapter).toContain(`アプリを入れてから ${INVITE_FROM_PLAY_COUNT} 回目までの遊びでは、カメラを使わず、カメラの許可も聞きません。`);
+    expect(chapter).toContain(`${INVITE_FROM_PLAY_COUNT + 1} 回目から、遊ぶ前の画面に、カメラを使うかどうかの案内が出ます。`);
+    expect(chapter).toContain('設定の「カメラ」を ON にすると');
+    expect(chapter).toContain('設定は、いつでも変えられます。');
+    expect(chapter).toContain('以前の版でカメラを使っていた人は、更新したあとも、これまでどおり使えます。');
+    // いまの文は残す
+    expect(chapter).toContain('カメラの映像は端末の中だけで見分け、保存せず、外に送りません。');
+    expect(chapter).toContain('Android だけ：');
+    expect(chapter).toContain('Google ML Kit と MediaPipe');
   });
 
   it('U8-UT-23: M54 の文は、本人の決めたとおり（「つないでも進まないときは、アプリを終了して、開き直してください。」を含む）', () => {

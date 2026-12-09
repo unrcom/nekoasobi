@@ -414,8 +414,8 @@ describe('U3 呼んだ回数・保存の部品の失敗（T10・T12・T15・T16�
     throwing.faults.throwSync = true;
     createHarness({ storage: throwing });
     const s = defaults(TEST_CATALOG);
-    expect(check(s, { type: 'stepCount', kindId: 'string', delta: 1 }).allowed).toBe(true);
-    expect(apply(s, { type: 'stepCount', kindId: 'string', delta: 1 }).preySetups[0].count).toBe(2);
+    expect(check(s, { type: 'setInterval', kindId: 'string', value: 7 }).allowed).toBe(true);
+    expect(apply(s, { type: 'setInterval', kindId: 'string', value: 7 }).preySetups[0].intervalSec).toBe(7);
     expect(throwing.calls).toEqual([]);
   });
 

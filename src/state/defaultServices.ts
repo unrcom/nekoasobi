@@ -17,6 +17,7 @@ import { PREY_KINDS } from '../prey/kinds';
 import { createAsyncStorageAdapter, createPaddedStore, createSettingsStore } from '../settings';
 import { createLogSink } from '../shell/logSink';
 import { appVersionLabel } from '../ui/appVersion';
+import { readDeviceCameraPermission } from '../ui/cameraPermissionSource';
 import { createAppServices, type AppServices } from './assemble';
 
 export type Env = Record<string, string | undefined>;
@@ -49,6 +50,8 @@ export function createDefaultAppServices(env: Env, platform: 'ios' | 'android'):
     },
     debugFlags: createDebugFlagsStore(),
     net,
+    // 許可の状態を、聞かずに読む口（見分けの部品は、呼ばれたときだけ読み込む。U4）
+    cameraPermission: () => readDeviceCameraPermission(),
     page: {
       openPage: async (url) => {
         const WebBrowser = require('expo-web-browser') as typeof import('expo-web-browser');

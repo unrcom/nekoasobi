@@ -4,6 +4,8 @@
  * 偽物の U6・U3・通信・ページだけで、本物の provider・controller を動かす。
  */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import React from 'react';
 import { AccessibilityInfo, BackHandler } from 'react-native';
 
@@ -120,6 +122,97 @@ describe('S9 の表示（FR7.1〜FR7.3・FR11.6・FR12.3）', () => {
     await flush();
     expect(screen.getByText(PAGE_UNAVAILABLE_TEXT)).toBeTruthy();
     expect(rig.page.opened).toEqual([PAGE_URLS.privacy]);
+  });
+});
+
+describe('V4U4-BR7.1: 設定の「カメラ」の行（U4）', () => {
+  const on = () => Boolean(screen.getByTestId('settings-camera').props.accessibilityState.checked);
+
+  it('V4U4-BR7.1: 「遊び」の中、「遊びの長さの上限」の次・2 つの選ぶ行の前に、「カメラ」の切り替えの行と説明がある。初めは OFF', async () => {
+    await mount(createRig());
+    expect(label('settings-camera')).toBe('カメラ');
+    expect(screen.getByTestId('settings-camera').props.accessibilityRole).toBe('switch');
+    expect(on()).toBe(false);
+    expect(screen.getByTestId('settings-camera-note')).toHaveTextContent(SETTINGS_TEXT.cameraNote);
+    const tree = JSON.stringify(screen.toJSON());
+    const at = (id: string) => tree.indexOf(`"testID":"${id}"`);
+    expect(at('settings-cap')).toBeGreaterThan(-1);
+    expect(at('settings-cap')).toBeLessThan(at('settings-camera'));
+    expect(at('settings-camera')).toBeLessThan(at('settings-absent-group'));
+    expect(at('settings-camera')).toBeLessThan(at('settings-sound'));
+  });
+
+  it('V4U4-BR7.1: 切り替えると、画面がすぐ変わり、保存を 1 回頼む。もう 1 度で OFF に戻る。回数と印は変わらない', async () => {
+    const rig = createRig();
+    await mount(rig);
+    const before = rig.settings.saved.length;
+    await fireEvent.press(screen.getByTestId('settings-camera'));
+    expect(on()).toBe(true);
+    await flush();
+    expect(rig.settings.saved).toHaveLength(before + 1);
+    const saved = rig.settings.saved[rig.settings.saved.length - 1];
+    expect(saved.playPreferences.cameraOn).toBe(true);
+    expect(saved.cameraInvitation).toEqual(defaults(TEST_CATALOG).cameraInvitation);
+    await fireEvent.press(screen.getByTestId('settings-camera'));
+    expect(on()).toBe(false);
+    await flush();
+    expect(rig.settings.saved).toHaveLength(before + 2);
+    expect(rig.settings.saved[rig.settings.saved.length - 1].playPreferences.cameraOn).toBe(false);
+    expect(rig.settings.saved[rig.settings.saved.length - 1].cameraInvitation).toEqual(defaults(TEST_CATALOG).cameraInvitation);
+  });
+
+  it('V4U4-BR7.2: ON にしても、設定の画面では許可を頼まない・許可の状態も読み直さない（次の遊びが始まった時に頼む）', async () => {
+    const rig = createRig();
+    await mount(rig);
+    const reads = rig.cameraPermission.calls;
+    await fireEvent.press(screen.getByTestId('settings-camera'));
+    await flush();
+    expect(rig.cameraPermission.calls).toBe(reads);
+    const source = readFileSync(join(__dirname, '../../src/screens/SettingsScreen.tsx'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+    for (const word of ['requestCameraPermission', 'readCameraPermission', 'cameraPermission', 'vision-camera']) expect(source).not.toContain(word);
+  });
+
+  it('V4U4-BR7.1: 保存が失敗したら、その行の下に M22（ほかの行と同じ道）。値は保存できた最後の値（OFF）に戻る', async () => {
+    const rig = createRig();
+    await mount(rig);
+    rig.settings.failNextSave();
+    await fireEvent.press(screen.getByTestId('settings-camera'));
+    await flush();
+    expect(screen.getByTestId('settings-M22-camera')).toBeTruthy();
+    expect(on()).toBe(false);
+    expect(rig.spoken).toContain(SCREEN_TEXT.M22);
+    // 次に通ると、M22 は消える
+    await fireEvent.press(screen.getByTestId('settings-camera'));
+    await flush();
+    expect(screen.queryByTestId('settings-M22-camera')).toBeNull();
+    expect(on()).toBe(true);
+  });
+
+  it('V4U4-BR7.3: カメラが OFF のときも ON のときも、「ネコも人もいなくなってから…」「ネコが飽きてきたと決めるまで…」の 2 つの行は出て、押せる（出し分けない）', async () => {
+    const rig = createRig();
+    await mount(rig);
+    const check = () => {
+      expect(screen.getByTestId('settings-absent-group')).toBeTruthy();
+      expect(screen.getByTestId('settings-bored-group')).toBeTruthy();
+      expect(disabled('settings-absent-60')).toBe(false);
+      expect(disabled('settings-bored-30')).toBe(false);
+      expect(screen.getAllByText(SETTINGS_TEXT.M20)).toHaveLength(2);
+    };
+    check(); // OFF
+    await fireEvent.press(screen.getByTestId('settings-camera'));
+    await flush();
+    expect(on()).toBe(true);
+    check(); // ON
+    await fireEvent.press(screen.getByTestId('settings-absent-60'));
+    await flush();
+    expect(rig.settings.saved[rig.settings.saved.length - 1].playPreferences.absentEndSeconds).toBe(60);
+  });
+
+  it('V4U4-BR11.1: 読み上げの名前は「カメラ」・役は切り替え・押せる範囲は 44 pt 以上。説明の文を切る指定がない', async () => {
+    await mount(createRig());
+    expect(screen.getByRole('switch', { name: 'カメラ' })).toBeTruthy();
+    expect(screen.getByTestId('settings-camera')).toHaveStyle({ minHeight: 44 });
+    expect(screen.getByTestId('settings-camera-note').props.numberOfLines).toBeUndefined();
   });
 });
 

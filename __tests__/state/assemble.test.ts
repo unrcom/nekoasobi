@@ -25,6 +25,7 @@ function rig(...args: [unknown?]) {
     account: {} as AssembleDeps['account'],
     debugFlags: { load: async () => ({ cameraDebugOn: false }), save: async () => undefined },
     net: createFakeNetInfo(),
+    cameraPermission: () => 'unreadable',
     page: { openPage: createFakePageOpener().open, isOnline: async () => true },
     log: createRecordingLogSink(),
     versionLabel: 'v0.3.0 (13)',

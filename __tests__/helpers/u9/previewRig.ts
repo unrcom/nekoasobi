@@ -17,6 +17,8 @@ export const rig = {
   /** 呼ばれた操作の順（`createWorld`・`setPreviewScales`・`stepWorld`・`drawWorld`・`drawStill`） */
   calls: [] as string[],
   createWorldArgs: [] as unknown[],
+  /** 遊びの画面が、順番の入口（`createSequenceWorld`）で世界を作ったときの引数（U4。古い入口 `createWorld` は、見本だけが使う） */
+  createSequenceWorldArgs: [] as unknown[],
   scaleArgs: [] as Array<[string, number, number]>,
   stillArgs: [] as unknown[],
   frameCalls: [] as FrameCall[],
@@ -34,6 +36,7 @@ export const rig = {
 export function resetRig(): void {
   rig.calls.length = 0;
   rig.createWorldArgs.length = 0;
+  rig.createSequenceWorldArgs.length = 0;
   rig.scaleArgs.length = 0;
   rig.stillArgs.length = 0;
   rig.frameCalls.length = 0;
@@ -89,6 +92,11 @@ export function worldModuleMock() {
       rig.calls.push('createWorld');
       rig.createWorldArgs.push(opts);
       if (rig.throwOn.createWorld) throw new Error('createWorld failed');
+      return { fakeWorld: true };
+    },
+    createSequenceWorld: (opts: unknown) => {
+      rig.calls.push('createSequenceWorld');
+      rig.createSequenceWorldArgs.push(opts);
       return { fakeWorld: true };
     },
     stepWorld: () => {

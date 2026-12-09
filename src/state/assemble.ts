@@ -12,6 +12,7 @@ import type { LegacyUpgradeService } from '../account/accountTypes';
 import type { StorageKeysPort } from '../account/ports';
 import type { RecordSyncService } from '../account/recordSync';
 import type { DebugFlagsStore } from '../data/debugFlagsStore';
+import type { CameraPermissionReader } from '../play/cameraPermission';
 import type { Catalog, KeyValueStorage, PaddedStore, SettingsStore } from '../settings';
 import type { LogSink } from '../shell/logSink';
 import type { PagePorts } from '../ui/InAppPageLink';
@@ -30,6 +31,8 @@ export type AppServices = {
   debugFlags: DebugFlagsStore;
   /** 通信の有無と、つながったときの知らせ（U6 の `createNetInfoPort()`。U7 のファイルは NetInfo を直接聞かない） */
   net: { isOnline(): Promise<boolean>; subscribe(onRestored: () => void): () => void };
+  /** 端末（OS）のカメラの許可の状態を、聞かずに読む口（U4。読むだけ。許可を頼むのは `LookDetection.tsx` の 1 か所） */
+  cameraPermission: CameraPermissionReader;
   page: PagePorts;
   log: LogSink;
   versionLabel: string;
@@ -53,6 +56,7 @@ export type AssembleDeps = {
   account: Omit<AccountSystemDeps, 'padded' | 'settings' | 'keys' | 'currentAuthKey'>;
   debugFlags: DebugFlagsStore;
   net: AppServices['net'];
+  cameraPermission: CameraPermissionReader;
   page: PagePorts;
   log: LogSink;
   versionLabel: string;
@@ -90,6 +94,7 @@ export function buildFromPadded(padded: PaddedStore, deps: AssembleDeps): AppSer
     legacyUpgrade: system.legacyUpgrade,
     debugFlags: deps.debugFlags,
     net: deps.net,
+    cameraPermission: deps.cameraPermission,
     page: deps.page,
     log: deps.log,
     versionLabel: deps.versionLabel,

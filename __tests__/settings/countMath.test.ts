@@ -1,4 +1,4 @@
-import { scaleDownTo50, splitEvenly, toPreyCounts, totalOf, totalOfCounts } from '../../src/settings/countMath';
+import { scaleDownTo50, splitEvenly, totalOf } from '../../src/settings/countMath';
 import { defaults } from '../../src/settings/defaults';
 import type { DeviceSettings } from '../../src/settings/types';
 import { countsOf, selectedTotal, TEST_CATALOG } from '../helpers/settingsHarness';
@@ -121,15 +121,5 @@ describe('U3 数の計算：v0.1 の合計の分け方など（今の mix.ts と
     expect(splitEvenly(Number.NaN, IDS.slice(0, 5)).every((x) => x.count === 0)).toBe(true);
     expect(splitEvenly(10, [])).toEqual([]);
   });
-
-  it('U3-BR10.2: toPreyCounts と totalOfCounts は、種類の id → 匹数 の形で合計する（一覧にない種類は数えない）', () => {
-    const counts = toPreyCounts([
-      { kind: 'string', count: 2 },
-      { kind: 'tail', count: 3 },
-      { kind: 'other', count: 9 },
-    ]);
-    expect(counts).toEqual({ string: 2, tail: 3, other: 9 });
-    expect(totalOfCounts(counts, ['string', 'tail'])).toBe(5);
-    expect(totalOfCounts({ string: -4, tail: 2.7 }, ['string', 'tail'])).toBe(2);
-  });
+  // toPreyCounts・totalOfCounts は、使い手が 0 になったので、U4 が消した（V4U4-BR9.1）
 });

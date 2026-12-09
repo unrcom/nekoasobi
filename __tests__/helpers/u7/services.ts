@@ -2,6 +2,8 @@
  * U7 のテストの助け：偽物だけで `AppServices` と controller を作る（LC11）。本物の保存・通信・端末の部品には触れない。
  * 呼んだ順は、1 つの `order`（偽物どうしで共有）に集める（起動の順の確かめ。CT-10・CT-12）。
  */
+import type { CameraPermissionStatus } from '../../../src/play/cameraInvitation';
+import type { CameraPermissionReader } from '../../../src/play/cameraPermission';
 import type { LogSink } from '../../../src/shell/logSink';
 import { createAnnouncer } from '../../../src/ui/announcer';
 import { createAppController, type AppController } from '../../../src/state/appController';
@@ -58,8 +60,35 @@ export function createFakePadded(order: string[]): FakePadded {
   };
 }
 
+/**
+ * 端末（OS）のカメラの許可の状態の偽物（U4）。`status` を差しかえて使う。初めは `unreadable`（印を決める道が、何も書かない形）。
+ * `throws` が true のときは、読む口が投げる。呼ばれた数を `calls` に数える。本物（実機）の値は、これでは確かめられない
+ */
+export type FakeCameraPermission = {
+  status: CameraPermissionStatus;
+  throws: boolean;
+  calls: number;
+  read: CameraPermissionReader;
+};
+
+export function createFakeCameraPermission(status: CameraPermissionStatus = 'unreadable'): FakeCameraPermission {
+  const fake: FakeCameraPermission = {
+    status,
+    throws: false,
+    calls: 0,
+    read: () => {
+      fake.calls += 1;
+      if (fake.throws) throw new Error('fake permission read failed');
+      return fake.status;
+    },
+  };
+  return fake;
+}
+
 export type TestRig = {
   services: AppServices;
+  /** U4：許可の状態の偽物（`status`・`throws` を差しかえる。`calls` は読まれた数） */
+  cameraPermission: FakeCameraPermission;
   controller: AppController;
   order: string[];
   settings: FakeSettingsStore;
@@ -95,6 +124,7 @@ export function createRig(
   const appState = createFakeAppState();
   const page = createFakePageOpener();
   const log = createRecordingLogSink();
+  const cameraPermission = createFakeCameraPermission();
   const flags = { saved: [] as { cameraDebugOn: boolean }[], loaded: { cameraDebugOn: false } };
 
   // 呼んだ順を、1 つの order に集める（偽物の `order` を包む）
@@ -126,6 +156,7 @@ export function createRig(
       save: async (next) => void flags.saved.push(next),
     },
     net,
+    cameraPermission: cameraPermission.read,
     page: { openPage: page.open, isOnline: () => net.isOnline() },
     log: options.logSink ?? log,
     versionLabel: 'v0.3.0 (13)',
@@ -137,6 +168,7 @@ export function createRig(
   });
   return {
     services,
+    cameraPermission,
     controller,
     order,
     settings,

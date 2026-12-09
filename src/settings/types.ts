@@ -113,11 +113,8 @@ export type SaveOutcome = {
 
 export type ChangeReason =
   | 'none'
-  | 'last_one'
-  | 'total_over'
   | 'at_min'
   | 'at_max'
-  | 'total_full'
   | 'interval_zero'
   | 'invalid_value'
   | 'unknown_kind'
@@ -128,21 +125,7 @@ export type ChangeReason =
 
 export type ChangeCheck = { allowed: boolean; reason: ChangeReason };
 
-export type CountPresetId = 'v0' | 'each6' | 'each10';
-export type CountPreset = { id: CountPresetId };
-
-/** 遊びを始めるときに世界へ渡す、選んだ獲物 1 種類の出し方（U1 の PreySpawnSpec と同じ形） */
-export type PlayInputItem = {
-  kindId: string;
-  count: number;
-  intervalSec: number;
-  spreadSec: number;
-  sizeScale: number;
-  speedScale: number;
-};
-export type PlayInput = { items: readonly PlayInputItem[] };
-
-/** 設定を変える変更。最初の 8 つは今の物（BR2〜BR5・BR13）。順番の段の 7 つ・カメラ・回数・印は U1 で足した物（BR1.7・BR5.3・BR5.4・BR6.1） */
+/** 設定を変える変更。種類ごとの設定・遊びの設定は今の物（BR4・BR5・BR13）。順番の段の 7 つ・カメラ・回数・印は U1 で足した物（BR1.7・BR5.3・BR5.4・BR6.1）。古い「✓」と数の変更は、U4 が消した */
 export type Change =
   // 順番の段の操作（位置で段を指す。BR1.3）
   | { type: 'addStep'; kindId: string }
@@ -156,8 +139,6 @@ export type Change =
   | { type: 'setCameraOn'; value: unknown }
   | { type: 'addPlayCount' }
   | { type: 'setLegacyMark'; value: LegacyMark }
-  | { type: 'toggleSelected'; kindId: string }
-  | { type: 'stepCount'; kindId: string; delta: 1 | -1 }
   | { type: 'setInterval'; kindId: string; value: number }
   | { type: 'setSpread'; kindId: string; value: number }
   | { type: 'setSize'; kindId: string; value: number }

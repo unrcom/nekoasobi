@@ -59,6 +59,3 @@ export const LEGACY_MARKS = ['unmarked', 'legacy', 'new'] as const;
 
 /** v0.2 までの 5 種類（読み替えで v0.2 の数を読むのは、この 5 つだけ。BR10.2・BR10.5） */
 export const LEGACY_KIND_IDS: readonly string[] = ['string', 'tail', 'teaser', 'mouse', 'bird'];
-
-/** 「v0.0.0 と同じ」で「✓」・1 匹にする種類（BR7.1） */
-export const PRESET_V0_KIND_IDS: readonly string[] = ['string', 'tail', 'teaser', 'mouse'];

@@ -39,7 +39,7 @@ import { Stepper } from '../ui/Stepper';
 import { colors, fontSize, spacing } from '../ui/theme';
 
 /** M22 を出す項目の名前（`updateSettings` に渡す `field`。画面ごとに、この名前の下に出す） */
-const FIELD = { playCap: 'playCap', absentEnd: 'absentEnd', bored: 'bored', sound: 'sound', background: 'background' } as const;
+const FIELD = { playCap: 'playCap', camera: 'camera', absentEnd: 'absentEnd', bored: 'bored', sound: 'sound', background: 'background' } as const;
 
 type Action = { kind: 'restore'; provider: Provider } | { kind: 'delete'; appleReauth: boolean };
 
@@ -166,6 +166,18 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
         />
         {prefs.playCapMinutes === 'unlimited' ? <Text style={styles.note}>{SETTINGS_TEXT.M21}</Text> : null}
         {m22(FIELD.playCap)}
+        {/* U4（BR7.1〜BR7.3）：カメラを使うかの切り替え。値は設定のカメラ（初めは OFF）。切り替えは回数・印を変えず、許可も頼まない
+            （ON にしたあとの許可は、次の遊びが始まった時に頼む）。次の 2 つの行は、カメラの ON / OFF で出し分けず、押せなくもしない */}
+        <SwitchRow
+          label={SETTINGS_TEXT.camera}
+          value={prefs.cameraOn}
+          onChange={(on) => change({ type: 'setCameraOn', value: on }, FIELD.camera)}
+          testID="settings-camera"
+        />
+        <Text style={styles.note} testID="settings-camera-note">
+          {SETTINGS_TEXT.cameraNote}
+        </Text>
+        {m22(FIELD.camera)}
         <Segmented
           label={SETTINGS_TEXT.absentEnd}
           options={ABSENT_END_OPTIONS}

@@ -48,7 +48,8 @@ describe('U8-PT-02: S3 の描き直しの数', () => {
   it('U8-PT-02: tick と、飽きの合図が同じままの見分けの結果を 1,000 回送っても、PlayField は描き直さない。メニューの開閉・飽きの合図の変わり目で、その回数だけ', async () => {
     const h = makeHarness();
     const base = defaults(TEST_CATALOG);
-    h.settings.setRead({ status: 'ok', settings: { ...base, playPreferences: { ...base.playPreferences, playCapMinutes: 'unlimited' } } });
+    // U4：見分けの結果（飽きの合図）を送る遊びなので、設定のカメラを ON にする（OFF の遊びは、橋を置かない）
+    h.settings.setRead({ status: 'ok', settings: { ...base, playPreferences: { ...base.playPreferences, playCapMinutes: 'unlimited', cameraOn: true } } });
     jest.spyOn(AppState, 'addEventListener').mockImplementation(createU8AppState().addEventListener as never);
     await renderWithApp(<PlayScreen />, h);
     // 最初の「飽きの合図」を決める（iOS 相当：見ているかを見分ける端末）
