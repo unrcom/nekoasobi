@@ -1,4 +1,4 @@
-# CATCHA!
+# ネコあそび
 
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=unrcom_catcha&metric=alert_status)](https://sonarcloud.io/project/overview?id=unrcom_catcha)
 [![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=unrcom_catcha&metric=reliability_rating)](https://sonarcloud.io/project/overview?id=unrcom_catcha)

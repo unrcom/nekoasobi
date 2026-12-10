@@ -21,9 +21,14 @@ let tree: string;
 function setUpTree(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'measure-guard-'));
   fs.mkdirSync(path.join(dir, 'scripts'));
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs']) {
+  // check-app-names.mjs（U8。名前の検査）も、ios-build.sh が呼ぶので写す。見る app.json は、名前の決まりに合う小さな見本（本物の app.json は読まない）
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(dir, 'scripts', name));
   }
+  fs.writeFileSync(
+    path.join(dir, 'app.json'),
+    JSON.stringify({ expo: { name: 'nekoasobi', slug: 'nekoasobi', scheme: 'nekoasobi', ios: { bundleIdentifier: 'dev.nekoui.app' } } }),
+  );
   fs.mkdirSync(path.join(dir, 'src', 'prey'), { recursive: true });
   fs.writeFileSync(path.join(dir, FILE), NULL_DECLARATION);
   fs.writeFileSync(path.join(dir, '.env.prod.local'), 'EXPO_PUBLIC_SUPABASE_URL=https://example.invalid\n');

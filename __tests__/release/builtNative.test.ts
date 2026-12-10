@@ -26,6 +26,8 @@ maybe('出来た android/（RELEASE_CHECK=1）', () => {
     const manifest = fs.readFileSync(manifestPath, 'utf8');
     const { issues, rulesFile } = checkManifestBackup(manifest);
     expect(issues).toEqual([]);
+    // 古い名前（catcha_...）の決まりのファイルが残っていない（U8。名前を直したあとの、作り直した android/ の名前）
+    expect(rulesFile).toBe('nekoasobi_data_extraction_rules');
     const rulesPath = path.join(androidApp, 'src', 'main', 'res', 'xml', `${rulesFile}.xml`);
     expect(fs.existsSync(rulesPath)).toBe(true);
     expect(checkBackupRules(fs.readFileSync(rulesPath, 'utf8'))).toEqual([]);
@@ -39,6 +41,14 @@ maybe('出来た android/（RELEASE_CHECK=1）', () => {
     expect(release).not.toBe('');
     expect(release).not.toMatch(/signingConfig\s+signingConfigs\.debug/);
     expect(release).toMatch(/signingConfig\s+signingConfigs\.release/);
+  });
+
+  test('build.gradle：署名の設定の名前が新しい名前（NEKOASOBI_UPLOAD_*）で、古い名前（CATCHA_UPLOAD_*）は残っていない（U8。値は読まない）', () => {
+    const gradle = fs.readFileSync(gradlePath, 'utf8');
+    for (const key of ['STORE_FILE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']) {
+      expect(gradle).toContain(`NEKOASOBI_UPLOAD_${key}`);
+    }
+    expect(gradle).not.toContain('CATCHA_UPLOAD_');
   });
 });
 

@@ -15,13 +15,20 @@ const SECRET = 'VALUE-THAT-MUST-NOT-APPEAR-123';
 
 let tree: string;
 
+/** 名前の検査（check-app-names.mjs）が通る、小さな app.json の見本。 */
+function goodAppJson() {
+  return { expo: { name: 'nekoasobi', slug: 'nekoasobi', scheme: 'nekoasobi', ios: { bundleIdentifier: 'dev.nekoui.app' } } };
+}
+
 function setUpTree(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-guard-'));
   fs.mkdirSync(path.join(dir, 'scripts'));
   // check-no-measure.mjs（U2。測りの条件の守り）も、ios-build.sh が呼ぶので写す。測りの条件は入っていない（null）形の物を置く
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs']) {
+  // check-app-names.mjs（U8。名前の検査）も、ios-build.sh が呼ぶので写す。見る app.json は、名前の決まりに合う小さな見本（本物の app.json は読まない）
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(dir, 'scripts', name));
   }
+  fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify(goodAppJson()));
   fs.mkdirSync(path.join(dir, 'src', 'prey'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'prey', 'measureCondition.ts'), 'export const MEASURE_CONDITION: unknown = null;\n');
   fs.writeFileSync(path.join(dir, '.env.prod.local'), 'EXPO_PUBLIC_SUPABASE_URL=https://example.invalid\n');
@@ -145,6 +152,25 @@ describe('ios-build.sh：配る物を作る手順が、検査を呼ぶ（DRY_RUN
     expect(r.code).toBe(0);
     expect(r.stdout.match(/診断：あり（確かめ用。この物は配らない）/g)).toHaveLength(2);
     expect(r.stdout).not.toContain('診断：なし');
+  });
+
+  test.each([
+    ['archive', ['archive'], {}],
+    ['device', ['device'], DEVICE],
+    ['device --probe', ['device', '--probe'], DEVICE],
+  ])('%s：名前が正しければ進み（「名前：そろっている」）、app.json が古い名前に戻っていたら、ビルドの命令を出す前に止まる（U8）', (_label, args, extra) => {
+    const ok = build(args as string[], extra as Record<string, string>);
+    expect(ok.code).toBe(0);
+    expect(ok.stdout).toContain('名前：そろっている');
+    expect(ok.stdout).toContain('[DRY_RUN] xcodebuild');
+
+    const app = goodAppJson();
+    app.expo.scheme = 'nekoui';
+    fs.writeFileSync(path.join(tree, 'app.json'), JSON.stringify(app));
+    const stopped = build(args as string[], extra as Record<string, string>);
+    expect(stopped.code).toBe(1);
+    expect(stopped.stderr).toContain('expo.scheme');
+    expect(stopped.stdout).not.toContain('xcodebuild');
   });
 
   test('device：端末の ID がなければ、止まる', () => {

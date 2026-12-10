@@ -14,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const RULES_NAME = 'catcha_data_extraction_rules';
+const RULES_NAME = 'nekoasobi_data_extraction_rules';
 
 /** 控えの決まりの XML（infrastructure-specification.md の 4 章の決め）。 */
 function buildRulesXml() {

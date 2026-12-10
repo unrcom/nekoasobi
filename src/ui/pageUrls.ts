@@ -1,7 +1,7 @@
 /**
  * アプリの中のページの住所（W1。NFR3.5）。UiKit の 1 つのファイルに、ページの名前から `https://` の住所を引く表を置く。
- * 住所の中身は、U10（公開の用意）が決める。**下の住所は、U10 が公開先を決めるまでの仮の書き方で、未確認**
- * （`docs/release/privacy-policy.html`・`support.html` の公開先。公開先が決まったら、ここだけ書き換える）。
+ * 住所の中身は、公開中のページの住所（会社のサイトの `unremoted.com/nekoasobi/`。U8・`[NR-Q7]`）。
+ * 2 ページが実機から開くことは、Build and Test で確かめる（ここでは、住所の形だけを試験で見る）。公開先が変わったら、ここだけ書き換える。
  * 引く関数は、表にある名前だけ受ける。入力・サーバーの返事・外から開いた住所・本人の値から住所を作らない。
  * `https://` で始まらない住所は、返さない（呼び手が開かず、M23 と警告 `page_open_failed` を出す）。住所に値（クエリ・個人の情報）を付けない。
  */
@@ -9,8 +9,8 @@
 export type PageName = 'privacy' | 'support';
 
 export const PAGE_URLS: Readonly<Record<PageName, string>> = {
-  privacy: 'https://unrcom.github.io/catcha/privacy-policy.html',
-  support: 'https://unrcom.github.io/catcha/support.html',
+  privacy: 'https://unremoted.com/nekoasobi/privacy-policy.html',
+  support: 'https://unremoted.com/nekoasobi/support.html',
 };
 
 /** 表にある名前で、住所が `https://` で始まり、値（`?`・`#`）が付いていないときだけ、その住所を返す。ほかは undefined */

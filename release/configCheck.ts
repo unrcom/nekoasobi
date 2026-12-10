@@ -11,10 +11,15 @@ export const EXPECTED_VERSION = '0.3.1';
 /** ホーム画面と、ストアに出す名前（FR12.1）。 */
 export const DISPLAY_NAME = 'ネコあそび';
 /**
- * `expo.name`。`@expo/config-plugins` の `sanitizedName` が `CATCHA` を返す値にしておく。
+ * `expo.name`。`@expo/config-plugins` の `sanitizedName` が `nekoasobi` を返す値にしておく。
  * 日本語にすると iOS のフォルダの名前が `app` になるため（Q-E の ①）。
+ * `scripts/check-app-names.mjs` の期待と同じ値（試験で見張る）。
  */
-export const EXPO_NAME = 'CATCHA';
+export const EXPO_NAME = 'nekoasobi';
+/** `expo.slug`（U8。名前を新しい名前にそろえる）。 */
+export const EXPO_SLUG = 'nekoasobi';
+/** `expo.scheme`（U8。外から開く住所の頭。古い名前は残さない）。 */
+export const EXPO_SCHEME = 'nekoasobi';
 export const MIN_SDK_VERSION = 31;
 export const ANDROID_LABEL_PLUGIN = './plugins/withAndroidAppLabel';
 export const ANDROID_BACKUP_PLUGIN = './plugins/withAndroidBackupRules';
@@ -77,14 +82,20 @@ export function checkBuildNumbers(appJson: unknown): Issue[] {
 }
 
 /**
- * 名前（FR12.1。Q-E の ①）：`expo.name` は `CATCHA`、表示の名前は iOS の `CFBundleDisplayName` と
- * Android の部品の `label` で、どちらも「ネコあそび」。
+ * 名前（FR12.1。Q-E の ①）：`expo.name` は `nekoasobi`、表示の名前は iOS の `CFBundleDisplayName` と
+ * Android の部品の `label` で、どちらも「ネコあそび」。`expo.slug`・`expo.scheme` も `nekoasobi`（U8）。
  */
 export function checkName(appJson: unknown): Issue[] {
   const expo = expoOf(appJson);
   const issues: Issue[] = [];
   if (expo.name !== EXPO_NAME) {
     issues.push({ rule: 'name', message: `expo.name が ${EXPO_NAME} でない（日本語にすると iOS のフォルダの名前が app になる）` });
+  }
+  if (expo.slug !== EXPO_SLUG) {
+    issues.push({ rule: 'name', message: `expo.slug が ${EXPO_SLUG} でない` });
+  }
+  if (expo.scheme !== EXPO_SCHEME) {
+    issues.push({ rule: 'name', message: `expo.scheme が ${EXPO_SCHEME} でない` });
   }
   const iosDisplay = obj(obj(expo.ios).infoPlist).CFBundleDisplayName;
   if (iosDisplay !== DISPLAY_NAME) {

@@ -6,7 +6,7 @@ const { applyAppLabel } = withAndroidAppLabel;
 const strings = () => ({
   resources: {
     string: [
-      { $: { name: 'app_name' }, _: 'CATCHA' },
+      { $: { name: 'app_name' }, _: 'nekoasobi' },
       { $: { name: 'other' }, _: '別の項目' },
     ],
   },

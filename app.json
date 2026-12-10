@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "CATCHA",
-    "slug": "nekoui",
-    "scheme": "nekoui",
+    "name": "nekoasobi",
+    "slug": "nekoasobi",
+    "scheme": "nekoasobi",
     "version": "0.3.1",
     "orientation": "default",
     "userInterfaceStyle": "light",

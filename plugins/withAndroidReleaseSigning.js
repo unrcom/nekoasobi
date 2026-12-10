@@ -8,41 +8,41 @@
  *   debug の鍵に落ちず、失敗する。
  */
 const UPLOAD_KEYS = [
-  'CATCHA_UPLOAD_STORE_FILE',
-  'CATCHA_UPLOAD_STORE_PASSWORD',
-  'CATCHA_UPLOAD_KEY_ALIAS',
-  'CATCHA_UPLOAD_KEY_PASSWORD',
+  'NEKOASOBI_UPLOAD_STORE_FILE',
+  'NEKOASOBI_UPLOAD_STORE_PASSWORD',
+  'NEKOASOBI_UPLOAD_KEY_ALIAS',
+  'NEKOASOBI_UPLOAD_KEY_PASSWORD',
 ];
 
-const MARKER = '// CATCHA release signing';
+const MARKER = '// nekoasobi release signing';
 
 const RELEASE_SIGNING_CONFIG = [
   '        release {',
   `            ${MARKER}（値は ~/.gradle/gradle.properties か環境変数から読む。ここには名前だけを書く）`,
-  `            def catchaProp = { String name -> findProperty(name) ?: System.getenv(name) }`,
+  `            def nekoasobiProp = { String name -> findProperty(name) ?: System.getenv(name) }`,
   `            if (UPLOAD_KEYS_ALL_SET) {`,
-  `                storeFile file(catchaProp('${UPLOAD_KEYS[0]}'))`,
-  `                storePassword catchaProp('${UPLOAD_KEYS[1]}')`,
-  `                keyAlias catchaProp('${UPLOAD_KEYS[2]}')`,
-  `                keyPassword catchaProp('${UPLOAD_KEYS[3]}')`,
+  `                storeFile file(nekoasobiProp('${UPLOAD_KEYS[0]}'))`,
+  `                storePassword nekoasobiProp('${UPLOAD_KEYS[1]}')`,
+  `                keyAlias nekoasobiProp('${UPLOAD_KEYS[2]}')`,
+  `                keyPassword nekoasobiProp('${UPLOAD_KEYS[3]}')`,
   '            }',
   '        }',
 ]
   .join('\n')
   .replace(
     'UPLOAD_KEYS_ALL_SET',
-    UPLOAD_KEYS.map((k) => `catchaProp('${k}')`).join(' && '),
+    UPLOAD_KEYS.map((k) => `nekoasobiProp('${k}')`).join(' && '),
   );
 
 const FAIL_IF_MISSING = [
   '',
   `${MARKER}：release の作業で、設定の名前が足りないときは、debug の鍵に落とさず、失敗する`,
   'gradle.taskGraph.whenReady { graph ->',
-  "    def catchaProp = { String name -> findProperty(name) ?: System.getenv(name) }",
-  `    def catchaMissing = ${JSON.stringify(UPLOAD_KEYS).replace(/"/g, "'")}.findAll { !catchaProp(it) }`,
-  '    def catchaReleaseTask = graph.allTasks.any { it.project == project && it.name.contains("Release") }',
-  '    if (catchaReleaseTask && !catchaMissing.isEmpty()) {',
-  '        throw new GradleException("release の署名の設定が足りない: " + catchaMissing.join(", ") + "（~/.gradle/gradle.properties に書く）")',
+  "    def nekoasobiProp = { String name -> findProperty(name) ?: System.getenv(name) }",
+  `    def nekoasobiMissing = ${JSON.stringify(UPLOAD_KEYS).replace(/"/g, "'")}.findAll { !nekoasobiProp(it) }`,
+  '    def nekoasobiReleaseTask = graph.allTasks.any { it.project == project && it.name.contains("Release") }',
+  '    if (nekoasobiReleaseTask && !nekoasobiMissing.isEmpty()) {',
+  '        throw new GradleException("release の署名の設定が足りない: " + nekoasobiMissing.join(", ") + "（~/.gradle/gradle.properties に書く）")',
   '    }',
   '}',
   '',

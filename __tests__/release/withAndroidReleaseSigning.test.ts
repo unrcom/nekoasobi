@@ -39,16 +39,18 @@ describe('plugins/withAndroidReleaseSigning（署名の書きかえ。G7・NFR3.
     const out: string = applyReleaseSigning(TEMPLATE);
     for (const key of UPLOAD_KEYS) expect(out).toContain(key);
     expect(UPLOAD_KEYS).toEqual([
-      'CATCHA_UPLOAD_STORE_FILE',
-      'CATCHA_UPLOAD_STORE_PASSWORD',
-      'CATCHA_UPLOAD_KEY_ALIAS',
-      'CATCHA_UPLOAD_KEY_PASSWORD',
+      'NEKOASOBI_UPLOAD_STORE_FILE',
+      'NEKOASOBI_UPLOAD_STORE_PASSWORD',
+      'NEKOASOBI_UPLOAD_KEY_ALIAS',
+      'NEKOASOBI_UPLOAD_KEY_PASSWORD',
     ]);
     // release の署名の 4 つの値は、どれも設定の名前から読む（文字の値を書かない）
-    expect(out).toContain("storeFile file(catchaProp('CATCHA_UPLOAD_STORE_FILE'))");
-    expect(out).toContain("storePassword catchaProp('CATCHA_UPLOAD_STORE_PASSWORD')");
-    expect(out).toContain("keyAlias catchaProp('CATCHA_UPLOAD_KEY_ALIAS')");
-    expect(out).toContain("keyPassword catchaProp('CATCHA_UPLOAD_KEY_PASSWORD')");
+    expect(out).toContain("storeFile file(nekoasobiProp('NEKOASOBI_UPLOAD_STORE_FILE'))");
+    expect(out).toContain("storePassword nekoasobiProp('NEKOASOBI_UPLOAD_STORE_PASSWORD')");
+    expect(out).toContain("keyAlias nekoasobiProp('NEKOASOBI_UPLOAD_KEY_ALIAS')");
+    expect(out).toContain("keyPassword nekoasobiProp('NEKOASOBI_UPLOAD_KEY_PASSWORD')");
+    // 古い名前（CATCHA_UPLOAD_*・catchaProp）は、1 つも残っていない
+    expect(out).not.toMatch(/CATCHA_UPLOAD_|catcha/i);
     expect(out).not.toMatch(/\.jks/);
   });
 

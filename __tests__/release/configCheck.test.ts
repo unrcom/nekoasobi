@@ -4,6 +4,9 @@ import {
   ANDROID_BACKUP_PLUGIN,
   ANDROID_LABEL_PLUGIN,
   ANDROID_SIGNING_PLUGIN,
+  EXPO_NAME,
+  EXPO_SCHEME,
+  EXPO_SLUG,
   checkAll,
   checkBackupConfig,
   checkBuildNumbers,
@@ -22,7 +25,9 @@ const root = path.resolve(__dirname, '../..');
 function good() {
   return {
     expo: {
-      name: 'CATCHA',
+      name: 'nekoasobi',
+      slug: 'nekoasobi',
+      scheme: 'nekoasobi',
       version: '0.3.1',
       orientation: 'default',
       icon: './assets/icon/icon-light.png',
@@ -96,7 +101,7 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     expect(checkBuildNumbers(c).length).toBeGreaterThan(0);
   });
 
-  test('見本：名前の決まり（expo.name は CATCHA・表示の名前は iOS と Android で「ネコあそび」）', () => {
+  test('見本：名前の決まり（expo.name は nekoasobi・表示の名前は iOS と Android で「ネコあそび」）', () => {
     const japaneseName = clone(good());
     japaneseName.expo.name = 'ネコあそび';
     expect(checkName(japaneseName).map((i) => i.message).join('')).toContain('app になる');
@@ -104,11 +109,44 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     delete (noIos.expo.ios.infoPlist as { CFBundleDisplayName?: string }).CFBundleDisplayName;
     expect(checkName(noIos).length).toBeGreaterThan(0);
     const mismatch = clone(good());
-    mismatch.expo.plugins[4] = [ANDROID_LABEL_PLUGIN, { label: 'CATCHA' }];
+    mismatch.expo.plugins[4] = [ANDROID_LABEL_PLUGIN, { label: 'nekoasobi' }];
     expect(checkName(mismatch).length).toBeGreaterThan(0);
     const noLabel = clone(good());
     noLabel.expo.plugins.pop();
     expect(checkName(noLabel).length).toBeGreaterThan(0);
+  });
+
+  test('見本（U8）：name・slug・scheme が、どれも新しい名前（nekoasobi）のときは、名前の決まりを通る', () => {
+    expect([EXPO_NAME, EXPO_SLUG, EXPO_SCHEME]).toEqual(['nekoasobi', 'nekoasobi', 'nekoasobi']);
+    expect(checkName(good())).toEqual([]);
+  });
+
+  test('見本（U8）：scheme・slug・name が古い名前のとき、それぞれ失敗し、知らせに、どの値かが出る', () => {
+    const oldScheme = clone(good());
+    oldScheme.expo.scheme = 'nekoui';
+    expect(checkName(oldScheme).map((i) => i.message)).toEqual([expect.stringContaining('expo.scheme')]);
+
+    const oldSlug = clone(good());
+    oldSlug.expo.slug = 'nekoui';
+    expect(checkName(oldSlug).map((i) => i.message)).toEqual([expect.stringContaining('expo.slug')]);
+
+    const oldName = clone(good());
+    oldName.expo.name = 'CATCHA';
+    expect(checkName(oldName).map((i) => i.message)).toEqual([expect.stringContaining('expo.name')]);
+
+    // 項目がない・値が文字でないときも、通さない
+    const missing = clone(good()) as { expo: Record<string, unknown> };
+    delete missing.expo.scheme;
+    missing.expo.slug = 5;
+    expect(checkName(missing).map((i) => i.rule)).toEqual(['name', 'name']);
+    // checkAll でも、名前のずれは見つかる（全体の道に載っている）
+    expect(checkAll({ appJson: oldScheme, packageJson: goodPkg(), files: {}, exists: () => true }).map((i) => i.rule)).toEqual(['name']);
+  });
+
+  test('本物の app.json（U8）：name・slug・scheme が、configCheck の期待（EXPO_NAME・EXPO_SLUG・EXPO_SCHEME）と同じで、bundle id は変わっていない', () => {
+    const expo = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
+    expect({ name: expo.name, slug: expo.slug, scheme: expo.scheme }).toEqual({ name: EXPO_NAME, slug: EXPO_SLUG, scheme: EXPO_SCHEME });
+    expect(expo.ios.bundleIdentifier).toBe('dev.nekoui.app');
   });
 
   test('見本：minSdkVersion が 31 でない・部品がないと失敗する。向きの設定が崩れると失敗する', () => {

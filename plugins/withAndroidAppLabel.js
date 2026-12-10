@@ -1,8 +1,8 @@
 /**
  * Android の表示の名前（ホーム画面の名前）を書く設定の部品（U10。FR12.1。Q-E の ①）。
  *
- * `expo.name` を `CATCHA` のままにすると（日本語にすると iOS のフォルダの名前が `app` になるため）、
- * Android の `app_name` も `CATCHA` になる。この部品が、`app_name` を `label` の値で置きかえる。
+ * `expo.name` を `nekoasobi` のままにすると（日本語にすると iOS のフォルダの名前が `app` になるため）、
+ * Android の `app_name` も `nekoasobi` になる。この部品が、`app_name` を `label` の値で置きかえる。
  * 使い方：`["./plugins/withAndroidAppLabel", { "label": "ネコあそび" }]`
  */
 

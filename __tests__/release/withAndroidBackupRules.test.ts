@@ -16,9 +16,10 @@ describe('plugins/withAndroidBackupRules（控えの設定の部品）', () => {
     expect(xml).not.toContain('<include');
   });
 
-  test('applyDataExtractionRules：dataExtractionRules を、決まりのファイルに向ける', () => {
+  test('applyDataExtractionRules：dataExtractionRules を、決まりのファイルに向ける（名前は、新しい名前 nekoasobi_data_extraction_rules。U8）', () => {
+    expect(RULES_NAME).toBe('nekoasobi_data_extraction_rules');
     const { manifest: out, warning } = applyDataExtractionRules(manifest());
-    expect(out.manifest.application[0].$['android:dataExtractionRules']).toBe(`@xml/${RULES_NAME}`);
+    expect(out.manifest.application[0].$['android:dataExtractionRules']).toBe('@xml/nekoasobi_data_extraction_rules');
     expect(warning).toBeNull();
   });
 
