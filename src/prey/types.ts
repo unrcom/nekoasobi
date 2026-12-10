@@ -216,8 +216,15 @@ export type PreyKind<S = unknown> = {
   baseRender: Render<S>;
   modifiers: readonly ModifierUse[];
   stillPose: PreyStillPose<S>;
-  /** 合図の名前 → 音 */
+  /** 合図の名前 → 音。主な音（`mainCue`）の `sources` は、初めの音（`defaultSoundId`）のもの。実際に鳴らす音は、選び（`PreySetup.soundId`）で替わる（0.4.0 U10） */
   sounds: Record<string, PreySound>;
+  /**
+   * 0.4.0 U10：選べる音の枠。`sounds` の音の名前のうち、「主な音」（BR2.1）。ネズミ step・小鳥 hop・ボール bounce・けだま／紐／しっぽ／猫じゃらし move。
+   * 小鳥のもう 1 つ（flap）は選べず、定義の音のまま。種類の定義を作るとき、`sounds` にある名前かを確かめる（`definePreyKind`）
+   */
+  mainCue: string;
+  /** 0.4.0 U10：初めの音の id（BR2.2。用意した音の一覧 `src/prey/sounds.ts` の id）。`CatalogKind`（設定の部品が読む）を満たす */
+  defaultSoundId: string;
   /** 大きさの倍率（タブレット・スマートフォン） */
   size: { tablet: number; phone: number };
   color: PreyColor;

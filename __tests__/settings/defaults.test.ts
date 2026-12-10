@@ -15,6 +15,8 @@ describe('U3 初めの値（BR1.1・BR1.2・BR9.1。FR6.1）', () => {
         spreadSec: TEST_CATALOG[i].defaultSpreadSec,
         sizeScale: 1,
         speedScale: 1,
+        // 0.4.0 U10：種類ごとの音の選び。初めは、PreyCatalog の初めの音（BR2.2）
+        soundId: TEST_CATALOG[i].defaultSoundId,
       });
     });
   });
@@ -43,9 +45,9 @@ describe('U3 初めの値（BR1.1・BR1.2・BR9.1。FR6.1）', () => {
   });
 
   it('U3-BR1.2: 範囲の外の初めの間（70 秒）は 30 秒に、ばらつきは間より長くならない（刻みにも合わせる）', () => {
-    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 70, defaultSpreadSec: 80 })).toMatchObject({ intervalSec: 30, spreadSec: 30 });
-    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 1.3, defaultSpreadSec: 2 })).toMatchObject({ intervalSec: 1.5, spreadSec: 1.5 });
-    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 0, defaultSpreadSec: 3 })).toMatchObject({ intervalSec: 0, spreadSec: 0 });
+    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 70, defaultSpreadSec: 80, defaultSoundId: 'tail' })).toMatchObject({ intervalSec: 30, spreadSec: 30 });
+    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 1.3, defaultSpreadSec: 2, defaultSoundId: 'tail' })).toMatchObject({ intervalSec: 1.5, spreadSec: 1.5 });
+    expect(defaultPreySetup({ id: 'x', defaultIntervalSec: 0, defaultSpreadSec: 3, defaultSoundId: 'tail' })).toMatchObject({ intervalSec: 0, spreadSec: 0 });
   });
 
   it('U3-BR9.1: 呼ぶたびに新しい値を返す（前の呼び出しの結果を書きかえても、次の呼び出しは変わらない）', () => {
@@ -59,7 +61,7 @@ describe('U3 初めの値（BR1.1・BR1.2・BR9.1。FR6.1）', () => {
   });
 
   it('U3-BR1.1: 本物の PreyCatalog（今の 7 種類）でも、「✓」・1 匹・ばらつきは間以下・刻みに合った初めの値になる', () => {
-    const real = PREY_KINDS.map((k) => ({ id: k.id, defaultIntervalSec: k.defaultIntervalSec, defaultSpreadSec: k.defaultSpreadSec }));
+    const real = PREY_KINDS.map((k) => ({ id: k.id, defaultIntervalSec: k.defaultIntervalSec, defaultSpreadSec: k.defaultSpreadSec, defaultSoundId: k.defaultSoundId }));
     const d = defaults(real);
     expect(d.preySetups.map((s) => s.kindId)).toEqual(PREY_KINDS.map((k) => k.id));
     for (const s of d.preySetups) {
@@ -111,7 +113,7 @@ describe('V4 初めの値：順番・カメラ・回数・印（BR4.9・BR6.1・
   });
 
   it('V4-BR4.9: 本物の PreyCatalog（今の 7 種類）でも、初めの順番は 7 段・決まりの範囲に収まる', () => {
-    const real = PREY_KINDS.map((k) => ({ id: k.id, defaultIntervalSec: k.defaultIntervalSec, defaultSpreadSec: k.defaultSpreadSec }));
+    const real = PREY_KINDS.map((k) => ({ id: k.id, defaultIntervalSec: k.defaultIntervalSec, defaultSpreadSec: k.defaultSpreadSec, defaultSoundId: k.defaultSoundId }));
     const d = defaults(real);
     expect(d.preyOrder.map((s) => s.kindId)).toEqual(PREY_KINDS.map((k) => k.id));
     for (const s of d.preyOrder) expect([s.count, s.displaySeconds]).toEqual([1, 30]);

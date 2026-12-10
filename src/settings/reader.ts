@@ -2,8 +2,8 @@
  * 読み手（LC3。SD9・BR9.1〜BR9.7・BR5.3）。保存の文字から SettingsReadResult を作る。純粋（保存・ログに触れない）。
  * 項目の表（FieldSpec）だけを通る：決まった名前を 1 つずつ読み、`...raw`・`Object.assign` で保存の中身を写さない。
  * 保存の見出しの `__proto__`・`constructor` は、自分のキー（hasOwnProperty）として確かめた名前のときだけ読む。
- * 保存の形は `{ prey: { <種類の id>: {…6 つの値} }, play: {…5 つの値＋cameraOn}, order: [{kindId, count, displaySeconds}…], invitation: {playCount, legacyMark} }`
- * （名前では保存しない。BR8.1。`order`・`cameraOn`・`invitation` は U1 で足した。ない保存＝0.3.1 までの保存も読める。BR4.1・BR4.5）。
+ * 保存の形は `{ prey: { <種類の id>: {…6 つの値＋soundId} }, play: {…5 つの値＋cameraOn}, order: [{kindId, count, displaySeconds}…], invitation: {playCount, legacyMark} }`
+ * （名前では保存しない。BR8.1。`order`・`cameraOn`・`invitation` は U1 で、`soundId`（種類ごとの音の選び）は 0.4.0 U10 で足した。ない保存＝0.3.1 までの保存も読める。BR4.1・BR4.5）。
  */
 import {
   ABSENT_END_OPTIONS,
@@ -27,6 +27,7 @@ import { defaultPlayPreferences, defaultPreySetup, defaults } from './defaults';
 import { readInvitation, toStoredInvitation } from './invitation';
 import { orderFromSetups, readOrder } from './order';
 import { isFiniteNumber, nearestOption, snapToStep } from './snap';
+import { isSoundChoice } from './soundIds';
 import type { Catalog, DeviceSettings, PlayPreferences, PreySetup, SettingsReadResult } from './types';
 
 export type ReadOutcome = {
@@ -127,7 +128,19 @@ export function readPlayPreferences(raw: Record<string, unknown> | undefined, re
   };
 }
 
-/** 獲物 1 種類の 6 つの値の項目の表 */
+/**
+ * 音の選び（0.4.0 U10。BR3.2）：一覧の id か `none` ならそのまま。それ以外（一覧にない id・文字列でない値・空の文字列・null）は、
+ * その種類の初めの音にして「直した」に数える（画面の知らせが出る。FD-Q9）
+ */
+function soundField(fallback: string): Reader<string> {
+  return (raw, name, repaired) => {
+    if (isSoundChoice(raw)) return raw;
+    repaired.push(name);
+    return fallback;
+  };
+}
+
+/** 獲物 1 種類の値の項目の表（6 つの値と、0.4.0 U10 の音の選び） */
 function readPreySetup(kind: Catalog[number], raw: Record<string, unknown> | undefined, repaired: string[]): PreySetup {
   const d = defaultPreySetup(kind);
   const id = kind.id;
@@ -149,7 +162,10 @@ function readPreySetup(kind: Catalog[number], raw: Record<string, unknown> | und
   }
   const sizeScale = snappedField(d.sizeScale, SCALE_MIN, SCALE_MAX, SCALE_STEP)(ownValue(raw, 'sizeScale'), `${id}.sizeScale`, repaired);
   const speedScale = snappedField(d.speedScale, SCALE_MIN, SCALE_MAX, SCALE_STEP)(ownValue(raw, 'speedScale'), `${id}.speedScale`, repaired);
-  return { kindId: id, selected, count, intervalSec, spreadSec, sizeScale, speedScale };
+  // 音の選び：自分のキーがない（0.3.1 までの保存）ときは、知らせなしで初めの音（`cameraOn` と同じ読み方。BR3.2・FD-Q9）。
+  // 自分のキーがあって一覧にも `none` にもない・文字列でないときは、初めの音にして「直した」に数える
+  const soundId = raw !== undefined && hasOwn(raw, 'soundId') ? soundField(d.soundId)(raw.soundId, `${id}.soundId`, repaired) : d.soundId;
+  return { kindId: id, selected, count, intervalSec, spreadSec, sizeScale, speedScale, soundId };
 }
 
 /**
@@ -206,6 +222,7 @@ export function toStored(settings: DeviceSettings): Record<string, unknown> {
       spreadSec: s.spreadSec,
       sizeScale: s.sizeScale,
       speedScale: s.speedScale,
+      soundId: s.soundId,
     };
   }
   const p = settings.playPreferences;

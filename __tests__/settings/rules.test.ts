@@ -182,7 +182,7 @@ describe('U3 決まりの関数：押せるか・変える（LC1。BR2〜BR5・B
   it('U3-BR1.3: 数 5・間 20 秒・2 倍の種類を戻すと、5 つの値が初めの値になる（「✓」は変えない）', () => {
     const s = make([5, 5, 5, 5, 5, 5, 5], undefined, (i) => (i === 3 ? { intervalSec: 20, spreadSec: 20, sizeScale: 2, speedScale: 2, selected: false } : {}));
     const r = resetKind(s, 'mouse', TEST_CATALOG);
-    expect(r.preySetups[3]).toEqual({ kindId: 'mouse', selected: false, count: 1, intervalSec: 6, spreadSec: 2, sizeScale: 1, speedScale: 1 });
+    expect(r.preySetups[3]).toEqual({ kindId: 'mouse', selected: false, count: 1, intervalSec: 6, spreadSec: 2, sizeScale: 1, speedScale: 1, soundId: 'mouse-step' });
     expect(r.preySetups[0].count).toBe(5);
   });
 

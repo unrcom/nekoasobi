@@ -14,7 +14,8 @@ describe('U3 読み手（LC3。SD9・BR9.1〜BR9.7）', () => {
     expect(result.status).toBe('ok');
     expect(result.notice).toBe(false);
     expect(result.repairedParts).toEqual([]);
-    expect(result.settings.preySetups[3]).toEqual({ kindId: 'mouse', selected: true, count: 7, intervalSec: 10, spreadSec: 3, sizeScale: 1.5, speedScale: 0.8 });
+    // 0.4.0 U10：音の選び（soundId）が足された。storedText は 0.3.1 までの形（音の項目なし）なので、初めの音で、知らせなしに読める（BR3.2）
+    expect(result.settings.preySetups[3]).toEqual({ kindId: 'mouse', selected: true, count: 7, intervalSec: 10, spreadSec: 3, sizeScale: 1.5, speedScale: 0.8, soundId: 'mouse-step' });
     expect(result.settings.playPreferences).toMatchObject({ soundOn: false, background: 'light' });
   });
 
@@ -46,7 +47,7 @@ describe('U3 読み手（LC3。SD9・BR9.1〜BR9.7）', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(Object.prototype).not.toHaveProperty('polluted');
     expect(result.settings.preySetups.map((s) => s.kindId)).toEqual(TEST_CATALOG.map((k) => k.id));
-    expect(Object.keys(result.settings.preySetups[0]).sort()).toEqual(['count', 'intervalSec', 'kindId', 'selected', 'sizeScale', 'speedScale', 'spreadSec']);
+    expect(Object.keys(result.settings.preySetups[0]).sort()).toEqual(['count', 'intervalSec', 'kindId', 'selected', 'sizeScale', 'soundId', 'speedScale', 'spreadSec']);
     // U1（v0.4.0）：cameraOn が足されたので見込みに足した（BR8.2）。ほかの項目（保存の見出しの __proto__ など）は入らない
     expect(Object.keys(result.settings.playPreferences).sort()).toEqual(['absentEndSeconds', 'background', 'boredSeconds', 'cameraOn', 'playCapMinutes', 'soundOn']);
     expect(result.settings.preySetups[0].count).toBe(3);
@@ -226,7 +227,7 @@ describe('U3 書く前に整える（BR8.2。normalizeSettings・toStored）', (
     expect(Object.keys(stored.prey as object)).toEqual(TEST_CATALOG.map((k) => k.id));
     const text = JSON.stringify(stored);
     expect(text).not.toMatch(/userId|email|name/);
-    expect(Object.keys((stored.prey as Record<string, object>).string).sort()).toEqual(['count', 'intervalSec', 'selected', 'sizeScale', 'speedScale', 'spreadSec']);
+    expect(Object.keys((stored.prey as Record<string, object>).string).sort()).toEqual(['count', 'intervalSec', 'selected', 'sizeScale', 'soundId', 'speedScale', 'spreadSec']);
   });
 
   it('U3-T04: 書いて読み直すと、同じ設定（ok）。範囲いっぱいの値でも変わらない', () => {

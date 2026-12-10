@@ -11,6 +11,9 @@
  *     段は位置（0 から）で指す（BR1.3）。押せない理由は 5 つだけ：step_full・step_not_found・at_edge・unknown_kind・invalid_value。
  *     理由の決め方（私の案）：種類を渡す操作は、位置→種類の順に見る。足す操作は、種類→段の数の順に見る
  *   カメラ（setCameraOn。BR6.1・BR6.3）・回数を 1 足す（addPlayCount。上限 99,999 は at_max。BR5.3）・印を付ける（setLegacyMark。BR5.4）
+ * v0.4.0 U10 で、次を足した（BR3.3・BR3.4）：
+ *   音の選び（setSound）：種類が知らない → unknown_kind／値が一覧の id でも `none` でもない（文字列でない値を含む）→ unknown_sound。受けたら、その種類の soundId だけを変える。
+ *   resetKind は、音も、その種類の初めの音に戻す（ほかの種類は変えない）
  */
 import {
   ABSENT_END_OPTIONS,
@@ -32,6 +35,7 @@ import {
 import { defaultPreySetup } from './defaults';
 import { defaultPreyStep, snapStepSeconds } from './order';
 import { isFiniteNumber, snapToStep } from './snap';
+import { isSoundChoice } from './soundIds';
 import type { Catalog, Change, ChangeCheck, ChangeReason, DeviceSettings, PlayPreferences, PreyStep, PreySetup } from './types';
 
 const ALLOWED: ChangeCheck = Object.freeze({ allowed: true, reason: 'none' });
@@ -137,6 +141,11 @@ export function check(settings: DeviceSettings, change: Change): ChangeCheck {
       if (!isFiniteNumber(change.value)) return refuse('invalid_value');
       return setup.intervalSec <= 0 ? refuse('interval_zero') : ALLOWED;
     }
+    // 音の選び（0.4.0 U10。BR3.3）：種類 → 値の順に見る。値は、一覧の id か `none` だけ。選び直しは、いつでもできる
+    case 'setSound': {
+      if (!setupOf(settings, change.kindId)) return refuse('unknown_kind');
+      return isSoundChoice(change.value) ? ALLOWED : refuse('unknown_sound');
+    }
     case 'stepPlayCap': {
       if (change.delta !== 1 && change.delta !== -1) return refuse('invalid_value');
       const cap = settings.playPreferences.playCapMinutes;
@@ -210,6 +219,10 @@ export function apply(settings: DeviceSettings, change: Change): DeviceSettings 
       const setup = setupOf(settings, change.kindId) as PreySetup;
       return replaceSetup(settings, setup.kindId, { speedScale: snapToStep(change.value as number, SCALE_MIN, SCALE_MAX, SCALE_STEP) });
     }
+    case 'setSound': {
+      const setup = setupOf(settings, change.kindId) as PreySetup;
+      return replaceSetup(settings, setup.kindId, { soundId: change.value as string }); // その種類の音だけを変える。ほかの項目・ほかの種類は同じ（BR3.3）
+    }
     case 'stepPlayCap': {
       const cap = settings.playPreferences.playCapMinutes;
       if (cap === 'unlimited') return replacePlay(settings, { playCapMinutes: PLAY_CAP_MAX }); // 上限なしで「−」は 120 分（BR13.1）
@@ -223,7 +236,7 @@ export function apply(settings: DeviceSettings, change: Change): DeviceSettings 
   }
 }
 
-/** S8 の「初めの値に戻す」：数・間・ばらつき・大きさ・速さの 5 つだけ。「✓」は変えない（BR1.3） */
+/** S8 の「初めの値に戻す」：数・間・ばらつき・大きさ・速さと、音（0.4.0 U10。BR3.4。その種類の初めの音に戻す）。「✓」は変えない（BR1.3）。ほかの種類は変えない */
 export function resetKind(settings: DeviceSettings, kindId: string, catalog: Catalog): DeviceSettings {
   if (!setupOf(settings, kindId)) return settings;
   const kind = catalog.find((k) => k.id === kindId);
@@ -235,6 +248,7 @@ export function resetKind(settings: DeviceSettings, kindId: string, catalog: Cat
     spreadSec: fresh.spreadSec,
     sizeScale: fresh.sizeScale,
     speedScale: fresh.speedScale,
+    soundId: fresh.soundId,
   });
 }
 

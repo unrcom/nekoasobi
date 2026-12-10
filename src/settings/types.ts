@@ -1,6 +1,6 @@
 /**
  * U3 端末の設定：持つものの型（`entities.md` の yaml のとおり）。
- * 画面のないコード。種類の一覧（PreyCatalog）は、id・初めの間・初めのばらつきだけを読む（LC1）。
+ * 画面のないコード。種類の一覧（PreyCatalog）は、id・初めの間・初めのばらつき・初めの音の id（0.4.0 U10）だけを読む（LC1）。
  */
 import type { ABSENT_END_OPTIONS, BACKGROUND_OPTIONS, BORED_OPTIONS, LEGACY_MARKS } from './constants';
 
@@ -9,6 +9,8 @@ export type CatalogKind = {
   id: string;
   defaultIntervalSec: number;
   defaultSpreadSec: number;
+  /** 0.4.0 U10：その種類の、初めの音の id（BR2.2）。音のファイルは持たない。一覧の id（`soundIds.ts`）のどれか */
+  defaultSoundId: string;
 };
 export type Catalog = readonly CatalogKind[];
 
@@ -20,6 +22,8 @@ export type PreySetup = {
   spreadSec: number;
   sizeScale: number;
   speedScale: number;
+  /** 0.4.0 U10：その種類の主な音の選び（BR3.1）。一覧の id か、「音なし」（`none`）。0.3.1 までの保存には、この項目がない（初めの音として読む。BR3.2） */
+  soundId: string;
 };
 
 export type AbsentEndSeconds = (typeof ABSENT_END_OPTIONS)[number];
@@ -81,6 +85,12 @@ export type PlayStep = {
 /** 遊びを始める時の 1 回の値。保存しない（BR3.2） */
 export type PlaySequence = { steps: readonly PlayStep[] };
 
+/**
+ * 遊びを始める時の、種類ごとの音の選びの写し（0.4.0 U10。BR4.1。種類の id → 音の id か `none`）。保存しない。
+ * 遊びの間は、同じ物を鳴らす部品に渡す（変えない）。
+ */
+export type PlaySoundChoices = ReadonlyMap<string, string>;
+
 /** 遊びを始められるかの答え（BR1.6） */
 export type StartCheck = { canStart: boolean; reason: 'none' | 'order_empty' };
 
@@ -118,6 +128,8 @@ export type ChangeReason =
   | 'interval_zero'
   | 'invalid_value'
   | 'unknown_kind'
+  // 0.4.0 U10：音を変える操作（setSound）で、一覧にも「音なし」にもない値が来た（BR3.3）
+  | 'unknown_sound'
   // 順番の段の操作で足した理由（BR1.7）。回数の上限は今の at_max を使う
   | 'step_full'
   | 'step_not_found'
@@ -143,6 +155,8 @@ export type Change =
   | { type: 'setSpread'; kindId: string; value: number }
   | { type: 'setSize'; kindId: string; value: number }
   | { type: 'setSpeed'; kindId: string; value: number }
+  // 0.4.0 U10：種類の主な音を選ぶ（BR3.3）。値は一覧の id か `none`。ほかは受けない（理由 unknown_sound）
+  | { type: 'setSound'; kindId: string; value: unknown }
   | { type: 'stepPlayCap'; delta: 1 | -1 }
   | { type: 'setPlayChoice'; field: 'absentEndSeconds' | 'boredSeconds' | 'soundOn' | 'background'; value: unknown };
 

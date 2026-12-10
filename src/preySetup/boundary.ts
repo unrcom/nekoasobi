@@ -18,10 +18,11 @@ import type { Catalog, Change, DeviceSettings, PreySetup } from '../settings/typ
 import { PREY_KIND_IDS } from '../prey/kinds';
 
 /**
- * S8 の項目（保存を頼むときの名前の後ろ）。7 種類 × 5 項目 = 35 の組。
+ * S8 の項目（保存を頼むときの名前の後ろ）。7 種類 × 6 項目 = 42 の組。
  * 「同時に出る数」（`count`）は、U3 で S8 の行がなくなった（数は順番の段が持つ。BR2.2）ので、ここから外した。
+ * 'sound'（音の選び）は、0.4.0 U10 で足した（BR5.1）。保存の失敗の文（M22）が、「音」の行の下に出る。
  */
-export const PREY_ITEMS = ['interval', 'spread', 'size', 'speed', 'reset'] as const;
+export const PREY_ITEMS = ['interval', 'spread', 'size', 'speed', 'sound', 'reset'] as const;
 export type PreyItem = (typeof PREY_ITEMS)[number];
 
 /** U7 の `saveError(S8)` が返す、保存に失敗した項目の名前（`updateSettings` の `field` と同じ文字）。`string` に代入できる */

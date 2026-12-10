@@ -43,7 +43,7 @@ import { orientationProbeOn } from '../src/play/probeFlag';
 import { PauseWatcher } from '../src/play/PauseWatcher';
 import { PlayLookBridge } from '../src/play/PlayLookBridge';
 import { decideInvitation, shouldCountPlay } from '../src/play/cameraInvitation';
-import { toPlaySequence, type DeviceSettings } from '../src/settings';
+import { soundChoicesOf, toPlaySequence, type DeviceSettings } from '../src/settings';
 import type { LogEvent, LogFields, LogSink } from '../src/shell/logSink';
 import { usePlay, usePorts } from '../src/state/AppStateProvider';
 import { setLatestResult, settleResult, type SaveReply } from '../src/state/resultStore';
@@ -134,6 +134,8 @@ function capturePlayStart(settings: DeviceSettings) {
   const { playCapMinutes, absentEndSeconds, boredSeconds, soundOn, background } = settings.playPreferences;
   return {
     sequence: toPlaySequence(settings),
+    // 種類ごとの音の選びの写し（0.4.0 U10。BR4.1）。順番の写しと同じ時に 1 回だけ作り、遊びの間は変えない
+    soundChoices: soundChoicesOf(settings),
     useCamera: decideInvitation(settings).useCamera,
     countPlay: shouldCountPlay(settings),
     soundOn,
@@ -415,6 +417,7 @@ export default function PlayScreen() {
         background={start.config.background}
         soundOn={start.config.soundOn}
         sequence={start.config.sequence}
+        soundChoices={start.config.soundChoices}
         onStrokeEnd={handleStroke}
         onActiveCountChange={handleActiveCount}
         onHit={handleHit}

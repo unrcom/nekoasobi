@@ -8,6 +8,7 @@ import { createProbe } from '../../src/prey/behaviors/modifiers';
 import { noteOnce } from '../../src/prey/behaviors/notes';
 import { PREY_BASE_BEHAVIORS, PREY_BASE_RENDERERS, PREY_BEHAVIORS, PREY_COLORS, PREY_KINDS, PREY_RENDERERS } from '../../src/prey/kinds';
 import { definePreyKind } from '../../src/prey/kinds/define';
+import { defaultMainSound } from '../../src/prey/sounds';
 import type { Behavior, ModifiedState, MotionModifier, NoteSlots, PreyKind } from '../../src/prey/types';
 
 /** 試しの種類の動きが、操作のたびに記録する値（テストが書きかえる） */
@@ -101,7 +102,10 @@ export function installNotesProbe(id = 'notes-probe', shape: ProbeShape = 'plain
       baseMotion: base,
       baseRender: noop,
       stillPose: () => ({ notes: null }),
-      sounds: {},
+      // 0.4.0 U10：種類の定義は、主な音の枠（mainCue・defaultSoundId）を持つ決まり。試しの種類は、いちばん短い音を 1 つ持つだけ（鳴らす試験では使わない）
+      sounds: { move: defaultMainSound('bird-hop', 1000) },
+      mainCue: 'move',
+      defaultSoundId: 'bird-hop',
       size: { tablet: 1, phone: 1 },
       color: 0,
       defaultCount: 1,

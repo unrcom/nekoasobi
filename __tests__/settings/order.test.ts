@@ -48,7 +48,7 @@ describe('V4 初めの順番・初めの段（order.ts。BR4.9・BR1.8）', () =
   });
 
   it('V4-BR4.9: 一覧が 14 種類より多くても、初めの順番は 14 段まで（段の上限を超えない）', () => {
-    const many = Array.from({ length: 20 }, (_, i) => ({ id: `k${i}`, defaultIntervalSec: 3, defaultSpreadSec: 1 }));
+    const many = Array.from({ length: 20 }, (_, i) => ({ id: `k${i}`, defaultIntervalSec: 3, defaultSpreadSec: 1, defaultSoundId: 'tail' }));
     expect(defaultPreyOrder(many)).toHaveLength(14);
     expect(defaultPreyOrder(many)[13].kindId).toBe('k13');
   });

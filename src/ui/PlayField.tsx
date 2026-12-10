@@ -17,18 +17,18 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import type { Point, StrokeEnd } from '../domain/alphaGesture';
 import type { Background } from '../settings';
-import type { PlaySequence } from '../settings/types';
+import type { PlaySequence, PlaySoundChoices } from '../settings/types';
 import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
 import { drawWorld } from '../prey/engine/drawWorld';
 import { currentStepCount, stepFrame } from '../prey/engine/frame';
 import { createSequenceWorld, createWorld, pointWorld, setBoredMultiplier, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
-import type { Field, PreySpawnSpec, SoundCue, TouchResult, World } from '../prey/types';
+import type { Field, PreyKind, PreySpawnSpec, SoundCue, TouchResult, World } from '../prey/types';
 import { MEASURE_CONDITION, measureEntranceOf, measureLine } from '../prey/measureCondition';
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
-import { useToySounds } from './useToySounds';
+import { kindsOfPlay, useToySounds } from './useToySounds';
 
 type Props = {
   background: Background;
@@ -40,6 +40,11 @@ type Props = {
    * 古い入口（`preyItems`。種類ごとの出し方の並び）は、U4 が消した。渡されないときは、獲物のいない世界（落ちない）
    */
   sequence?: PlaySequence;
+  /**
+   * 0.4.0 U10：種類ごとの音の選びの写し（遊びを始めた時の写し。`soundChoicesOf`。BR4.1）。遊びを始めた時の値を、遊びの間、同じ物として鳴らす部品に渡す
+   * （あとで値が変わっても、鳴る音は変えない）。渡されないときは、どの種類も初めの音
+   */
+  soundChoices?: PlaySoundChoices;
   onStrokeEnd: (stroke: StrokeEnd) => void;
   onActiveCountChange?: (count: number) => void;
   /** ヒット（当たり範囲内への1タッチ）があったとき、当たった種類（複数可）を渡す（FR5.2・FR5.3）。 */
@@ -84,6 +89,7 @@ export const PlayField = React.memo(function PlayField({
   background,
   soundOn,
   sequence,
+  soundChoices,
   onStrokeEnd,
   onActiveCountChange,
   onHit,
@@ -94,7 +100,6 @@ export const PlayField = React.memo(function PlayField({
 }: Props) {
   const { width, height } = useWindowDimensions();
   const isTablet = Math.min(width, height) >= TABLET_MIN_SIDE;
-  const sounds = useToySounds(soundOn);
 
   const field = useSharedValue<Field>({ width, height });
   // 色の組は、世界の側（drawWorld）が背景の設定から選ぶ。地の色も drawWorld が塗る（BR7.6）
@@ -121,6 +126,19 @@ export const PlayField = React.memo(function PlayField({
   const sizeAtStart = useRef({ width, height, isTablet });
   const measureSpecsAtStart = useRef<PreySpawnSpec[] | null>(measure !== null ? measure.specs : null);
   const preyTotal = (measureSpecsAtStart.current ?? []).reduce((sum, item) => sum + item.count, 0);
+
+  // 音（0.4.0 U10。BR2.3・BR4.1）：声（再生器）を作る種類は、遊びの順番（測りの条件のときは、その条件）に入っている種類だけ。
+  // 種類の一覧と、音の選びの写しは、遊びを始めた時の値を 1 回だけ決め、遊びの間、同じ物を渡す（渡す物が変わるたびに、全部の再生器を作り直すため）。
+  // 測りの条件のときの音の選びは、保存した選びのまま（決めていない。私の案）
+  const soundChoicesAtStart = useRef(soundChoices);
+  const soundKindsAtStart = useRef<readonly PreyKind<unknown>[] | null>(null);
+  if (soundKindsAtStart.current === null) {
+    const kindIds =
+      sequenceAtStart.current !== null ? sequenceAtStart.current.steps.map((step) => step.kindId) : (measureSpecsAtStart.current ?? []).map((spec) => spec.kindId);
+    soundKindsAtStart.current = kindsOfPlay(kindIds);
+  }
+  const sounds = useToySounds(soundOn, soundKindsAtStart.current, soundChoicesAtStart.current);
+
   const worldMade = useRef(false);
   useEffect(() => {
     if (worldMade.current) return; // 1 回だけ（`world` の入れ物が作り直されても、世界は作り直さない）

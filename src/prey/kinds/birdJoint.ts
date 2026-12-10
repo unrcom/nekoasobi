@@ -7,6 +7,7 @@
 import type { BirdMotion } from '../behaviors/birdHop';
 import { birdJointBehavior, birdJointStillPose, type BirdJointState } from '../behaviors/birdJoint';
 import { drawBirdJoint } from '../render/birdJoint';
+import { defaultMainSound } from '../sounds';
 import { definePreyKind } from './define';
 
 /** 小鳥の動きの数（タブレットを基準にした画面の点・ミリ秒） */
@@ -41,11 +42,14 @@ export const birdJointKind = definePreyKind<BirdJointState>({
   baseRender: drawBirdJoint,
   stillPose: birdJointStillPose(behavior),
   sounds: {
-    // 跳ねるたびの小さな「チッ」（たくさんの小鳥が同時に跳ねても鳴りすぎないよう、間隔を空ける）
-    hop: { sources: [require('../../../assets/sounds/bird-hop.wav')], minGapMs: 90 },
-    // 逃げるときの羽ばたき「パタタッ」
+    // 跳ねるたびの小さな「チッ」（たくさんの小鳥が同時に跳ねても鳴りすぎないよう、間隔を空ける）。音のファイルは、用意した音の一覧（初めの音）から引く
+    hop: defaultMainSound('bird-hop', 90),
+    // 逃げるときの羽ばたき「パタタッ」。選べず、定義のまま（0.4.0 U10。BR2.4）
     flap: { sources: [require('../../../assets/sounds/bird-flap.wav')], minGapMs: 150 },
   },
+  // 0.4.0 U10：選べる音の枠は hop の 1 つ（flap は選べない）。初めの音は今と同じ「チッ」
+  mainCue: 'hop',
+  defaultSoundId: 'bird-hop',
   size: BIRD_SIZE,
   // 遊び画面の色の 2 番目（暗い背景でも明るい背景でも黄色）
   color: 1,

@@ -1,12 +1,14 @@
-import { act, fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { createAudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import React from 'react';
 
 import PlayScreen from '../../app/play';
 import * as preyWorld from '../../src/prey/engine/world';
-import { defaults, toPlaySequence } from '../../src/settings';
+import { defaults, soundChoicesOf, toPlaySequence } from '../../src/settings';
 import { clearLatestResult, getLatestResult } from '../../src/state/resultStore';
+import { PlayField } from '../../src/ui/PlayField';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
 import { TEST_CATALOG } from '../helpers/settingsHarness';
@@ -175,5 +177,67 @@ describe('S3 遊び画面', () => {
     // ループバック2：大きい数字は始めてから終わるまでの実時間（開始から 35 秒後に終えた）。
     // カメラの見分けは一度も来ていないので cameraUsed は false
     expect(result).toMatchObject({ recorded: true, record: { durationMs: 35_000, cameraUsed: false } });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// 0.4.0 U10：種類ごとの音の選びの写しが、遊び画面を通って、鳴らす部品に届く（BR4.1・BR2.3 の 5）。
+// 偽の再生器の「作った数」で見る（jest では、音のファイルはどれも同じ数になる）：ネズミの初めの音「テケテケ」はファイル 2 つ（声 5 つで 10 個）、
+// ほかの音（ボヨーン・ポワン・シュッ）はファイル 1 つ（声 5 つで 5 個）、「捕まえた」は 1 個、「音なし」は 0 個。本物の再生器・聞こえ方は見えない。
+// ---------------------------------------------------------------------------------------------------------------
+describe('U10 遊び画面と音の選び', () => {
+  const audio = createAudioPlayer as jest.Mock;
+  beforeEach(() => audio.mockClear());
+
+  /** 順番に [string, mouse] を入れ、ネズミの音だけ選んだ設定 */
+  const settingsWith = (mouseSound?: string) => {
+    const base = defaults(TEST_CATALOG);
+    return {
+      ...base,
+      preySetups: base.preySetups.map((s) => (s.kindId === 'mouse' && mouseSound !== undefined ? { ...s, soundId: mouseSound } : s)),
+      preyOrder: [
+        { kindId: 'string', count: 1, displaySeconds: 30 },
+        { kindId: 'mouse', count: 1, displaySeconds: 30 },
+      ],
+    };
+  };
+
+  it('BR2.3 の 5：遊びの順番に入っている種類（紐・ネズミ）の声だけを作る。紐 5 ＋ ネズミ 5 × 2 ＋「捕まえた」 1 ＝ 16 個（入っていない 5 種類の再生器は作らない）', async () => {
+    const harness = makeHarness();
+    harness.settings.setRead({ status: 'ok', settings: settingsWith() });
+    await renderWithApp(<PlayScreen />, harness);
+    expect(audio).toHaveBeenCalledTimes(5 + 10 + 1);
+  });
+
+  it('BR4.1：設定で選んだ音が、遊びを始める時の写しとして、鳴らす部品に届く（ネズミに「ポワン」＝ファイル 1 つを選ぶと、ネズミの声は 5 個）', async () => {
+    const harness = makeHarness();
+    harness.settings.setRead({ status: 'ok', settings: settingsWith('tail') });
+    await renderWithApp(<PlayScreen />, harness);
+    expect(audio).toHaveBeenCalledTimes(5 + 5 + 1);
+  });
+
+  it('BR1.4・BR4.1：「音なし」を選んだ種類は、主な音の再生器を作らない（紐 5 ＋「捕まえた」 1）', async () => {
+    const harness = makeHarness();
+    harness.settings.setRead({ status: 'ok', settings: settingsWith('none') });
+    await renderWithApp(<PlayScreen />, harness);
+    expect(audio).toHaveBeenCalledTimes(5 + 1);
+  });
+
+  it('BR4.1：遊びの間に、渡される選びの写し・順番の写しが替わっても、再生器は作り直さない（鳴る音は、遊びを始めた時のまま）。写しがない・段がないときは、「捕まえた」の 1 個だけ', async () => {
+    const base = defaults(TEST_CATALOG);
+    const sequence = toPlaySequence(settingsWith());
+    const first = soundChoicesOf(settingsWith('teaser'));
+    const view = await render(<PlayField background="light" soundOn sequence={sequence} soundChoices={first} onStrokeEnd={() => undefined} />);
+    const created = audio.mock.calls.length;
+    expect(created).toBe(5 + 5 + 1); // 紐 5 ＋ ネズミ（「ボヨーン」＝ファイル 1 つ）5 ＋「捕まえた」
+    await view.rerender(
+      <PlayField background="light" soundOn sequence={toPlaySequence({ ...base, preyOrder: [] })} soundChoices={soundChoicesOf(settingsWith('none'))} onStrokeEnd={() => undefined} />,
+    );
+    expect(audio.mock.calls.length).toBe(created);
+    await view.unmount();
+
+    audio.mockClear();
+    await render(<PlayField background="light" soundOn onStrokeEnd={() => undefined} />);
+    expect(audio).toHaveBeenCalledTimes(1);
   });
 });

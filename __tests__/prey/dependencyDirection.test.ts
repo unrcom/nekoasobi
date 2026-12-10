@@ -16,7 +16,8 @@ const EXCLUDED = ['FpsMeter.tsx'];
 
 /** src/prey からの相対パス（posix）を、層の番号にする。どの層でもなければ null。 */
 export function layerOf(file: string): number | null {
-  if (file === 'types.ts') return 0;
+  // sounds.ts は、用意した音の一覧（0.4.0 U10）。型だけを読み、種類の定義（kinds/）・鳴らす部品（ui/）が引く。型と同じ最下層に置く
+  if (file === 'types.ts' || file === 'sounds.ts') return 0;
   if (file.startsWith('behaviors/')) return 1;
   if (file.startsWith('render/')) return 2;
   if (file.startsWith('kinds/') || file === 'mix.ts') return 3;

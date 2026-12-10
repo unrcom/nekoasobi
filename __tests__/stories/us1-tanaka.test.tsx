@@ -1059,21 +1059,29 @@ describe('田中さん：獲物を多く出しても、音が抜けず、ネズ�
     calls.forEach((c) => expect(c[1]).toEqual({ keepAudioSessionActive: true }));
   });
 
+  // 0.4.0 U10 で書き直した：ボールの主な音の再生器（声）が 1 つから 5 つになり、呼び出しは、間隔が過ぎた声を順に選ぶ（BR2.3）。
+  // 前は、2 回目の呼び出しが同じ再生器に来たが、いまは別の声に来る。そこで、「戻している最中の同じ再生器への呼び出しは重ねない」を、
+  // 5 つの声を 1 回ずつ使い切って、6 回目が同じ（まだ戻している最中の）声に戻ってきたときに見る。見ること（待たずに鳴らさない・重ねない・戻し終えたら鳴る）は同じ
   test('AC1.3.4 頭に戻していない再生器は、戻し終えてから鳴らす（待たずに鳴らさない）。戻している最中の同じ再生器への呼び出しは重ねない', async () => {
     const { result } = await renderHook(() => useToySounds(true));
-    let finishSeek: () => void = () => undefined;
+    const finishers: (() => void)[] = [];
     soundPlayers().forEach((p) => {
       p.currentTime = 0.04; // 前に鳴らし終えた位置（頭に戻っていない）
-      p.seekTo.mockImplementation(() => new Promise<void>((resolve) => (finishSeek = resolve)));
+      p.seekTo.mockImplementation(() => new Promise<void>((resolve) => finishers.push(resolve)));
     });
     const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(T0_SOUND);
     result.current.play('ball', 'bounce');
     expect(totalPlays()).toBe(0); // まだ戻している最中：鳴らさない
-    nowSpy.mockReturnValue(T0_SOUND + 1_000);
-    result.current.play('ball', 'bounce'); // 戻している最中に、同じ再生器へ次の呼び出し：重ねない
-    expect(soundPlayers().reduce((n, p) => n + p.seekTo.mock.calls.length, 0)).toBe(1);
-    await act(async () => finishSeek());
-    expect(totalPlays()).toBe(1); // 戻し終えて、1 回だけ鳴った
+    for (let i = 1; i < 5; i += 1) {
+      nowSpy.mockReturnValue(T0_SOUND + i * 1_000); // 声ごとの間隔は過ぎている。次の声を使う（別の再生器）
+      result.current.play('ball', 'bounce');
+    }
+    expect(soundPlayers().reduce((n, p) => n + p.seekTo.mock.calls.length, 0)).toBe(5); // 5 つの声が、それぞれ 1 回ずつ戻している
+    nowSpy.mockReturnValue(T0_SOUND + 5_000);
+    result.current.play('ball', 'bounce'); // 6 回目：最初の声に戻る。まだ戻している最中：重ねない
+    expect(soundPlayers().reduce((n, p) => n + p.seekTo.mock.calls.length, 0)).toBe(5);
+    await act(async () => finishers.forEach((finish) => finish()));
+    expect(totalPlays()).toBe(5); // 戻し終えて、5 つの声が 1 回ずつ鳴った（6 回目は重ねなかった）
     nowSpy.mockRestore();
   });
 });

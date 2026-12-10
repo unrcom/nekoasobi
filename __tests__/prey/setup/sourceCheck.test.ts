@@ -31,11 +31,13 @@ const ALLOWED_PREFIXES = [
   'src/preySetup/',
   'src/prey/engine/',
   'src/prey/kinds',
+  'src/prey/sounds', // 0.4.0 U10：用意した音の一覧（名前を引く）。音のファイルは持つが、通信・保存の部品ではない
   'src/prey/types',
   'src/prey/FpsMeter',
   'src/settings',
   'src/state/AppStateProvider',
   'src/shell/screenTexts',
+  'src/ui/choices', // 0.4.0 U10：「音」の行の選択肢（Segmented。S9 と同じ部品）
   'src/ui/controls',
   'src/ui/hooks',
   'src/ui/layout',
@@ -45,6 +47,7 @@ const ALLOWED_PREFIXES = [
   'src/ui/announcer',
   'src/ui/PreyPreview',
   'src/ui/PreviewFpsMeter',
+  'src/ui/useSoundPreview', // 0.4.0 U10：S8 の試し鳴らし（音の部品 expo-audio は、この部品の中だけ。S8 の画面は読まない）
   'src/ui/ReasonButton',
   'src/ui/PreyStill',
   'src/ui/PreyKindPicker',

@@ -15,11 +15,14 @@ import { defaultPreyOrder } from './order';
 import { snapToStep } from './snap';
 import type { Catalog, CatalogKind, DeviceSettings, PlayPreferences, PreySetup } from './types';
 
-/** 1 つの種類の初めの値：「✓」・1 匹・PreyCatalog の間とばらつき・1 倍（範囲と刻みに収める） */
+/**
+ * 1 つの種類の初めの値：「✓」・1 匹・PreyCatalog の間とばらつき・1 倍（範囲と刻みに収める）・PreyCatalog の初めの音（0.4.0 U10。BR2.2）。
+ * 初めの音は、一覧にあるかを、ここでは確かめない（種類の定義を作るとき `defaultMainSound` が確かめる。試験も見張る）
+ */
 export function defaultPreySetup(kind: CatalogKind): PreySetup {
   const intervalSec = snapToStep(kind.defaultIntervalSec, INTERVAL_MIN, INTERVAL_MAX, SECONDS_STEP);
   const spreadSec = snapToStep(kind.defaultSpreadSec, 0, intervalSec, SECONDS_STEP);
-  return { kindId: kind.id, selected: true, count: 1, intervalSec, spreadSec, sizeScale: 1, speedScale: 1 };
+  return { kindId: kind.id, selected: true, count: 1, intervalSec, spreadSec, sizeScale: 1, speedScale: 1, soundId: kind.defaultSoundId };
 }
 
 /**

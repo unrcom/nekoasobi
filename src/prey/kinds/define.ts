@@ -7,6 +7,7 @@
  * U1 の 5 種類は modifiers が空なので、motion は baseMotion、render は baseRender と同じ物になる。
  */
 import { applyModifiers, isModifiedState } from '../behaviors/modifiers';
+import { soundEntryOf } from '../sounds';
 import type { BehaviorWithExtras, ModifierUse, MotionModifier, PreyKind, Render } from '../types';
 import { MODIFIERS } from './modifierRegistry';
 
@@ -63,8 +64,23 @@ export function validateModifierUses(kindId: string, uses: readonly ModifierUse[
   if (lines.length > 0) throw new Error(lines.join('\n'));
 }
 
+/**
+ * 選べる音の枠のまちがい（0.4.0 U10。BR2.1・BR2.2）を、種類の定義を作るときに確かめる：
+ * 主な音の名前（mainCue）が、sounds の自分の名前にあるか／初めの音の id（defaultSoundId）が、用意した音の一覧にあるか。
+ * まちがいは投げる（アプリを起こしたときに分かる。遊びの途中には起きない）。
+ */
+export function validateMainSound(input: Pick<PreyKind, 'id' | 'sounds' | 'mainCue' | 'defaultSoundId'>): void {
+  if (!Object.prototype.hasOwnProperty.call(input.sounds, input.mainCue)) {
+    throw new Error(`[prey] ${input.id}: mainCue "${input.mainCue}" is not one of the sounds`);
+  }
+  if (soundEntryOf(input.defaultSoundId) === undefined) {
+    throw new Error(`[prey] ${input.id}: defaultSoundId "${String(input.defaultSoundId)}" is not in the sound catalog`);
+  }
+}
+
 export function definePreyKind<S>(input: PreyKindInput<S>, registry: Readonly<Record<string, MotionModifier>> = MODIFIERS): PreyKind<S> {
   const modifiers = input.modifiers ?? [];
+  validateMainSound(input);
   validateModifierUses(input.id, modifiers, registry);
   const motion = applyModifiers(input.baseMotion as BehaviorWithExtras, modifiers, registry, input.id) as unknown as PreyKind<S>['motion'];
   const render = wrapRender(input.baseRender, modifiers, registry);

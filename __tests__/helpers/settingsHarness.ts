@@ -11,13 +11,13 @@ import type { Catalog, DeviceSettings } from '../../src/settings/types';
 import type { KeyValueStorage } from '../../src/settings/keyValueStorage';
 
 export const TEST_CATALOG: Catalog = [
-  { id: 'string', defaultIntervalSec: 3, defaultSpreadSec: 1 },
-  { id: 'tail', defaultIntervalSec: 4, defaultSpreadSec: 1 },
-  { id: 'teaser', defaultIntervalSec: 2, defaultSpreadSec: 0.5 },
-  { id: 'mouse', defaultIntervalSec: 6, defaultSpreadSec: 2 },
-  { id: 'bird', defaultIntervalSec: 5, defaultSpreadSec: 1.5 },
-  { id: 'ball', defaultIntervalSec: 3, defaultSpreadSec: 1 },
-  { id: 'kedama', defaultIntervalSec: 4, defaultSpreadSec: 1 },
+  { id: 'string', defaultIntervalSec: 3, defaultSpreadSec: 1, defaultSoundId: 'string' },
+  { id: 'tail', defaultIntervalSec: 4, defaultSpreadSec: 1, defaultSoundId: 'tail' },
+  { id: 'teaser', defaultIntervalSec: 2, defaultSpreadSec: 0.5, defaultSoundId: 'teaser' },
+  { id: 'mouse', defaultIntervalSec: 6, defaultSpreadSec: 2, defaultSoundId: 'mouse-step' },
+  { id: 'bird', defaultIntervalSec: 5, defaultSpreadSec: 1.5, defaultSoundId: 'bird-hop' },
+  { id: 'ball', defaultIntervalSec: 3, defaultSpreadSec: 1, defaultSoundId: 'ball-bounce' },
+  { id: 'kedama', defaultIntervalSec: 4, defaultSpreadSec: 1, defaultSoundId: 'kedama' },
 ];
 
 /** id だけを変えた一覧（名前を変えても通ることの確かめ用）。並びと初めの間・ばらつきは同じ */

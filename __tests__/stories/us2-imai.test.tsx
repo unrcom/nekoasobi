@@ -273,7 +273,7 @@ describe('今井さん：設定を保存していない端末の背景は「白�
   });
 
   test('AC2.7.2 0.3.0 までに保存した設定は、そのまま読める（読み直しで変わるのは、30 秒を超えた「間」だけ）。壊れたことの知らせも出ない', async () => {
-    const catalog = PREY_KINDS.map((k) => ({ id: k.id, defaultIntervalSec: k.defaultIntervalSec, defaultSpreadSec: k.defaultSpreadSec }));
+    const catalog = PREY_KINDS.map((k) => ({ id: k.id, defaultIntervalSec: k.defaultIntervalSec, defaultSpreadSec: k.defaultSpreadSec, defaultSoundId: k.defaultSoundId }));
     const prey: Record<string, Record<string, unknown>> = {};
     catalog.forEach((k, i) => {
       prey[k.id] = { selected: i % 2 === 0, count: i + 1, intervalSec: 4 + i, spreadSec: 1 + i / 2, sizeScale: 1.2, speedScale: 0.9 };
@@ -288,7 +288,9 @@ describe('今井さん：設定を保存していない端末の背景は「白�
     expect(result.settings.playPreferences).toEqual({ ...play, cameraOn: false });
     for (const s of result.settings.preySetups) {
       const stored = prey[s.kindId];
-      expect(s).toEqual({ kindId: s.kindId, ...stored });
+      // 0.4.0 U10：音の選び（soundId）が足された。0.3.0 までの保存には音の項目がないので、その種類の初めの音で、知らせなしに読める（上の notice＝false）
+      const kind = catalog.find((k) => k.id === s.kindId);
+      expect(s).toEqual({ kindId: s.kindId, ...stored, soundId: kind?.defaultSoundId });
     }
   });
 

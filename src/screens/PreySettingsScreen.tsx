@@ -4,6 +4,8 @@
  * 押せるか・範囲・初めの値は、U3 の決まりの関数。画面では計算しない。保存は `updateSettings(次の設定, 'S8', '<種類>.<項目>')` だけ。
  * スライダーは、動かしている間は値と見本だけを変え（下書き）、指を離したとき（`onChange`）に保存を頼む。「−」「＋」は 1 段ごとに頼む。
  * 色と形・動きを変える部品は置かない（FR5.7）。M22 は、`saveError(S8)` が返した項目が今の獲物のときだけ、その項目の下に出す。
+ * 0.4.0 U10：スライダーの下に「音」の行（用意した音 8 つと「音なし」を、1 つずつ押せる形で並べる。`Segmented`）を足した。選ぶと、`setSound` で保存を頼み、
+ * 1 回鳴らす（`useSoundPreview`。全体の音がオフ・「音なし」では鳴らさない）。「初めの値に戻す」は、音も初めの音に戻す（U3 の `resetKind`）。
  */
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -28,18 +30,20 @@ import { isRowInView } from '../preySetup/isRowInView';
 import { usePreviewEnv } from '../preySetup/previewEnv';
 import { intervalValueText, reappearText, scaleValueText, spreadValueText } from '../preySetup/rowText';
 import { createSetupLog, type SetupLog } from '../preySetup/setupLog';
-import { SETUP_TEXT, spreadEnds } from '../preySetup/setupTexts';
-import { apply, check, resetKind } from '../settings';
+import { SETUP_TEXT, soundChosenText, soundOptionText, spreadEnds } from '../preySetup/setupTexts';
+import { apply, check, NO_SOUND, resetKind, SOUND_IDS } from '../settings';
 import type { Change } from '../settings/types';
 import { SCREEN_TEXT } from '../shell/screenTexts';
 import { usePlay, useScreen } from '../state/AppStateProvider';
 import { useAnnounceEach } from '../ui/announcer';
+import { Segmented } from '../ui/choices';
 import { BackHeader, Button, ErrorMessage, Heading, NoticeBanner, Screen } from '../ui/controls';
 import { useFocusOn, useScreenPresence } from '../ui/hooks';
 import { useLayout } from '../ui/layout';
 import { PreviewFpsMeter } from '../ui/PreviewFpsMeter';
 import { PreyPreview } from '../ui/PreyPreview';
 import { colors, fontSize, spacing } from '../ui/theme';
+import { useSoundPreview } from '../ui/useSoundPreview';
 import { ValueSlider } from '../ui/ValueSlider';
 
 export type PreySettingsScreenProps = {
@@ -49,6 +53,8 @@ export type PreySettingsScreenProps = {
 const LOADING_TEXT = '…';
 const PREVIEW_HEIGHT_PHONE = 160;
 const PREVIEW_HEIGHT_TABLET = 200;
+/** 「音」の行で選べるもの：用意した音の全部と、いちばん最後に「音なし」（BR1.3・BR1.4。並びの順が、画面に出る順） */
+const SOUND_OPTIONS: readonly string[] = [...SOUND_IDS, NO_SOUND];
 
 /** 外側：種類を確かめる。知らない種類のときは、世界も設定の操作も作らず、S7 に置きかえる */
 export function PreySettingsScreen({ focusHandleOf }: PreySettingsScreenProps) {
@@ -74,6 +80,8 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
   const debugOn = debugFlags.cameraDebugOn === true;
   const runningCount = useSharedValue(0);
   const sayEach = useAnnounceEach();
+  // 音の試し鳴らし（0.4.0 U10。BR5.2）：全体の音がオフのときは鳴らさない。再生器は、S8 が開いている間だけ
+  const previewSound = useSoundPreview(settings.playPreferences.soundOn);
   useScreenPresence('S8');
   const env = usePreviewEnv(log, 'S8');
   const layout = useLayout();
@@ -137,6 +145,13 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
   };
 
   const spreadBlocked = check(settings, { type: 'setSpread', kindId, value: 0 }).reason === 'interval_zero';
+
+  // 音を選ぶ：保存を頼み（U3 の決まり。一覧にない値は通らない）、通ったら 1 回鳴らして、選んだ名前を読み上げる（BR5.2・BR5.3）
+  const chooseSound = (soundId: string) => {
+    if (!request({ type: 'setSound', kindId, value: soundId }, 'sound')) return;
+    previewSound(soundId);
+    sayEach(soundChosenText(soundId));
+  };
 
   const reset = () => {
     setSizeDraft(clearedDraft());
@@ -257,6 +272,17 @@ function PreySettingsBody({ kindId, log, focusHandleOf }: { kindId: string; log:
           testID="prey-settings-speed"
         />
         {m22('speed')}
+
+        <Segmented
+          label={SETUP_TEXT.soundLabel}
+          options={SOUND_OPTIONS}
+          value={setup.soundId}
+          optionLabel={soundOptionText}
+          onSelect={chooseSound}
+          disabled={loading}
+          testIDPrefix="prey-settings-sound"
+        />
+        {m22('sound')}
 
         <Button label={SETUP_TEXT.resetButton} variant="secondary" onPress={reset} disabled={loading} testID="prey-settings-reset" />
         {m22('reset')}

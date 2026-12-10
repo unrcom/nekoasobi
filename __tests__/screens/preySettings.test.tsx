@@ -3,16 +3,23 @@
  * 本物の provider・controller（偽物の U6・U3・通信）。U3 の決まりの関数・U7 の ValueSlider・Stepper は本物。見本は偽の PreyEngine（描かない）。
  */
 import { act, fireEvent, screen, within } from '@testing-library/react-native';
+import { createAudioPlayer } from 'expo-audio';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import { PREY_KINDS, PREY_KIND_IDS } from '../../src/prey/kinds';
+import { SOUND_CATALOG } from '../../src/prey/sounds';
 import { fieldKey, PREY_ITEMS, type PreyItem } from '../../src/preySetup/boundary';
 import { SETUP_TEXT } from '../../src/preySetup/setupTexts';
 import { PreySettingsScreen } from '../../src/screens/PreySettingsScreen';
-import { apply, resetKind } from '../../src/settings';
+import { apply, NO_SOUND, resetKind, SOUND_IDS } from '../../src/settings';
 import type { DeviceSettings } from '../../src/settings/types';
 import { SCREEN_TEXT } from '../../src/shell/screenTexts';
 import { usePlay, useScreen } from '../../src/state/AppStateProvider';
+import { MIN_TOUCH } from '../../src/ui/theme';
+import { PREVIEW_GAP_MS } from '../../src/ui/useSoundPreview';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
 import { resetFocus } from '../helpers/u9/fakeFocus';
 import { resetRig, rig } from '../helpers/u9/previewRig';
@@ -421,12 +428,13 @@ describe('戻る（4.4。FR11.4）', () => {
   });
 });
 
-describe('U9 UT-07: 本物の AppState（保存だけを失敗させる）で、7 種類 × 5 項目の全部の組', () => {
+describe('U9 UT-07: 本物の AppState（保存だけを失敗させる）で、7 種類 × 6 項目の全部の組', () => {
   const actionOf: Record<PreyItem, () => Promise<void>> = {
     interval: () => step('prey-settings-interval', 'increment'),
     spread: () => step('prey-settings-spread', 'increment'),
     size: () => step('prey-settings-size', 'increment'),
     speed: () => step('prey-settings-speed', 'increment'),
+    sound: () => press(t('prey-settings-sound-tail')), // 0.4.0 U10：音の行の 1 つを押す
     reset: () => press(t('prey-settings-reset')),
   };
 
@@ -447,5 +455,222 @@ describe('U9 UT-07: 本物の AppState（保存だけを失敗させる）で、
       }
     }
     expect(passed).toBe(product);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// 0.4.0 U10：「音」の行（BR5.1〜BR5.5・BR1.3・BR1.4・BR3.3・BR3.4）と、試し鳴らし（`useSoundPreview`。BR5.2）。
+// 偽の再生器の呼びを数える。本物の再生器・実機の聞こえ方・止め方（pause の使い方）・音の仕組みの設定は、自動テストでは見えない（実機で確かめる）。
+// ---------------------------------------------------------------------------------------------------------------
+type FakePlayer = { play: jest.Mock; pause: jest.Mock; seekTo: jest.Mock; remove: jest.Mock; currentTime: number };
+const audio = createAudioPlayer as jest.Mock;
+const fakePlayer = () => ({
+  play: jest.fn(),
+  pause: jest.fn(),
+  seekTo: jest.fn(() => Promise.resolve()),
+  remove: jest.fn(),
+  addListener: jest.fn(() => ({ remove: jest.fn() })),
+  currentTime: 0,
+  volume: 1,
+});
+/** S8 が作った試し鳴らしの再生器（一覧の並びで、音のファイルごとに 1 つ） */
+const previewPlayers = () => audio.mock.results.filter((r) => r.type === 'return').map((r) => r.value as FakePlayer);
+/** 一覧の音 `soundId` の、最初のファイルの再生器 */
+function previewPlayerOf(soundId: string): FakePlayer {
+  let index = 0;
+  for (const entry of SOUND_CATALOG) {
+    if (entry.id === soundId) return previewPlayers()[index];
+    index += entry.sources.length;
+  }
+  throw new Error(`no such sound ${soundId}`);
+}
+const totalPlays = () => previewPlayers().reduce((n, p) => n + p.play.mock.calls.length, 0);
+const soundSettings = (soundId: string, soundOn = true): DeviceSettings => {
+  const s = noneSelected({ mouse: { ...MOUSE, soundId } });
+  return { ...s, playPreferences: { ...s.playPreferences, soundOn } };
+};
+
+describe('U10 S8 の「音」の行（BR5.1〜BR5.5）', () => {
+  beforeEach(() => {
+    audio.mockClear();
+    audio.mockImplementation(fakePlayer);
+  });
+
+  it('BR5.1・BR1.3・BR1.4: 「音」の行に、用意した音の 8 つ（一覧の名前）と「音なし」が、この順で並ぶ。いま選んでいる音（初めの音）だけが選ばれた形', async () => {
+    await mount();
+    expect(t('prey-settings-sound-group').props.accessibilityLabel).toBe(SETUP_TEXT.soundLabel);
+    const ids = [...SOUND_IDS, NO_SOUND];
+    expect(ids).toHaveLength(9);
+    const names = SOUND_CATALOG.map((e) => e.name);
+    expect(names).toEqual(['テケテケ', 'チッ', 'パタタッ', 'シュッ', 'ポワン', 'ボヨーン', 'ぼよーん', 'ふわっ']);
+    ids.forEach((id, i) => {
+      const label = id === NO_SOUND ? SETUP_TEXT.soundNone : names[i];
+      expect(t(`prey-settings-sound-${id}`).props.accessibilityLabel).toBe(`${SETUP_TEXT.soundLabel} ${label}`);
+      expect(t(`prey-settings-sound-${id}`).props.accessibilityState).toMatchObject({ checked: id === 'mouse-step', disabled: false });
+      expect(t(`prey-settings-sound-${id}`).props.accessibilityRole).toBe('radio');
+    });
+  });
+
+  it('BR5.1: 種類ごとに、その種類の初めの音が選ばれた形で出る（ボールは新しい「ぼよーん」）', async () => {
+    setParams({ kind: 'ball' });
+    await mount(noneSelected({ ball: { selected: true } }), { kind: 'ball' });
+    expect(t('prey-settings-sound-ball-bounce').props.accessibilityState).toMatchObject({ checked: true });
+    expect(t('prey-settings-sound-mouse-step').props.accessibilityState).toMatchObject({ checked: false });
+  });
+
+  it('BR5.1・BR3.3: 音を押すと、その種類の音の選びだけが保存を頼まれる（setSound）。間・大きさなど、ほかの値は変わらない。選んだ形に変わる', async () => {
+    const { r } = await mount();
+    await press(t('prey-settings-sound-tail'));
+    expect(r.settings.saved).toHaveLength(1);
+    expect(savedMouse(r)).toEqual({ kindId: 'mouse', ...MOUSE, soundId: 'tail' });
+    expect(t('prey-settings-sound-tail').props.accessibilityState).toMatchObject({ checked: true });
+    expect(t('prey-settings-sound-mouse-step').props.accessibilityState).toMatchObject({ checked: false });
+  });
+
+  it('BR5.2: 音を選ぶと、その音を 1 回鳴らす（選んだ音の再生器だけ。ほかは鳴らさない）', async () => {
+    await mount();
+    expect(previewPlayers()).toHaveLength(SOUND_CATALOG.reduce((n, e) => n + e.sources.length, 0)); // S8 が開いている間の再生器：一覧のファイルごと
+    await press(t('prey-settings-sound-teaser'));
+    expect(previewPlayerOf('teaser').play).toHaveBeenCalledTimes(1);
+    expect(totalPlays()).toBe(1);
+  });
+
+  it('BR5.2: 続けて選ぶと、前の音を止めて頭に戻してから、最後に選んだ音を鳴らす（重ねない）', async () => {
+    await mount();
+    await press(t('prey-settings-sound-tail'));
+    await press(t('prey-settings-sound-teaser'));
+    expect(previewPlayerOf('tail').pause).toHaveBeenCalledTimes(1);
+    expect(previewPlayerOf('tail').seekTo).toHaveBeenCalledWith(0);
+    expect(previewPlayerOf('teaser').play).toHaveBeenCalledTimes(1);
+    expect(previewPlayerOf('tail').play).toHaveBeenCalledTimes(1);
+  });
+
+  it('BR5.2: ファイルが 2 つの音（テケテケ）は、順に鳴らす（テ → ケ）', async () => {
+    jest.useFakeTimers();
+    try {
+      await mount();
+      await press(t('prey-settings-sound-teaser'));
+      await press(t('prey-settings-sound-mouse-step'));
+      const [te, ke] = [previewPlayers()[0], previewPlayers()[1]];
+      expect(te.play).toHaveBeenCalledTimes(1);
+      expect(ke.play).not.toHaveBeenCalled();
+      await act(async () => {
+        jest.advanceTimersByTime(PREVIEW_GAP_MS);
+      });
+      expect(ke.play).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('BR5.2: 全体の音がオフのときは、選びは保存するが、鳴らさない', async () => {
+    const { r } = await mount(soundSettings('mouse-step', false));
+    await press(t('prey-settings-sound-tail'));
+    expect(savedMouse(r).soundId).toBe('tail');
+    expect(totalPlays()).toBe(0);
+  });
+
+  it('BR5.2・BR1.4: 「音なし」を選ぶと、保存するが、鳴らさない。前に鳴らした音は止まる', async () => {
+    const { r } = await mount();
+    await press(t('prey-settings-sound-tail'));
+    await press(t('prey-settings-sound-none'));
+    expect(savedMouse(r).soundId).toBe(NO_SOUND);
+    expect(totalPlays()).toBe(1); // 鳴ったのは、最初の「ポワン」だけ
+    expect(previewPlayerOf('tail').pause).toHaveBeenCalledTimes(1);
+    expect(warns.some((w) => w.includes('no preview sound'))).toBe(false); // 「音なし」は、音がない（作りの誤り）のではなく、選び
+  });
+
+  it('BR5.2: 「テケテケ」を選んだ直後に別の音を選ぶと、順に鳴らす予定だった「ケ」は鳴らさない（前の予定を取り消す）', async () => {
+    jest.useFakeTimers();
+    try {
+      await mount();
+      await press(t('prey-settings-sound-mouse-step'));
+      await press(t('prey-settings-sound-teaser'));
+      await act(async () => {
+        jest.advanceTimersByTime(PREVIEW_GAP_MS * 3);
+      });
+      expect(previewPlayers()[1].play).not.toHaveBeenCalled(); // 「ケ」
+      expect(previewPlayerOf('teaser').play).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('BR5.3: 選ぶと、選んだ音の名前を読み上げる（「音なし」も）。選択肢は radio で、名前と選びの状態が読み上げに入る', async () => {
+    const { r } = await mount();
+    await press(t('prey-settings-sound-tail'));
+    expect(r.spoken).toContain('音は、ポワンにしました');
+    await press(t('prey-settings-sound-none'));
+    expect(r.spoken).toContain('音は、音なしにしました');
+    expect(t('prey-settings-sound-none').props.accessibilityState).toMatchObject({ checked: true });
+  });
+
+  it('BR5.3: 押せる範囲は 44 pt 以上（行の中の選択肢すべて）', async () => {
+    await mount();
+    for (const id of [...SOUND_IDS, NO_SOUND]) {
+      const style = StyleSheet.flatten(t(`prey-settings-sound-${id}`).props.style);
+      expect(style.minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+      expect(style.minWidth).toBeGreaterThanOrEqual(MIN_TOUCH);
+    }
+  });
+
+  it('BR5.4・BR5.5: 音の名前は、一覧の 1 か所（SoundEntry.name）から引く。画面のファイルに、音の名前を直書きしない。行の名前・「音なし」は画面の文の表', async () => {
+    // コメントは除いて、コードだけを見る（説明の文には、「音なし」などの語が出てよい）
+    const source = readFileSync(join(__dirname, '../../src/screens/PreySettingsScreen.tsx'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+    for (const entry of SOUND_CATALOG) expect(source).not.toContain(entry.name);
+    expect(source).not.toContain('音なし');
+    expect(SETUP_TEXT.soundLabel).toBe('音');
+    expect(SETUP_TEXT.soundNone).toBe('音なし');
+  });
+
+  it('BR3.4: 「初めの値に戻す」で、音も、その種類の初めの音に戻る（ほかの種類の音は変えない）', async () => {
+    const s = noneSelected({ mouse: { ...MOUSE, soundId: NO_SOUND }, ball: { soundId: 'teaser' } });
+    const { r } = await mount(s);
+    await press(t('prey-settings-reset'));
+    expect(r.settings.saved).toHaveLength(1);
+    expect(savedMouse(r).soundId).toBe('mouse-step');
+    expect((r.settings.saved[0] as DeviceSettings).preySetups.find((p) => p.kindId === 'ball')?.soundId).toBe('teaser');
+    expect(r.spoken).toContain(SETUP_TEXT.M19);
+    expect(totalPlays()).toBe(0); // 戻したときは、鳴らさない
+  });
+
+  it('BR5.1: 保存に失敗すると、「音」の行の下に M22 が出る（ほかの行の下には出ない）', async () => {
+    const { r } = await mount();
+    r.settings.failNextSave();
+    await press(t('prey-settings-sound-tail'));
+    expect(probe.screen!.saveError.S8).toBe('mouse.sound');
+    expect(screen.queryAllByText(SCREEN_TEXT.M22)).toHaveLength(1);
+    expect(t('prey-settings-error-sound')).toBeTruthy();
+    expect(screen.queryByTestId('prey-settings-error-speed')).toBeNull();
+  });
+
+  it('BR5.1: 読み込み中は、音の選択肢を押せない（押しても保存を頼まない・鳴らさない）', async () => {
+    const { r } = await mount(mouseOnly(), { ready: false });
+    expect(t('prey-settings-sound-tail').props.accessibilityState).toMatchObject({ disabled: true });
+    await press(t('prey-settings-sound-tail'));
+    expect(r.settings.saved).toHaveLength(0);
+    expect(totalPlays()).toBe(0);
+  });
+
+  it('BR5.2: 再生器が作れなくても、選びは保存され、画面は止まらない（知らせて、鳴らさない）', async () => {
+    audio.mockImplementation(() => {
+      throw new Error('no audio device');
+    });
+    const { r } = await mount();
+    await press(t('prey-settings-sound-tail'));
+    expect(savedMouse(r).soundId).toBe('tail');
+    expect(warns.some((w) => w.includes('could not create player'))).toBe(true);
+    expect(totalPlays()).toBe(0);
+  });
+
+  it('BR5.2: S8 を閉じると、試し鳴らしの再生器をすべて外す（開いている間だけ作る）', async () => {
+    const { view } = await mount();
+    const created = previewPlayers();
+    expect(created.length).toBeGreaterThan(0);
+    created.forEach((p) => expect(p.remove).not.toHaveBeenCalled());
+    await view.unmount();
+    created.forEach((p) => expect(p.remove).toHaveBeenCalled());
   });
 });

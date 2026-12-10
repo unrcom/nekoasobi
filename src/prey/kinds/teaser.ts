@@ -3,6 +3,7 @@ import { teaserStillPose, type ToyAgentState } from '../behaviors/strand';
 import { teaserBehavior } from '../behaviors/teaser';
 import { MOTION } from '../behaviors/toyMotion';
 import { drawTeaser } from '../render/teaser';
+import { defaultMainSound } from '../sounds';
 import { definePreyKind } from './define';
 
 export const teaserKind = definePreyKind<ToyAgentState>({
@@ -12,10 +13,12 @@ export const teaserKind = definePreyKind<ToyAgentState>({
   baseRender: drawTeaser,
   stillPose: teaserStillPose,
   sounds: {
-    // 素早く飛び始めたとき・画面に出てきたとき（「ボヨーン」）
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    move: { sources: [require('../../../assets/sounds/teaser.wav')], minGapMs: 1000 },
+    // 素早く飛び始めたとき・画面に出てきたとき（「ボヨーン」）。音のファイルは、用意した音の一覧（初めの音）から引く
+    move: defaultMainSound('teaser', 1000),
   },
+  // 0.4.0 U10：選べる音の枠は move の 1 つ。初めの音は今と同じ「ボヨーン」
+  mainCue: 'move',
+  defaultSoundId: 'teaser',
   size: { tablet: 1, phone: MOTION.phoneToyScale },
   color: 2,
   // BR8.1：初めの数と、間 ± ばらつき（出てくるまでの幅 2.5〜6.5 秒）

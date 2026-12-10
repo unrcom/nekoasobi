@@ -15,6 +15,10 @@
  *   回数と印（DeviceSettings.cameraInvitation。端末に 1 つ）：check / apply の addPlayCount（上限 99,999 は at_max）・setLegacyMark（legacy か new だけ）。
  *     足す時・付ける時・見分け方・「この遊びでカメラを使うか」は U4 が決める（U1 は決めない）
  *   古い決まり（toggleSelected・stepCount・applyPreset・合計 totalOf・toPlayInput）は、U4 が消した（BR9.1）。
+ * v0.4.0 U10「獲物の音」で足した入り口：
+ *   音の選び（PreySetup.soundId。一覧の id か `none`。項目がない 0.3.1 までの保存は、初めの音として、知らせなしで読む）：check / apply の setSound（理由 unknown_sound）、
+ *     resetKind は音も初めの音に戻す。音の id の並び（SOUND_IDS）と「音なし」（NO_SOUND）は soundIds.ts（音のファイルを持たない定数）。音のファイルを持つ表は src/prey/sounds.ts
+ *   遊びを始める時の選びの写し：soundChoicesOf（toPlaySequence と同じ時に 1 回呼ぶ。保存しない）
  *   古い項目（PreySetup.selected・count）は、0.3.1 までの保存を新しい形に読み替える道（reader・legacy・orderFromSetups）のために残る。
  *   順番がある保存では、読んでも順番に使わない（BR7.5）
  *   読み手の中だけで使う関数（readOrder・orderFromSetups・readInvitation・toStoredInvitation）は、ここから出さない。
@@ -32,6 +36,8 @@ export type { LogPort, LogSink } from './logPort';
 export { createPaddedStore, padText } from './paddedStore';
 export type { PaddedStore } from './paddedStore';
 export { apply, check, resetKind } from './rules';
+export { isListedSoundId, isSoundChoice, NO_SOUND, SOUND_IDS, soundChoicesOf } from './soundIds';
+export type { SoundId } from './soundIds';
 export { decideStartupSettings, isSettingsHandoverComplete, NO_LEGACY_OUTCOME } from './startup';
 export { createSettingsStore } from './store';
 export type { CreateSettingsStoreOptions, SettingsStore } from './store';
