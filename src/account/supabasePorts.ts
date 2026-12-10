@@ -7,7 +7,7 @@
  *   呼ぶ側が、SessionGate の `runWithFresh`（セッションを見せる間）の中で行う（SD2 の守り 4）。サインインは、見せなくても通る（置き場の `setItem` は、いつも通る）
  * - U5 の操作：入口の関数（`/functions/v1/account-ops`）に、`POST { op, ...引数 }`。鍵は、`options.accessToken`（確かめ用）か、SessionGate の直近の `fresh` の鍵。
  *   **`check_linked` だけは、セッションなしで頼む**（S0 で戻すとき、まだログインがない。U5 の SD4）ので、公開の鍵で送る
- * - 記録の表：データ用クライアントの `from('records')`。`user_id` はサーバーの既定（`auth.uid()`）に任せ、送らない（許可の一覧の外の項目を送らない。NFR1.1）
+ * - 記録の表：データ用クライアントの `from('records')`。`user_id` は、記録の持ち主を行に入れて送る（U5・BR3.11。食い違えば、サーバーの決め `with check (auth.uid() = user_id)` が断る）。許可の一覧の外の項目は送らない（NFR1.1）
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PlayRecord } from '../domain/records';

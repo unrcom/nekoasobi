@@ -65,17 +65,35 @@ export type FakeTable = RecordTablePort & {
   server: PlayRecord[];
   pageFailAt?: number;
   pageCalls: Array<{ offset: number; limit: number }>;
+  /**
+   * サーバーのいまの決まり（`with check (auth.uid() = user_id)`）を真似る口（U5・BR3.11）：送る時のログインの持ち主を返す。
+   * 決めると、行の `user_id` が、これと違う（または行に `user_id` がない）ときは、`onInsert` を呼ばず、403・`42501` を返す。決めなければ、真似ない。
+   * `insertsRejected` は、断った行の数
+   */
+  authUid?: () => string | undefined | Promise<string | undefined>;
+  insertsRejected: number;
 };
+
+/** サーバーの決まりが断る返事（権限なし。403・`42501`。NFR6.16） */
+export const RLS_DENIED: TableReply = { type: 'result', status: 403, code: '42501' };
 
 export function createFakeTable(): FakeTable {
   const table: FakeTable = {
     inserts: [],
     server: [],
     pageCalls: [],
+    insertsRejected: 0,
     onInsert: () => OK,
     onUpdateMemo: () => ({ type: 'result', status: 200, rowCount: 1 }),
     async insert(row) {
       table.inserts.push(row);
+      if (table.authUid) {
+        const uid = await table.authUid();
+        if (row.user_id !== uid) {
+          table.insertsRejected += 1;
+          return RLS_DENIED; // 食い違いは、サーバーが断る（行は足されない）
+        }
+      }
       return table.onInsert(row, table.inserts.length);
     },
     async listPage(offset, limit) {
@@ -116,6 +134,8 @@ export function createHarness(
   const padded = createPaddedStore(storage, { log });
   const session = createFakeSession('userId' in options ? options.userId : USER_A);
   const table = createFakeTable();
+  // サーバーの今の決まりを真似る：送る時のログインの持ち主は、偽のセッションの持ち主（試験が `session.usable` を替えると、送りの途中のログインの入れ替わりを作れる）
+  table.authUid = () => (session.usable.type === 'fresh' ? session.usable.userId : undefined);
   const net = { online: true, isOnline: async () => net.online };
   const sync = createRecordSync({
     padded,

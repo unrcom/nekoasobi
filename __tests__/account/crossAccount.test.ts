@@ -82,6 +82,7 @@ describe('U5 通し：A でログアウト → B で入る → 一覧・数・�
     expect(h.records.status().count).toBe(2);
     const relisted = await h.records.listRecords();
     expect(relisted.ok && relisted.records.filter((r) => r.pendingOnDevice).map((r) => r.record.clientId).sort()).toEqual(A_IDS);
+    await h.records.flushOwned(); // 入ったあとの送り（裏で走っているもの）が終わるのを待つ（送れない形のまま）
     h.table.onInsert = () => SENT;
     const beforeRetry = sentIds(h).length;
     await h.records.retry();
@@ -162,6 +163,41 @@ describe('U5 通し：A でログアウト → B で入る → 一覧・数・�
     h.table.onInsert = () => SERVER_ERROR;
     await signInAsAfterB(h);
     expect(h.records.status().count).toBe(2); // A で入り直すと見える
+  });
+});
+
+describe('U5 通し：送りの途中でログインが替わる（R-01・BR3.11・NFR6.16）', () => {
+  it('ログアウトの前の A の送りが、サーバーに着く前に、B で入り直した：行の user_id は A なので、サーバーが断る（403・42501）。A の記録は B の記録として登録されず、端末に残る。B の数・一覧に出ない。A で入り直すと送られて消える', async () => {
+    const h = await deviceOfA();
+    let open!: () => void;
+    const hold = new Promise<void>((resolve) => (open = resolve));
+    const original = h.table.authUid;
+    h.table.authUid = async () => {
+      await hold; // サーバーに着く（ログインの持ち主を見る）のを止める
+      return original?.();
+    };
+    const before = h.table.inserts.length;
+    const logout = h.account.logout();
+    await waitFor(() => h.table.inserts.length === before + 1 && h.timer.scheduled.length === 1); // 送りは 1 件ずつ。最初の 1 件が、サーバーに着く手前で止まっている
+    h.timer.fireAll();
+    expect((await logout).status).toBe('succeeded');
+    await signInAs(h, USER_B); // ログインが B に替わる
+    open(); // 止めていた A の送りが、サーバーに着く：ログインはもう B
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await h.account.settled();
+    expect(h.table.insertsRejected).toBeGreaterThanOrEqual(1);
+    expect(h.table.inserts.every((r) => r.user_id === USER_A || r.user_id === USER_B)).toBe(true);
+    expect(h.table.inserts.slice(before).every((r) => r.user_id === USER_A)).toBe(true); // 登録を頼んだ行は、どれも A の持ち主（B ではない）
+    expect(owners(h)).toEqual({ r1: USER_A, r2: USER_A }); // 消えていない・持ち主も変わらない
+    expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_B });
+    expect(h.records.status().count).toBe(0);
+    const listed = await h.records.listRecords();
+    expect(listed.ok && listed.records).toEqual([]);
+    // A で入り直すと、送られて消える
+    h.table.authUid = original;
+    h.table.onInsert = () => SENT;
+    await signInAsAfterB(h);
+    await waitFor(() => h.records.pendingRecords().length === 0);
   });
 });
 

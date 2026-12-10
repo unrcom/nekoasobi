@@ -99,6 +99,79 @@ describe('U6 UT-41 先に端末に書いてから送る・送れたら消す', (
     expect(h.table.inserts).toHaveLength(0);
   });
 
+  it('U5-BR3.11・NFR6.16 (1): 送る行の user_id は、記録の ownerUserId と同じ。列の許可の一覧に入っている。持ち主のない記録の行には、user_id を入れない', () => {
+    const owned = toRecordRow({ ...record('c1'), ownerUserId: USER_B, failures: 0 });
+    expect(owned.user_id).toBe(USER_B);
+    expect(RECORD_COLUMNS as readonly string[]).toContain('user_id');
+    const unowned = toRecordRow({ ...record('c2'), failures: 0 });
+    expect('user_id' in unowned).toBe(false);
+  });
+
+  it('U5-NFR6.16 (4): ふだんの送りは通る：持ち主と送る時のログインが同じなら、サーバーの今の決まりを真似た偽の表も断らない。行の user_id が持ち主', async () => {
+    const h = createHarness();
+    expect((await h.sync.saveRecord(record('c1'))).outcome).toBe('sent');
+    expect(h.table.insertsRejected).toBe(0);
+    expect(h.table.inserts.map((r) => [r.client_id, r.user_id])).toEqual([['c1', USER_A]]);
+  });
+
+  describe('U5-BR3.11・NFR6.16: 送りの途中で、ログインが別のアカウントに替わった形（サーバーが 403・42501 で断る）', () => {
+    /** A の記録 c1 を端末に置き、そのあと、送る時のログインが B になった形（切り替えのサインインが、送りと重なった形） */
+    async function loginSwappedToB() {
+      const h = createHarness({ userId: USER_A });
+      h.net.online = false;
+      await h.sync.saveRecord(record('c1'));
+      h.net.online = true;
+      h.table.authUid = () => USER_B; // サーバーから見たログインの持ち主が、B に替わっている（RecordSync が見ている今の持ち主は、まだ A）
+      return h;
+    }
+
+    it('(2) 断られる：attempt は failed。記録は端末に残り、持ち主は A のまま。B の数・一覧に出ない。登録された行はない', async () => {
+      const h = await loginSwappedToB();
+      await h.sync.retry();
+      expect(h.table.insertsRejected).toBe(1);
+      expect(h.table.inserts[0]).toMatchObject({ client_id: 'c1', user_id: USER_A }); // 行の持ち主は A（B ではない）
+      expect(h.sync.pendingRecords().map((r) => [r.clientId, r.ownerUserId])).toEqual([['c1', USER_A]]);
+      expect(h.sync.pendingRecords()[0].failures).toBe(1); // 失敗の数え方は、いまのまま（retry の道で 1 つ。本人は決めていない `[assumption]`）
+      expect(h.sync.recordState('c1')).toBe('kept');
+      // 今の持ち主が B になったあと：数・一覧に出ない
+      h.sync.currentOwner({ userId: USER_B, accepting: true });
+      h.session.usable = { type: 'fresh', accessToken: 't', userId: USER_B };
+      expect(h.sync.status().count).toBe(0);
+      const listed = await h.sync.listRecords();
+      expect(listed.ok && listed.records).toEqual([]);
+    });
+
+    it('(2) saveRecord の道でも、断られた記録は消えない（kept）。discarded にも sent にもならない', async () => {
+      const h = createHarness({ userId: USER_A });
+      h.table.authUid = () => USER_B;
+      const out = await h.sync.saveRecord(record('c1'));
+      expect(out.outcome).toBe('kept');
+      expect(h.sync.pendingRecords().map((r) => r.ownerUserId)).toEqual([USER_A]);
+      expect(h.sync.recordState('c1')).toBe('kept');
+    });
+
+    it('(3) そのあと元のアカウント A で入り直す（ログインが A に戻る）と、送られて、端末から消える。同じ記録は 1 行だけ登録される', async () => {
+      const h = await loginSwappedToB();
+      await h.sync.retry();
+      expect(h.sync.pendingRecords()).toHaveLength(1); // 先に「ある」を見る
+      h.table.authUid = () => USER_A;
+      await h.sync.retry();
+      expect(h.sync.pendingRecords()).toHaveLength(0);
+      expect(h.table.inserts.filter((r) => r.client_id === 'c1')).toHaveLength(2); // 断られた 1 回と、通った 1 回
+      expect(h.table.insertsRejected).toBe(1);
+    });
+
+    it('断られても、「アカウントがない」にはならない（記録を捨てる道に入らない）。onAccountGone は呼ばれない', async () => {
+      const h = await loginSwappedToB();
+      const gone: unknown[] = [];
+      h.sync.onAccountGone((u) => gone.push(u));
+      await h.sync.retry();
+      await h.sync.retry();
+      expect(gone).toEqual([]);
+      expect(h.sync.pendingRecords()).toHaveLength(1);
+    });
+  });
+
   it('U6-BR3.4: 同じ clientId を 2 度保存しても 1 件（置きかえる）', async () => {
     const h = createHarness();
     h.net.online = false;

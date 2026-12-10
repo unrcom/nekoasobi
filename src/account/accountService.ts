@@ -1449,6 +1449,9 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
           const now = st();
           if (cleanup !== undefined || now.phase !== 'linked' || now.userId !== base.userId) return fail('switch', 'account_gone'); // 頼んだ時のアカウントでなくなった（NFR6.13）
           if (userId === base.userId) return succeed('switch', 'same_account'); // 何も替えない・持ち主も変えない（BR2.5）。得たセッションは、いまのアカウントの新しいセッション
+          // 画面に出すアドレスは、状態を書く前に空にする（R-03・NFR6.17）：`writeState` は、書き込みを頼んだ直後に必ず知らせる（`publish`）ので、書いたあとで空にすると、
+          // 新しい userId と元のアカウントのアドレスの組が 1 回出る。読み直し（`readLinks`）が通信で失敗しても、元のアカウントのアドレスは出ない
+          email = undefined;
           const committed = await commit(
             (cur) => ({ ...cur, phase: 'linked', userId, linkedProvider: provider, goneReason: undefined, retryAfter: undefined, lastServerContactAt: clock.now() }),
             { phase: 'linked', userId: base.userId },

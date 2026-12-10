@@ -109,7 +109,7 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
     expect(system.account.loginRestore()).toBe('decrypted'); // サインインのあと、端末が持てたかを、保存を読んで確かめている（暗号を解けた）
   });
 
-  it('U6-ASM-02: 記録を保存すると、データ用クライアントが、アクセスの鍵で記録の表に送る。許可した列だけで、user_id・画像・コマの項目を送らない', async () => {
+  it('U6-ASM-02: 記録を保存すると、データ用クライアントが、アクセスの鍵で記録の表に送る。許可した列だけ。user_id は記録の持ち主（U5・BR3.11）。画像・コマの項目は送らない', async () => {
     const { system, net } = build();
     await system.account.start();
     await system.account.settled();
@@ -119,8 +119,8 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
     expect(sent?.headers.authorization).toBe('Bearer ACCESS-user-anon-token');
     const body = JSON.parse(sent?.body ?? '{}');
     expect(body.client_id).toBe('c1');
-    expect(Object.keys(body)).not.toContain('user_id');
-    expect(Object.keys(body).every((k) => ['client_id', 'played_at', 'duration_ms', 'elapsed_ms', 'camera_used', 'cat_duration_ms', 'human_duration_ms', 'tap_count', 'hit_counts', 'capped_at_minutes'].includes(k))).toBe(true);
+    expect(body.user_id).toBe('user-anon'); // 行の持ち主 ＝ 記録の持ち主（送る時のログインの持ち主と同じ。食い違えば、サーバーが断る）
+    expect(Object.keys(body).every((k) => ['user_id', 'client_id', 'played_at', 'duration_ms', 'elapsed_ms', 'camera_used', 'cat_duration_ms', 'human_duration_ms', 'tap_count', 'hit_counts', 'capped_at_minutes'].includes(k))).toBe(true);
   });
 
   it('U6-ASM-03: S0 で戻す：check_linked は、セッションなしで（公開の鍵で）入口の関数に頼む。つながっていれば、ID のしるしでサインインし、つないだ相手とアドレスを Auth から読んで linked にする。Google は nonce を付けない', async () => {

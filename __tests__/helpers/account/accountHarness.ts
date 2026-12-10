@@ -151,6 +151,11 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
   const padded = createPaddedStore(storage, { log });
   const session = createSessionStorage({ padded, keyStore, cipher: sharedCipher, log });
   const table = createFakeTable();
+  // サーバーの今の決まりを真似る（U5・BR3.11）：送る時のログインの持ち主は、端末に保存したセッションの持ち主
+  table.authUid = async () => {
+    const read = await session.read();
+    return read.status === 'session' ? (JSON.parse(read.value) as { user: { id: string } }).user.id : undefined;
+  };
 
   let account!: AccountCore;
   const records = createRecordSync({

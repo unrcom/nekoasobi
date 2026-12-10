@@ -7,7 +7,7 @@ import { ACCOUNT_KEY, FLUSH_WAIT_LIMIT_MS } from '../../src/account/policy';
 import type { AccountOperation } from '../../src/account/types';
 import { SECRET_AUTH_CODE, SECRET_ID_TOKEN, USER_A, USER_B, createAccountHarness, reopen } from '../helpers/account/accountHarness';
 import type { AccountHarness } from '../helpers/account/accountHarness';
-import { ACCOUNT_GONE_ROW, SERVER_ERROR, callsOf, errReply, keepRecords, linkedAccount, okReply, openAccount, savedState } from '../helpers/account/linkedHarness';
+import { ACCOUNT_GONE_ROW, SENT, SERVER_ERROR, callsOf, errReply, keepRecords, linkedAccount, okReply, openAccount, savedState } from '../helpers/account/linkedHarness';
 import { record } from '../helpers/account/recordHarness';
 
 const waitFor = async (condition: () => boolean) => {
@@ -354,6 +354,82 @@ describe('U5 切り替え：送れるだけ送る（BR2.2・NFR6.2・NFR6.11）'
     expect(h.table.inserts.length).toBe(sentAtSwitch); // 残りの A の記録（a2）を、B のログインで送らない
     expect(ownersOf(h)).toEqual({ a1: USER_A, a2: USER_A });
     expect(h.lines.filter((l) => l.includes('invalid_transition'))).toHaveLength(0);
+  });
+});
+
+describe('U5 切り替え：送りの途中でログインが替わる（R-01・BR3.11・NFR6.16）', () => {
+  it('A の送りが、サーバーに着く前にログインが B に替わった：行の user_id は A なので、サーバーが 403・42501 で断る。B の記録として登録されない。A の記録は端末に残り、持ち主は A のまま。A に切り替え直すと、送られて消える', async () => {
+    const h = await linkedAccount();
+    await keepRecords(h, 'a1');
+    // 送りがサーバーに着く（ログインの持ち主を見る）のを、切り替えが済むまで止める
+    let open!: () => void;
+    const hold = new Promise<void>((resolve) => (open = resolve));
+    const original = h.table.authUid;
+    h.table.authUid = async () => {
+      await hold;
+      return original?.();
+    };
+    const before = h.table.inserts.length;
+    const result = h.account.switchAccount('google');
+    await waitFor(() => h.table.inserts.length === before + 1 && h.timer.scheduled.length === 1); // 送りが、サーバーに着く手前で止まっている
+    h.timer.fireAll(); // 10 秒たった：送りは終わらないまま、切り替えが進む（送りは取り消さない）
+    expect((await result).status).toBe('succeeded');
+    expect(await loginUser(h)).toBe(USER_B);
+    open(); // 止めていた A の送りが、サーバーに着く：ログインはもう B
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await h.account.settled();
+    expect(h.table.insertsRejected).toBe(1); // 断られた
+    expect(h.table.inserts[h.table.inserts.length - 1]).toMatchObject({ client_id: 'a1', user_id: USER_A }); // 行の持ち主は A
+    expect(ownersOf(h)).toEqual({ a1: USER_A }); // 消えていない・持ち主も変わらない
+    expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_B }); // B は残る（断りは「アカウントがない」ではない）
+    expect(h.records.status().count).toBe(0); // B の数に出ない
+    // A に切り替え直す：送られて消える
+    h.table.authUid = original;
+    h.table.onInsert = () => SENT;
+    h.auth.idTokenUserId = USER_A;
+    expect(h.records.pendingRecords()).toHaveLength(1); // 先に「ある」を見る
+    expect((await h.account.switchAccount('google')).status).toBe('succeeded');
+    await h.account.settled();
+    await waitFor(() => h.records.pendingRecords().length === 0);
+    expect(h.table.inserts.filter((r) => r.client_id === 'a1' && r.user_id === USER_A)).toHaveLength(3); // 最初の試し・断られた 1 回・通った 1 回
+    expect(h.table.insertsRejected).toBe(1);
+  });
+});
+
+describe('U5 切り替え：切り替えのあとのアドレス（R-03・BR2.8・NFR6.17）', () => {
+  /** 知らせの中で、状態を書く（userId が替わる）ものの linkedEmail を見る */
+  const emailsByUser = (h: AccountHarness) => h.views.map((v) => [v.userId, v.linkedEmail] as const);
+
+  it('切り替えたあと、アドレスの読み直しが通信で失敗しても、知らせの値（linkedEmail）に、元のアカウントのアドレスが一度も出ない（新しい userId の知らせも）。アドレスはなしのまま', async () => {
+    const h = await linkedAccount(); // A：a@example.com
+    h.auth.idTokenUserId = USER_B;
+    h.auth.linkedProvider = 'google';
+    h.auth.linkedEmail = 'b@example.com';
+    h.auth.linksResult = async () => ({ reply: { type: 'no_reply' } }); // 読み直しが失敗
+    h.views.length = 0;
+    expect((await h.account.switchAccount('google')).status).toBe('succeeded');
+    await h.account.settled();
+    const seenB = h.views.filter((v) => v.userId === USER_B);
+    expect(seenB.length).toBeGreaterThan(0); // 状態を書く知らせがある
+    for (const v of seenB) expect(v.linkedEmail).toBeUndefined(); // 元のアドレスと新しい userId の組が、1 回も出ない
+    expect(h.views.some((v) => v.linkedEmail === 'a@example.com' && v.userId !== USER_A)).toBe(false);
+    expect(h.account.state()).toMatchObject({ userId: USER_B });
+    expect(h.account.state().linkedEmail).toBeUndefined();
+  });
+
+  it('読み直しが成功すると、新しいアカウントのアドレスが出る。そこまで、元のアカウントのアドレスは出ない', async () => {
+    const h = await linkedAccount();
+    h.auth.idTokenUserId = USER_B;
+    h.auth.linkedProvider = 'google';
+    h.auth.linkedEmail = 'b@example.com';
+    h.views.length = 0;
+    expect((await h.account.switchAccount('google')).status).toBe('succeeded');
+    await h.account.settled();
+    for (const [user, email] of emailsByUser(h)) {
+      if (user === USER_B) expect(email === undefined || email === 'b@example.com').toBe(true);
+      expect(email === 'a@example.com' && user !== USER_A).toBe(false);
+    }
+    expect(h.account.state().linkedEmail).toBe('b@example.com');
   });
 });
 

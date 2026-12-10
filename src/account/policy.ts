@@ -38,8 +38,12 @@ export const RECREATE_AFTER_MS = 60 * 60 * 1000;
 /** 書く文字を、いつもこの長さ以上にそろえる（U3 の定数と同じ 1 つ。SD4） */
 export const PADDED_MIN_LENGTH = PAD_MIN_LENGTH;
 
-/** 記録の送り先の表の列の許可の一覧（SD11。映像・画像・コマを持たない。`camera_used` を含む） */
+/**
+ * 記録の送り先の表の列の許可の一覧（SD11。映像・画像・コマを持たない。`camera_used` を含む）。
+ * `user_id`（U5・BR3.11）：記録の持ち主を、行の持ち主として入れる。送る時のログインの持ち主と食い違えば、サーバーの今の決め（`with check (auth.uid() = user_id)`）が断る
+ */
 export const RECORD_COLUMNS = [
+  'user_id',
   'client_id',
   'played_at',
   'duration_ms',

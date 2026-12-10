@@ -122,6 +122,23 @@ describe('U5 見える記録の決め（BR3.2・NFR8.3。1 か所の関数）', 
   });
 });
 
+describe('U5 サーバーに断られた記録の持ち主（BR3.11・NFR6.16）', () => {
+  it('送る時のログインが別のアカウント B に替わっていて、サーバーが 403・42501 で断った A の記録は、端末に残り、持ち主は A のまま。B の見える記録・数・一覧に入らない', async () => {
+    const h = createHarness({ userId: USER_A });
+    h.net.online = false;
+    await h.sync.saveRecord(record('a1'));
+    h.net.online = true;
+    h.table.authUid = () => USER_B;
+    await h.sync.retry();
+    expect(h.table.insertsRejected).toBe(1);
+    const pending = h.sync.pendingRecords();
+    expect(pending.map((r) => [r.clientId, r.ownerUserId])).toEqual([['a1', USER_A]]);
+    expect(pending.some((r) => isVisibleRecord(r, USER_B))).toBe(false);
+    expect(summarizeVisible(pending, USER_B)).toEqual({ count: 0, hasFailed: false });
+    expect(pending.every((r) => isVisibleRecord(r, USER_A))).toBe(true); // A から見ると、まだ見える
+  });
+});
+
 describe('U5 「消す」「消えていた」の捨てる範囲（BR3.4・BR3.5・NFR4.6）', () => {
   it.each(['account_gone', 'device_deleted'] as const)(
     'U5-BR3.4/3.5: discardAll(%s, A) は、A の記録と持ち主なしの記録だけを捨てる。B の記録は残る（端末にも・メモリにも）。捨てたものは discarded',

@@ -47,6 +47,8 @@ export type SessionProvider = {
 
 /** 記録の表に送る 1 行（列の許可の一覧だけ。`policy.ts` の `RECORD_COLUMNS`。NFR1.1） */
 export type RecordRow = {
+  /** 記録の持ち主（`ownerUserId`。U5・BR3.11）。送るのは持ち主のある記録だけ（`attempt` が持ち主のない記録を止める）なので、いつも入る。持ち主のない記録の行は、入れない */
+  user_id?: string;
   client_id: string;
   played_at: string;
   duration_ms: number;
