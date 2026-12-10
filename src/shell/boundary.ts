@@ -14,8 +14,8 @@ export type BoundaryWarning = { place: string; field: string; value?: string };
 export type Read<T> = { value: T; warnings: BoundaryWarning[] };
 
 const PHASES: readonly AccountPhase[] = ['not_started', 'pending', 'anonymous', 'linked', 'gone'];
-const GONE_REASONS: readonly GoneReason[] = ['other_device', 'inactive', 'merged', 'session_lost'];
-const OPERATION_KINDS: readonly AccountOperationKind[] = ['start', 'link', 'restore_welcome', 'restore_merge', 'delete'];
+const GONE_REASONS: readonly GoneReason[] = ['other_device', 'inactive', 'merged', 'session_lost', 'logged_out'];
+const OPERATION_KINDS: readonly AccountOperationKind[] = ['start', 'link', 'restore_welcome', 'restore_merge', 'delete', 'logout', 'switch'];
 const OPERATION_STATUSES = ['running', 'succeeded', 'failed'] as const;
 const ERROR_KINDS: readonly AccountErrorKind[] = [
   'not_authenticated',
@@ -33,7 +33,7 @@ const ERROR_KINDS: readonly AccountErrorKind[] = [
   'cancelled',
   'busy',
 ];
-const NOTICES: readonly AccountNotice[] = ['none', 'linked_no_records', 'restored', 'unfinished_delete'];
+const NOTICES: readonly AccountNotice[] = ['none', 'linked_no_records', 'restored', 'unfinished_delete', 'same_account'];
 const PROVIDERS: readonly Provider[] = ['apple', 'google'];
 
 const MAX_VALUE_LENGTH = 40;

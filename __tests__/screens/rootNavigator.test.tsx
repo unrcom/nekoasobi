@@ -65,7 +65,8 @@ describe('route ごとに出る画面（振り分けは route だけで決まる
 });
 
 describe('UT-02: 外から開いた住所（loading・unreadable の間は、どの住所でも S0・S2 以降に着かない）', () => {
-  const urls = ['/', '/welcome', '/settings', '/records', '/guide', '/play', '/result', '/camera-probe'];
+  // U5：'/logout'（S9b）も、外から開いた住所として見る。開いただけで、ログアウトを始めない（BR1.5）
+  const urls = ['/', '/welcome', '/settings', '/logout', '/records', '/guide', '/play', '/result', '/camera-probe'];
 
   it.each(urls)('読めなかった画面の間、住所 %s を開いても、読めなかった画面。U6 の操作は 0 回', async (url) => {
     const rig = createRig();
@@ -73,7 +74,7 @@ describe('UT-02: 外から開いた住所（loading・unreadable の間は、ど
     await act(async () => rig.account.setView({ readStatus: 'unreadable', phase: 'anonymous' }));
     await waitFor(() => expect(screen.getByRole('header', { name: SCREEN_TEXT.M44 })).toBeTruthy());
     expect(screen.queryByText(/^screen:/)).toBeNull();
-    for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount']) expect(rig.account.counts[op]).toBeUndefined();
+    for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount', 'logout', 'switchAccount']) expect(rig.account.counts[op]).toBeUndefined();
   });
 
   it.each(urls)('読み込み中の間、住所 %s を開いても、読み込み中。道の画面は出ない', async (url) => {
@@ -107,7 +108,7 @@ describe('UT-02: 外から開いた住所（loading・unreadable の間は、ど
       await waitFor(() => expect({ url, found: screen.queryByText(`screen:${shows}`) !== null }).toMatchObject({ found: true }));
       const outside = (route === 'welcome' ? ROUTE_NAMES.home : ROUTE_NAMES.welcome) as readonly string[];
       for (const name of [...outside, 'camera-probe']) expect({ url, name, hit: screen.queryByText(`screen:${name}`) !== null }).toMatchObject({ hit: false });
-      for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount']) expect(rig.account.counts[op]).toBeUndefined();
+      for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount', 'logout', 'switchAccount']) expect(rig.account.counts[op]).toBeUndefined();
     }
   });
 
@@ -162,6 +163,37 @@ describe('route の変わり：遊び中・gone', () => {
     expect(screen.getByText('screen:index')).toBeTruthy(); // 遊びの間は、振り分けを変えない
     await act(async () => controls!.leavePlay());
     await waitFor(() => expect(screen.getByText('screen:welcome')).toBeTruthy());
+  });
+});
+
+describe('U5 UT-02: S9b（logout）の道（S0 を終えた人だけの組の中。BR4.2・NFR6.14）', () => {
+  it('S0 を終えたあと（linked）は、/logout が S9b の道の画面。ログアウトが済んで not_started になると、S9b は外れて S0 の道だけになる', async () => {
+    const rig = createRig();
+    await start(rig, '/logout');
+    await act(async () => rig.account.setView({ readStatus: 'ok', phase: 'linked', linkedProvider: 'google' }));
+    await waitFor(() => expect(screen.getByText('screen:logout')).toBeTruthy());
+    await act(async () => rig.account.setView({ phase: 'not_started', goneReason: 'logged_out', linkedProvider: undefined }));
+    await waitFor(() => expect(screen.getByText('screen:welcome')).toBeTruthy());
+    expect(screen.queryByText('screen:logout')).toBeNull();
+  });
+
+  it('S9b を開いたまま、ほかの端末で消されて gone になっても、S9b は外れて S0（ほかの端末で消された文は S0 の側）', async () => {
+    const rig = createRig();
+    await start(rig, '/logout');
+    await act(async () => rig.account.setView({ readStatus: 'ok', phase: 'linked', linkedProvider: 'google' }));
+    await waitFor(() => expect(screen.getByText('screen:logout')).toBeTruthy());
+    await act(async () => rig.account.setView({ phase: 'gone', goneReason: 'other_device', linkedProvider: undefined }));
+    await waitFor(() => expect(screen.getByText('screen:welcome')).toBeTruthy());
+    expect(screen.queryByText('screen:logout')).toBeNull();
+  });
+
+  it('S0 を終える前（not_started・gone）に /logout を開くと、S0 になる。S9b は出ない。道の名前は home の組にだけある', () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '../../src/screens/RootNavigator.tsx'), 'utf8') as string;
+    const block = (guard: string) => new RegExp(`<Stack\\.Protected guard=\\{${guard}\\}>([\\s\\S]*?)</Stack\\.Protected>`).exec(source)?.[1] ?? '';
+    expect(block("route === 'home'")).toContain('name="logout"');
+    expect(block("route === 'welcome'")).not.toContain('logout');
+    expect(ROUTE_NAMES.home).toContain('logout');
+    expect(ROUTE_NAMES.welcome).not.toContain('logout');
   });
 });
 

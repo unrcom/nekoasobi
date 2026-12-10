@@ -206,6 +206,79 @@ describe('AccountSection：状態ごとの見た目（機能の仕様の 4.4 の
     await view.unmount();
   });
 
+  it('U5 linked：「アカウントを切り替える」の見出しの下に Apple・Google のボタン（Apple は公式の SIGN_IN。「記録を守る」と同じ高さ・幅）・「ログアウト」・「消す」の順。押すと、切り替え・ログアウトの口を呼ぶ（まとめる口は呼ばない）', async () => {
+    const switched: string[] = [];
+    let logouts = 0;
+    const { element, calls } = section({
+      phase: 'linked',
+      linkedProvider: 'google',
+      onSwitch: (p) => void switched.push(p),
+      onLogout: () => void (logouts += 1),
+    });
+    await render(element);
+    expect(screen.getByText('アカウントを切り替える')).toBeTruthy();
+    expect(screen.getByTestId(APPLE_SIGN_IN)).toBeTruthy();
+    expect(screen.queryByTestId(APPLE_CONTINUE)).toBeNull();
+    expect(flat(screen.getByTestId(APPLE_SIGN_IN))).toEqual({ width: '100%', height: PROVIDER_BUTTON_HEIGHT });
+    const google = screen.getByTestId('account-section-switch-google');
+    expect(flat(google)).toMatchObject({ width: '100%', minHeight: PROVIDER_BUTTON_HEIGHT, borderRadius: PROVIDER_BUTTON_RADIUS });
+    await fireEvent.press(google);
+    await act(async () => screen.getByTestId(APPLE_SIGN_IN).props.onPress());
+    await fireEvent.press(screen.getByTestId('account-section-logout'));
+    expect(switched).toEqual(['google', 'apple']);
+    expect(logouts).toBe(1);
+    expect(calls).toEqual({ restore: [], del: 0 }); // 「記録を守る」の口（onRestore）は呼ばない
+    const tree = JSON.stringify(screen.toJSON());
+    const at = (id: string) => tree.indexOf(`"testID":"${id}"`);
+    expect(at('account-section-switch')).toBeLessThan(at('account-section-switch-google'));
+    expect(at('account-section-switch-google')).toBeLessThan(at('account-section-logout'));
+    expect(at('account-section-logout')).toBeLessThan(at('account-section-delete'));
+  });
+
+  it('U5 linked：Android（Google だけ）は、切り替えに Google だけ。匿名・pending には、切り替えもログアウトも描かない', async () => {
+    const android = section({ phase: 'linked', linkedProvider: 'google', providers: ANDROID });
+    const view = await render(android.element);
+    expect(screen.getByTestId('account-section-switch-google')).toBeTruthy();
+    expect(screen.queryByTestId('account-section-switch-apple')).toBeNull();
+    expect(screen.getByTestId('account-section-logout')).toBeTruthy();
+    await view.unmount();
+    for (const phase of ['anonymous', 'pending'] as const) {
+      const anon = section({ phase });
+      const rendered = await render(anon.element);
+      expect(screen.queryByText('アカウントを切り替える')).toBeNull();
+      expect(screen.queryByTestId('account-section-logout')).toBeNull();
+      expect(screen.queryByTestId('account-section-switch-google')).toBeNull();
+      await rendered.unmount();
+    }
+  });
+
+  it('U5 linked：切り替え・ログアウトの間は、すべて押せず、「サインインしています」か「ログアウトしています」を出す。onSwitch・onLogout がなくても、押して投げない', async () => {
+    for (const [activity, text] of [
+      ['switching', ACCOUNT_TEXT.switching],
+      ['loggingOut', 'ログアウトしています'],
+    ] as const) {
+      const { element } = section({ phase: 'linked', linkedProvider: 'google', activity });
+      const view = await render(element);
+      expect(screen.getByText(text)).toBeTruthy();
+      for (const id of ['switch-google', 'logout', 'delete']) {
+        expect(screen.getByTestId(`account-section-${id}`).props.accessibilityState).toMatchObject({ disabled: true });
+      }
+      await view.unmount();
+    }
+    const bare = await render(<AccountSection place="settings" providers={IOS} phase="linked" linkedProvider="google" activity="none" onRestore={() => undefined} onDelete={() => undefined} />);
+    await fireEvent.press(screen.getByTestId('account-section-logout'));
+    await fireEvent.press(screen.getByTestId('account-section-switch-google'));
+    await bare.unmount();
+  });
+
+  it('U5 S0：切り替え・ログアウトのボタンは、S0 のまとまりには出ない（S0 は「前に使っていたアカウントで入る」だけ）', async () => {
+    const { element } = section({ place: 'welcome', phase: undefined });
+    await render(element);
+    expect(screen.queryByText('アカウントを切り替える')).toBeNull();
+    expect(screen.queryByTestId('account-section-logout')).toBeNull();
+    expect(screen.getByTestId('account-section-restore-google')).toBeTruthy();
+  });
+
   it('isAppleRelayAddress：転送用のアドレスだけ真', () => {
     expect(isAppleRelayAddress('a@privaterelay.appleid.com')).toBe(true);
     expect(isAppleRelayAddress('a@gmail.com')).toBe(false);

@@ -104,7 +104,9 @@ describe('U6 UT-45 状態の移り方（BR1.2）', () => {
       await open(seed);
       expect((await seed.records.saveRecord(record('r1'))).outcome).toBe('kept'); // 持ち主は USER_A
       const h = reopen(seed);
-      await h.putState({ phase: 'not_started' }); // 表の外になる状態を、先に置く（not_started → gone は表にない）
+      // 表の外になる状態を、先に置く（not_started → gone は表にない）。U5：「アカウントがない」の知らせは、持ち主が今のアカウントと違えば何もしない（承認の場の点 2）ので、
+      // 偽の保存には、記録と同じ userId を持たせる（本物の not_started には userId がない。この試験は、`enterGone` の止める側だけを見る偽の形）
+      await h.putState({ phase: 'not_started', userId: USER_A });
       h.table.onInsert = () => ({ type: 'result', status: 409, code: '23503' }); // 送ると「アカウントがない」
       h.gate.next = fresh;
       await h.account.initForUpgrade(); // 状態を読むだけ（確かめも、ログインの片付けもしない）

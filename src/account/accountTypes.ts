@@ -42,6 +42,16 @@ export type AccountService = {
   restoreFromWelcome(provider: Provider): Promise<AccountOperation>;
   restoreIntoLinked(provider: Provider): Promise<AccountOperation>;
   deleteAccount(appleReauth?: boolean): Promise<AccountOperation>;
+  /**
+   * U5（0.4.0）：つないだ人（linked）のログアウト（BR1.1〜BR1.7）。送れるだけ送る（待ちは `FLUSH_WAIT_LIMIT_MS` まで）→ 状態を `not_started`・`logged_out` で書く →
+   * 端末のログインを消す。記録の持ち主は変えない（BR1.3）。サーバーは呼ばない（BR1.7）
+   */
+  logout(): Promise<AccountOperation>;
+  /**
+   * U5（0.4.0）：つないだ人の、アカウントの切り替え（BR2.1〜BR2.9）。送れるだけ送る → サインイン → つながっているかの確かめ → 認証にサインイン。
+   * 替わるのは、確かめられたときだけ。やめた・失敗は何も変えない。同じアカウントなら替えず、知らせ `same_account`。記録の持ち主は書き換えない（BR2.7）
+   */
+  switchAccount(provider: Provider): Promise<AccountOperation>;
   checkOnOpen(): Promise<void>;
   checkOnForeground(): Promise<void>;
   /** 通信が戻ったとき（pending の作り直し。BR2.4）。計画の約束の表にない追加（Step 18） */

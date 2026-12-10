@@ -276,7 +276,7 @@ describe('U6 UT-44f 種類ごとの承認のある回復（表の「失うもの
     expect(h.keyStore.values.get(SESSION_CIPHER_KEY)).toBeDefined(); // 新しいログインの鍵
   });
 
-  it('U6-UT-44f: session（つないでいた）：session_lost（S0 で入り直し）。記録は残り、持ち主が空になる', async () => {
+  it('U6-UT-44f（U5 で直した。BR3.7）: session（つないでいた）：session_lost（S0 で入り直し）。記録は残り、持ち主は空にしない（元のアカウントの持ち物のまま）', async () => {
     const seed = await seedAnonymous({ linked: true });
     const h = reopen(seed, unreadable(SESSION_KEY));
     await open(h);
@@ -285,7 +285,7 @@ describe('U6 UT-44f 種類ごとの承認のある回復（表の「失うもの
     await h.account.settled();
     expect(h.account.state()).toMatchObject({ phase: 'not_started', goneReason: 'session_lost' });
     expect(pending(h)).toHaveLength(3);
-    expect(pending(h).every((r) => r.ownerUserId === undefined)).toBe(true);
+    expect(pending(h).every((r) => r.ownerUserId === USER_A)).toBe(true);
     expect(healthKinds(h)).toEqual([]);
   });
 

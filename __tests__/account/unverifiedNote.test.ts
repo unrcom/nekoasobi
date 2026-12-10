@@ -297,7 +297,12 @@ describe('U6 UT-32 確かめられないメモがある間に、新しいアカ�
     };
     expect(await next.account.deleteAccount()).toEqual({ kind: 'delete', status: 'succeeded' });
     expect(next.account.state()).toMatchObject({ phase: 'not_started', operationNote: undefined, unverifiedNote: undefined });
-    expect(pending(next)).toHaveLength(0); // 置いていた記録を含めて、すべて捨てた（BR7.2）
+    // U5 で直した（BR3.4・NFR4.6）：「消す」で捨てるのは、消すアカウント（A2）の記録と持ち主なしの記録だけ。置いていた記録（A の持ち主のもの）は、ほかのアカウントの記録なので、残る
+    // （U6 の BR7.2 は「置いていた記録を含めて全部捨てる」だった）。A の記録は、A の持ち物のまま端末に残り、A で入り直すと見える
+    expect(pending(next).map((r) => [r.clientId, r.ownerUserId])).toEqual([
+      ['r1', USER_A],
+      ['r2', USER_A],
+    ]);
     expect(deleted).toHaveBeenCalledTimes(1);
   });
 });

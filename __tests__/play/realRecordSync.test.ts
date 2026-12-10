@@ -196,8 +196,8 @@ describe('U8-IT-03: 記録のキーを読めない保存の上で', () => {
     ctx.real.net.online = false;
     await playToResult(ctx);
     expect(statusText()).toHaveTextContent(KEPT_TEXT);
-    // アカウントがなくなって捨てる（account_gone）
-    await act(async () => ctx.real.sync.discardAll('account_gone'));
+    // アカウントがなくなって捨てる（account_gone。対象のアカウントを指す。U5・NFR4.6）
+    await act(async () => ctx.real.sync.discardAll('account_gone', 'user-a'));
     await act(async () => flush(40));
     expect(statusText()).toHaveTextContent(new RegExp(SCREEN_TEXT.M31));
     expect(screen.queryByText(/再試行/)).toBeNull();
@@ -214,7 +214,7 @@ describe('U8-UT-10: 遊びの記録が、U6 の本物の中で、どう動くか
     const clientId = r?.recorded ? r.record.clientId : '';
     expect(ctx.real.table.inserts).toHaveLength(0); // アカウントがないので送っていない
     expect(ctx.real.sync.recordState(clientId)).toBe('kept'); // 先に「ある（kept）」を見る
-    await act(async () => ctx.real.sync.discardAll('account_gone'));
+    await act(async () => ctx.real.sync.discardAll('account_gone', undefined)); // アカウントなし：持ち主なしの記録が対象
     await act(async () => flush(40));
     expect(ctx.real.sync.recordState(clientId)).toBe('discarded');
     expect(statusText()).toHaveTextContent(new RegExp(SCREEN_TEXT.M31));

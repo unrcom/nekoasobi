@@ -37,6 +37,8 @@ type ControllerFns = Pick<
   | 'link'
   | 'restoreIntoLinked'
   | 'deleteAccount'
+  | 'logout'
+  | 'switchAccount'
   | 'retryPending'
   | 'leaveWelcome'
   | 'rereadAccountState'
@@ -48,7 +50,17 @@ export type PlayValue = PlayState &
 export type AccountValue = AccountState &
   Pick<
     ControllerFns,
-    'start' | 'restoreAtWelcome' | 'link' | 'restoreIntoLinked' | 'deleteAccount' | 'retryPending' | 'leaveWelcome' | 'rereadAccountState' | 'acknowledgeLoss'
+    | 'start'
+    | 'restoreAtWelcome'
+    | 'link'
+    | 'restoreIntoLinked'
+    | 'deleteAccount'
+    | 'logout'
+    | 'switchAccount'
+    | 'retryPending'
+    | 'leaveWelcome'
+    | 'rereadAccountState'
+    | 'acknowledgeLoss'
   >;
 export type ScreenValue = ScreenState;
 export type PortsValue = {
@@ -131,6 +143,8 @@ export function AppStateProvider({ services, children, appState, speak }: AppSta
       link: controller.link,
       restoreIntoLinked: controller.restoreIntoLinked,
       deleteAccount: controller.deleteAccount,
+      logout: controller.logout,
+      switchAccount: controller.switchAccount,
       retryPending: controller.retryPending,
       leaveWelcome: controller.leaveWelcome,
       rereadAccountState: controller.rereadAccountState,
@@ -163,6 +177,8 @@ export function AppStateProvider({ services, children, appState, speak }: AppSta
       link: fns.link,
       restoreIntoLinked: fns.restoreIntoLinked,
       deleteAccount: fns.deleteAccount,
+      logout: fns.logout,
+      switchAccount: fns.switchAccount,
       retryPending: fns.retryPending,
       leaveWelcome: fns.leaveWelcome,
       rereadAccountState: fns.rereadAccountState,

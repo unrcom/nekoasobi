@@ -7,20 +7,20 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import React from 'react';
-import { AccessibilityInfo, BackHandler } from 'react-native';
+import { AccessibilityInfo, BackHandler, StyleSheet } from 'react-native';
 
 import type { AccountOperation, AccountOperationKind } from '../../src/account/types';
 import { defaults } from '../../src/settings';
 import { MESSAGES } from '../../src/shell/operationMessages';
 import { SCREEN_TEXT } from '../../src/shell/screenTexts';
-import { DELETE_DIALOG_TEXT, deleteDialogParagraphs, SETTINGS_TEXT } from '../../src/shell/settingsTexts';
-import { SettingsScreen } from '../../src/screens/SettingsScreen';
-import { AppStateProvider } from '../../src/state/AppStateProvider';
+import { DELETE_DIALOG_TEXT, deleteDialogParagraphs, LOGOUT_TEXT, SETTINGS_TEXT } from '../../src/shell/settingsTexts';
+import { LOGOUT_ROUTE, SettingsScreen } from '../../src/screens/SettingsScreen';
+import { AppStateProvider, useAccount } from '../../src/state/AppStateProvider';
 import { ACCOUNT_TEXT } from '../../src/ui/AccountSection';
 import { CONFIRM_BUTTONS } from '../../src/ui/ConfirmDialog';
 import { PAGE_UNAVAILABLE_TEXT } from '../../src/ui/InAppPageLink';
 import { PAGE_URLS } from '../../src/ui/pageUrls';
-import { mockNavigation, mockRouter, resetRouter } from '../helpers/routerMock';
+import { emitFocus, mockNavigation, mockRouter, resetRouter } from '../helpers/routerMock';
 import { TEST_CATALOG } from '../helpers/settingsHarness';
 import { createRig, flush, type TestRig } from '../helpers/u7/services';
 
@@ -653,6 +653,186 @@ describe('UT-12: （S9 の側）消したあと', () => {
     await flush();
     expect(screen.getByTestId('settings-absent-30').props.accessibilityState.checked).toBe(true);
     expect(screen.getByTestId('settings-background-light').props.accessibilityState.checked).toBe(true);
+  });
+});
+
+describe('U5（0.4.0）: S9 の「アカウントを切り替える」と「ログアウト」（BR1.1・BR1.5・BR2.1・BR4.1・BR4.3・BR4.5・NFR7.1・NFR7.2）', () => {
+  const LINKED = { phase: 'linked', linkedProvider: 'google', linkedEmail: 'tanaka@example.com' } as const;
+  const SWITCH_TEXT = LOGOUT_TEXT.switchButton;
+  const LOGOUT_BUTTON = LOGOUT_TEXT.logoutButton;
+  const treeText = () => JSON.stringify(screen.toJSON());
+
+  it('U5-BR4.1: linked：「○○ のアカウントにつないでいます」・アドレス・「アカウントを切り替える」（見出しの下に Apple・Google）・「ログアウト」・「記録とアカウントを消す」の順', async () => {
+    await mount(createRig(), { view: LINKED, providers: ['apple', 'google'] });
+    expect(screen.getByText(ACCOUNT_TEXT.linkedGoogle)).toBeTruthy();
+    expect(screen.getByText(SWITCH_TEXT)).toBeTruthy();
+    expect(screen.getByTestId('apple-native-0')).toBeTruthy(); // 切り替えの Apple（公式のボタン。SIGN_IN）
+    expect(screen.getByTestId('settings-account-switch-apple')).toBeTruthy();
+    expect(screen.getByTestId('settings-account-switch-google')).toBeTruthy();
+    expect(screen.getByRole('button', { name: LOGOUT_BUTTON })).toBeTruthy();
+    expect(screen.getByTestId('settings-account-delete')).toBeTruthy();
+    const tree = treeText();
+    const at = (id: string) => tree.indexOf(`"testID":"${id}"`);
+    for (const id of ['settings-account-switch', 'settings-account-switch-apple', 'settings-account-switch-google', 'settings-account-logout', 'settings-account-delete']) {
+      expect({ id, found: at(id) > -1 }).toEqual({ id, found: true });
+    }
+    expect(at('settings-account-switch')).toBeLessThan(at('settings-account-switch-google'));
+    expect(at('settings-account-switch-google')).toBeLessThan(at('settings-account-logout'));
+    expect(at('settings-account-logout')).toBeLessThan(at('settings-account-delete'));
+    expect(screen.queryByTestId('settings-account-protect-google')).toBeNull(); // 「記録を守る」ではない
+  });
+
+  it.each(['anonymous', 'pending'] as const)('U5-BR4.1: %s（匿名の人）には、切り替えもログアウトも出さない。読み上げの対象にも入らない（画面の木に、文字も名前もない）', async (phase) => {
+    await mount(createRig(), { view: { phase } });
+    for (const id of ['settings-account-switch', 'settings-account-switch-google', 'settings-account-switch-apple', 'settings-account-logout']) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+    expect(screen.queryByText(SWITCH_TEXT)).toBeNull();
+    expect(screen.queryByRole('button', { name: LOGOUT_BUTTON })).toBeNull();
+    expect(treeText()).not.toContain(SWITCH_TEXT);
+    expect(treeText()).not.toContain(`"accessibilityLabel":"${LOGOUT_BUTTON}"`);
+  });
+
+  it('U5-BR4.1: Android の linked：切り替えは Google だけ（Apple のボタンはない）。ログアウトはある', async () => {
+    await mount(createRig({ platform: 'android' }), { view: LINKED, providers: ['google'] });
+    expect(screen.getByTestId('settings-account-switch-google')).toBeTruthy();
+    expect(screen.queryByTestId('settings-account-switch-apple')).toBeNull();
+    expect(screen.queryByTestId('apple-native-0')).toBeNull();
+    expect(screen.getByTestId('settings-account-logout')).toBeTruthy();
+  });
+
+  it('U5-BR2.1: 切り替えの Google を押すと、確認なしで switchAccount(google) を 1 回頼む。Apple を押すと apple を渡す', async () => {
+    const rig = createRig();
+    await mount(rig, { view: LINKED, providers: ['apple', 'google'] });
+    await fireEvent.press(screen.getByTestId('settings-account-switch-google'));
+    await flush();
+    expect(rig.account.counts.switchAccount).toBe(1);
+    expect(rig.account.lastSwitchProvider).toBe('google');
+    expect(mockRouter.push).not.toHaveBeenCalled(); // 確認の画面は挟まない
+    await fireEvent.press(screen.getByTestId('apple-native-0'));
+    await flush();
+    expect(rig.account.counts.switchAccount).toBe(2);
+    expect(rig.account.lastSwitchProvider).toBe('apple');
+  });
+
+  it('U5-BR4.5: 切り替えの間：すぐ全部のボタンが押せなくなり、「サインインしています」。「< ホーム」・戻る・スワイプを止める。2 度目の押しは頼みにならない。終わると戻る', async () => {
+    const rig = createRig();
+    const hold = rig.account.holdNextOperation('switch');
+    await mount(rig, { view: LINKED, providers: ['apple', 'google'] });
+    const back = jest.spyOn(BackHandler, 'addEventListener');
+    await fireEvent.press(screen.getByTestId('settings-account-switch-google'));
+    await fireEvent.press(screen.getByTestId('settings-account-switch-google'));
+    await flush();
+    expect(rig.account.counts.switchAccount).toBe(1);
+    expect(screen.getByTestId('settings-account-status')).toHaveTextContent(ACCOUNT_TEXT.switching);
+    expect(disabled('settings-account-switch-google')).toBe(true);
+    expect(disabled('settings-account-logout')).toBe(true);
+    expect(disabled('settings-account-delete')).toBe(true);
+    expect(disabled('settings-back')).toBe(true);
+    expect(back).toHaveBeenCalledWith('hardwareBackPress', expect.any(Function));
+    expect(mockNavigation.setOptions).toHaveBeenCalledWith({ gestureEnabled: false });
+    await fireEvent.press(screen.getByTestId('settings-account-logout')); // 押せない
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    await act(async () => hold.finish(succeeded('switch')));
+    await flush();
+    expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({ gestureEnabled: true });
+    expect(disabled('settings-back')).toBe(false);
+    expect(disabled('settings-account-switch-google')).toBe(false);
+    back.mockRestore();
+  });
+
+  it.each([
+    ['成功', 'M65', 'info', succeeded('switch')],
+    ['同じアカウント', 'M66', 'info', succeeded('switch', 'same_account')],
+    ['つながっていない ID', 'M67', 'error', failed('switch', 'not_linked')],
+    ['通信がない', 'M8', 'error', failed('switch', 'network')],
+    ['数の上限', 'M42', 'error', failed('switch', 'rate_limited')],
+    ['同じメールのアカウント', 'M63', 'error', failed('switch', 'email_exists')],
+    ['そのほか', 'M68', 'error', failed('switch', 'server_error')],
+  ] as const)('U5-BR4.3: 切り替えの結果（%s）：表の文 %s を、まとまりに出して、S9 に残る。1 回読み上げる', async (_name, id, tone, result) => {
+    const rig = createRig();
+    await mount(rig, { view: LINKED });
+    rig.account.nextResult('switch', result);
+    await fireEvent.press(screen.getByTestId('settings-account-switch-google'));
+    await flush();
+    const shown = screen.getByTestId('settings-account-result');
+    expect(shown).toHaveTextContent(MESSAGES[id], { exact: false });
+    expect(rig.spoken).toEqual([MESSAGES[id]]);
+    expect(shown.props.accessibilityRole === 'alert').toBe(tone === 'error'); // まちがいは赤い文（alert）。ふつうの文は違う
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    expect(screen.getByTestId('settings-account-delete')).toBeTruthy(); // 同じ画面のまま
+  });
+
+  it('U5-BR2.4: 切り替えのサインインをやめたら、文を出さない（出している文も変えない）。ボタンはまた押せる', async () => {
+    const rig = createRig();
+    await mount(rig, { view: LINKED });
+    rig.account.nextResult('switch', failed('switch', 'cancelled'));
+    await fireEvent.press(screen.getByTestId('settings-account-switch-google'));
+    await flush();
+    expect(screen.queryByTestId('settings-account-result')).toBeNull();
+    expect(rig.spoken).toEqual([]);
+    expect(disabled('settings-account-switch-google')).toBe(false);
+  });
+
+  it('U5-BR1.5: 「ログアウト」は、S9b を開くだけ（router.push(/logout)）。操作は始めない。続けて押しても、S9 に戻る（focus）まで 1 回だけ開く', async () => {
+    const rig = createRig();
+    await mount(rig, { view: LINKED });
+    await fireEvent.press(screen.getByTestId('settings-account-logout'));
+    await fireEvent.press(screen.getByTestId('settings-account-logout'));
+    await flush();
+    expect(mockRouter.push).toHaveBeenCalledTimes(1);
+    expect(mockRouter.push).toHaveBeenCalledWith('/logout');
+    expect(LOGOUT_ROUTE).toBe('/logout');
+    expect(rig.account.counts.logout).toBeUndefined();
+    expect(rig.account.counts.switchAccount).toBeUndefined();
+    await act(async () => emitFocus()); // S9b を閉じて、S9 が前に出た
+    await fireEvent.press(screen.getByTestId('settings-account-logout'));
+    expect(mockRouter.push).toHaveBeenCalledTimes(2);
+  });
+
+  it('U5-BR4.5: ログアウトが走っている間（S9b から頼んだ操作）は、S9 のボタンも全部押せない。「< ホーム」も押せない', async () => {
+    const rig = createRig();
+    const hold = rig.account.holdNextOperation('logout');
+    rig.account.setProviders(['google']);
+    let logout: () => Promise<void> = async () => undefined;
+    function Trigger() {
+      logout = useAccount().logout; // S9b が呼ぶ関数と同じもの（画面の controller を通す）
+      return null;
+    }
+    await render(
+      <AppStateProvider
+        services={rig.services}
+        speak={(t) => void rig.spoken.push(t)}
+        appState={{ currentState: 'active', addEventListener: (_t, l) => rig.appState.addEventListener('change', l as never) }}
+      >
+        <Trigger />
+        <SettingsScreen focusHandleOf={() => 3} />
+      </AppStateProvider>,
+    );
+    await act(async () => undefined);
+    await act(async () => rig.account.setView({ readStatus: 'ok', ...LINKED }));
+    await flush();
+    await act(async () => void logout());
+    await flush();
+    expect(disabled('settings-account-switch-google')).toBe(true);
+    expect(disabled('settings-account-logout')).toBe(true);
+    expect(disabled('settings-account-delete')).toBe(true);
+    expect(disabled('settings-back')).toBe(true);
+    await act(async () => hold.finish(failed('logout', 'server_error')));
+    await flush();
+    expect(disabled('settings-account-logout')).toBe(false);
+    expect(screen.queryByText(MESSAGES.M69)).toBeNull(); // ログアウトの結果は、S9b の側（S9 には出さない）
+  });
+
+  it('U5-NFR7.2: 押せる範囲は 44 pt 以上。ボタンの名前は文字のとおり。「ログアウト」は押せる役（button）', async () => {
+    await mount(createRig(), { view: LINKED });
+    for (const id of ['settings-account-logout', 'settings-account-switch-google']) {
+      const style = StyleSheet.flatten(screen.getByTestId(id).props.style) as { minHeight?: number };
+      expect({ id, tall: (style.minHeight ?? 0) >= 44 }).toEqual({ id, tall: true });
+    }
+    expect(screen.getByTestId('settings-account-logout').props.accessibilityRole).toBe('button');
+    expect(label('settings-account-logout')).toBe(LOGOUT_BUTTON);
+    expect(label('settings-account-switch-google')).toBe(ACCOUNT_TEXT.signIn.google);
   });
 });
 

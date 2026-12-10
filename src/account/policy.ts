@@ -11,6 +11,12 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 export const RETRY_INTERVAL_MS = 30_000;
 /** 自動の送り直しが続けて失敗したら「保存できていない」にする回数 */
 export const MAX_RETRY_FAILURES = 3;
+/**
+ * ログアウト・切り替えの前の「送れるだけ送る」を待つ上限（U5。BR1.2・BR2.2。本人の決め `[NFR-Q1]`＝10 秒。NFR6.2）。
+ * 着いたら、送れなかった分は元のアカウントの持ち物のまま端末に残して先に進む（送りは取り消さない。結果で状態を書き換えない。NFR6.3）。
+ * サインインの画面を開いている間（飼い主が選ぶ時間）は数えない（NFR6.5）
+ */
+export const FLUSH_WAIT_LIMIT_MS = 10_000;
 
 /**
  * 更新の幅：auth-js が自分で更新を始める幅（EXPIRY_MARGIN_MS ＝ 90 秒。`auth-js` 2.118.0 の `constants.js:13`）に 30 秒を足す。

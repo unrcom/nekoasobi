@@ -53,6 +53,14 @@ describe('UT-08: readAccount（phase・goneReason・linkedEmail・cleanupPending
     expect(readAccount({ ...ok, phase: 'gone' }).warnings).toEqual([]);
   });
 
+  it('U5: goneReason が logged_out なら、そのまま読む（知らない値として退けない）。警告なし。ほかの 4 つと並べても、知らない値は、なしのまま', () => {
+    expect(readAccount({ ...ok, phase: 'not_started', goneReason: 'logged_out' })).toEqual({
+      value: { readStatus: 'ok', phase: 'not_started', goneReason: 'logged_out', cleanupPending: false },
+      warnings: [],
+    });
+    expect(readAccount({ ...ok, phase: 'not_started', goneReason: 'signed_out' }).value.goneReason).toBeUndefined();
+  });
+
   it('linkedEmail がない・空 → なし（警告なし）。文字でない値 → なし。警告が 1 つ（値は型の名前だけで、アドレスは入らない）', () => {
     for (const linkedEmail of ['', '   ']) {
       const empty = readAccount({ ...ok, phase: 'linked', linkedEmail });
@@ -128,6 +136,15 @@ describe('UT-08: readOperation（SD3 の行 4〜6）', () => {
     expect(readOperation(undefined)).toEqual({ value: { kind: 'unknown', status: 'idle', notice: 'none' }, warnings: [] });
     expect(readOperation(null).warnings).toEqual([]);
     expect(readOperation('x').warnings).toHaveLength(1);
+  });
+
+  it('U5: 操作の種類 logout・switch と、知らせ same_account は、そのまま読む（警告なし）', () => {
+    expect(readOperation({ kind: 'logout', status: 'succeeded' })).toEqual({ value: { kind: 'logout', status: 'succeeded', notice: 'none' }, warnings: [] });
+    expect(readOperation({ kind: 'switch', status: 'succeeded', notice: 'same_account' })).toEqual({
+      value: { kind: 'switch', status: 'succeeded', notice: 'same_account' },
+      warnings: [],
+    });
+    expect(readOperation({ kind: 'switch', status: 'failed', error: { kind: 'not_linked' } }).value).toMatchObject({ kind: 'switch', errorKind: 'not_linked' });
   });
 
   it('notice が知らない値 → none。警告が 1 つ', () => {

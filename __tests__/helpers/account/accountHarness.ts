@@ -20,7 +20,7 @@ import type { RecordSyncService } from '../../../src/account/recordSync';
 import { createSessionStorage } from '../../../src/account/sessionStorage';
 import type { SessionStorage } from '../../../src/account/sessionStorage';
 import type { EnsureResult, SessionGate } from '../../../src/account/sessionGate';
-import type { AnonymousSignInResult, AuthPort, LinkRead, OpsPort, ProviderSignInResult, ProvidersPort } from '../../../src/account/ports';
+import type { AnonymousSignInResult, AuthPort, LinkRead, OpsPort, ProviderSignInResult, ProvidersPort, TimerPort } from '../../../src/account/ports';
 import type { AuthReply, OpsReply } from '../../../src/account/replyMapper';
 import { ACCOUNT_KEY } from '../../../src/account/policy';
 import type { DeviceAccount, Provider } from '../../../src/account/types';
@@ -65,6 +65,42 @@ export type FakeProviders = ProvidersPort & {
   result?: (provider: Provider) => Promise<ProviderSignInResult> | ProviderSignInResult;
 };
 
+/**
+ * 偽のタイマー（U5。ログアウト・切り替えの前の送りを待つ上限 `FLUSH_WAIT_LIMIT_MS` を、偽の時計で進める）。`after` は、頼まれた長さを `scheduled` に残し、
+ * `fireAll()` が、止められていない頼みを全部呼ぶ。止めた（`cancel`）頼みは呼ばれない
+ */
+export type FakeTimer = TimerPort & {
+  scheduled: number[];
+  cancelled: number;
+  fireAll(): void;
+};
+
+export function createFakeTimer(): FakeTimer {
+  const pending: Array<{ fn: () => void; live: boolean }> = [];
+  const timer: FakeTimer = {
+    scheduled: [],
+    cancelled: 0,
+    after(ms, fn) {
+      timer.scheduled.push(ms);
+      const entry = { fn, live: true };
+      pending.push(entry);
+      return () => {
+        if (!entry.live) return;
+        entry.live = false;
+        timer.cancelled += 1;
+      };
+    },
+    fireAll() {
+      for (const entry of pending.splice(0)) {
+        if (!entry.live) continue;
+        entry.live = false;
+        entry.fn();
+      }
+    },
+  };
+  return timer;
+}
+
 export type FakeOps = OpsPort & {
   calls: Array<{ op: string; accessToken?: string; body?: unknown }>;
   reply: (op: string, accessToken?: string) => OpsReply;
@@ -81,6 +117,8 @@ export type AccountHarness = {
   auth: FakeAuth;
   ops: FakeOps;
   providers: FakeProviders;
+  /** AccountService に渡した偽のタイマー（待ちの上限。U5） */
+  timer: FakeTimer;
   clock: { t: number; now(): number };
   lines: string[];
   padded: ReturnType<typeof createPaddedStore>;
@@ -214,6 +252,7 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
     },
   };
 
+  const timer = createFakeTimer();
   account = createAccountService({
     padded,
     sessionStorage: session,
@@ -223,6 +262,7 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
     providers,
     records,
     clock,
+    timer,
     ids: { uuid: () => `launch-${(idCounter += 1)}` },
     log,
     platform: options.platform ?? 'ios',
@@ -242,6 +282,7 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
     auth,
     ops,
     providers,
+    timer,
     clock,
     lines,
     padded,

@@ -183,6 +183,34 @@ describe('UT-17: ・UT-29: （src/screens の全部と、src/ui の新しい部�
   });
 });
 
+describe('U5（0.4.0）: 文を画面に直接書かない（BR4.3）・ログアウトの確認の画面（S9b）のファイル', () => {
+  const ROOT = join(__dirname, '..', '..');
+
+  it('S9b の画面（LogoutConfirmScreen.tsx）と道のファイル（app/logout.tsx）に、日本語の文字列・JSX の文がない（文は、`settingsTexts.ts`・`operationMessages.ts` の表から読む）', () => {
+    const { literalsOf } = require('../helpers/screenTextScan') as typeof import('../helpers/screenTextScan');
+    for (const file of ['src/screens/LogoutConfirmScreen.tsx', 'app/logout.tsx']) {
+      const source = readFileSync(join(ROOT, file), 'utf8');
+      expect({ file, size: source.length > 100 }).toEqual({ file, size: true }); // 読めている
+      const japanese = literalsOf(source, file).filter((l) => /[぀-ヿ一-鿿]/.test(l.text));
+      expect({ file, japanese }).toEqual({ file, japanese: [] });
+    }
+  });
+
+  it('S9b の画面は、U6（src/account）を、型の import でしか読まない。ログアウトは AccountContext の `logout` を通る（U6 を直接呼ばない）', () => {
+    const source = readFileSync(join(ROOT, 'src/screens/LogoutConfirmScreen.tsx'), 'utf8');
+    expect(/from '\.\.\/account\//.test(source)).toBe(false);
+    expect(/account\.logout\(\)/.test(source)).toBe(true);
+    expect(/\.(clearOwner|discardAll)\b/.test(source)).toBe(false);
+  });
+
+  it('道の名前：RootNavigator の `home` の組に logout がある。道のファイル（app/logout.tsx）がある', () => {
+    const { ROUTE_NAMES } = require('../../src/screens/RootNavigator') as typeof import('../../src/screens/RootNavigator');
+    expect(ROUTE_NAMES.home).toContain('logout');
+    expect(ROUTE_NAMES.welcome).not.toContain('logout'); // S0 を終えた人だけの道
+    expect(existsSync(join(ROOT, 'app', 'logout.tsx'))).toBe(true);
+  });
+});
+
 describe('UT-17: ・UT-24: 古い道を探す命令（Step 24。G10。引き継ぎ 9）', () => {
   const ROOT = join(__dirname, '..', '..');
   const walk = (dir: string): string[] =>

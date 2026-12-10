@@ -4,8 +4,33 @@
  *  - 「手放して続ける」は、開き直しても読めないときのもの。悪いほうの場合で書く
  *  - M46 は「読めませんでした」の形（もう読めている場合に外れる「まだ読めません」・待つ案内は使わない）
  */
-import { CAMERA_INVITATION_TEXT, GUIDE_TEXT, LOSS_BUTTON_TEXT, LOSS_TEXT, SCREEN_TEXT, unreadableGuide } from '../../src/shell/screenTexts';
-import { SETTINGS_TEXT } from '../../src/shell/settingsTexts';
+import { CAMERA_INVITATION_TEXT, GUIDE_TEXT, LOSS_BUTTON_TEXT, LOSS_TEXT, SCREEN_TEXT, WELCOME_TEXT, goneReasonLine, unreadableGuide } from '../../src/shell/screenTexts';
+import { LOGOUT_TEXT, SETTINGS_TEXT } from '../../src/shell/settingsTexts';
+
+describe('U5（0.4.0）: ログアウトの文・S0 の 1 行（M64。BR4.4）', () => {
+  it('goneReasonLine：logged_out は M64 の 1 行。ほかのわけは、いまのまま。知らない値・なしは出さない', () => {
+    expect(goneReasonLine('logged_out')).toBe(WELCOME_TEXT.M64);
+    expect(WELCOME_TEXT.M64).toBe('ログアウトしました。記録は、この端末に残っています。同じアカウントで入り直すと、続きが見えます');
+    expect(goneReasonLine('other_device')).toBe(WELCOME_TEXT.M26);
+    expect(goneReasonLine('inactive')).toBe(WELCOME_TEXT.M27);
+    expect(goneReasonLine('merged')).toBe(WELCOME_TEXT.M35);
+    expect(goneReasonLine('session_lost')).toBe(WELCOME_TEXT.M36);
+    expect(goneReasonLine(undefined)).toBeUndefined();
+    expect(goneReasonLine('brand_new' as never)).toBeUndefined();
+    expect(new Set([WELCOME_TEXT.M26, WELCOME_TEXT.M27, WELCOME_TEXT.M35, WELCOME_TEXT.M36, WELCOME_TEXT.M64]).size).toBe(5);
+  });
+
+  it('S9b の文：見出し・本文・2 つのボタン・待つ間（M70）・S9 のボタンの文が、案のとおり。アドレス・ID は入らない', () => {
+    expect(LOGOUT_TEXT.title).toBe('ログアウトしますか？');
+    expect(LOGOUT_TEXT.body).toBe(
+      'この端末の記録は、残ります。記録は、このアカウントのものとして残り、次に入ったアカウントには渡りません。もう一度、このアカウントで入ると、記録が見えます。',
+    );
+    expect([LOGOUT_TEXT.confirm, LOGOUT_TEXT.cancel]).toEqual(['ログアウト', 'やめる']);
+    expect(LOGOUT_TEXT.M70).toBe('ログアウトしています');
+    expect([LOGOUT_TEXT.switchButton, LOGOUT_TEXT.logoutButton]).toEqual(['アカウントを切り替える', 'ログアウト']);
+    for (const text of Object.values(LOGOUT_TEXT)) expect(text).not.toMatch(/@|https?:|user-/);
+  });
+});
 
 const KINDS = ['records', 'state', 'session', 'upgrade'] as const;
 

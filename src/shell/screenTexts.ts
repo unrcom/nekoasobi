@@ -81,6 +81,8 @@ export const WELCOME_TEXT = {
   M35: '記録はまとめてあります。もう一度サインインしてください',
   /** M36：ログインの期限が切れた（0.3.1：記録に入れると約束しない。サインインして記録がなければ M5 になることと食い違わない。B-04・OQ6） */
   M36: 'もう一度サインインしてください。記録がある場合は、続きから使えます',
+  /** M64（U5・0.4.0。BR4.4）：ログアウトした（`logged_out`）。記録が端末に残っていること・同じアカウントで入り直せば続きが見えること（案。本人は、承認の場で、できた画面で確かめる） */
+  M64: 'ログアウトしました。記録は、この端末に残っています。同じアカウントで入り直すと、続きが見えます',
   /** M54：片付けが済んでいない（`cleanupPending`）。見出しのすぐ下の説明の帯 */
   M54: '前に使っていたアカウントの処理が、途中で止まっています。終わるまで、新しくはじめることも、前に使っていたアカウントで入ることもできません。インターネットにつなぐと、自動で進みます。つないでも進まないときは、アプリを終了して、開き直してください。ふだんの遊びには、インターネットは要りません。',
   intro: 'ネコが画面の獲物を追って遊ぶアプリです。',
@@ -108,8 +110,8 @@ export const WELCOME_TEXT = {
   },
 } as const;
 
-/** わけの 1 行（見出しの下の知らせの帯）：消えたわけ → 文。知らない値・なし → 出さない（M26・M27・M35・M36 のどれも） */
-export function goneReasonLine(reason: 'other_device' | 'inactive' | 'merged' | 'session_lost' | undefined): string | undefined {
+/** わけの 1 行（見出しの下の知らせの帯）：消えたわけ → 文。知らない値・なし → 出さない（M26・M27・M35・M36・M64 のどれも） */
+export function goneReasonLine(reason: 'other_device' | 'inactive' | 'merged' | 'session_lost' | 'logged_out' | undefined): string | undefined {
   switch (reason) {
     case 'other_device':
       return WELCOME_TEXT.M26;
@@ -119,6 +121,8 @@ export function goneReasonLine(reason: 'other_device' | 'inactive' | 'merged' | 
       return WELCOME_TEXT.M35;
     case 'session_lost':
       return WELCOME_TEXT.M36;
+    case 'logged_out':
+      return WELCOME_TEXT.M64;
     default:
       return undefined;
   }

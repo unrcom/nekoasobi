@@ -11,7 +11,25 @@
 import type { OperationRead } from './boundary';
 
 /** 文の ID。文の本文は `MESSAGES`。番号の台帳は `code-summary.md` の 6.5 */
-export type MessageId = 'M2' | 'M5' | 'M6' | 'M8' | 'M9' | 'M10' | 'M25' | 'M29' | 'M37' | 'M38' | 'M39' | 'M42' | 'M63';
+export type MessageId =
+  | 'M2'
+  | 'M5'
+  | 'M6'
+  | 'M8'
+  | 'M9'
+  | 'M10'
+  | 'M25'
+  | 'M29'
+  | 'M37'
+  | 'M38'
+  | 'M39'
+  | 'M42'
+  | 'M63'
+  | 'M65'
+  | 'M66'
+  | 'M67'
+  | 'M68'
+  | 'M69';
 
 /**
  * 0.3.1 の文の直し（計画の「画面の文の案」。OQ6）：
@@ -34,6 +52,15 @@ export const MESSAGES: Readonly<Record<MessageId, string>> = {
   M39: 'つないでいる Apple のアカウントと違います。同じアカウントでサインインしてください',
   M42: 'いまはサインインできません。1 時間ほどたってから、もう一度お試しください',
   M63: '同じメールのアカウントが、別のサインイン（Apple か Google）で、もうあります。押し直しても、つながりません。最初に使ったサインインで、サインインしてください',
+  /**
+   * 0.4.0（U5。BR4.3）の文（案。本人は、承認の場で、できた画面で確かめる。番号は `functional-spec.md` の案どおり。M64＝S0 の 1 行〔`screenTexts.ts`〕・M70＝ログアウトの待つ間〔`settingsTexts.ts`〕）。
+   * 切り替えの失敗のうち、`network` は M8・`rate_limited` は M42・`email_exists` は M63 をそのまま使う
+   */
+  M65: 'アカウントを切り替えました',
+  M66: 'いま使っているアカウントです',
+  M67: 'このアカウントは、まだ使われていません。切り替えられません',
+  M68: '切り替えられませんでした。もう一度お試しください',
+  M69: 'ログアウトできませんでした。もう一度お試しください',
 };
 
 /** 次の振る舞い：to_home＝S2 へ／show_linked＝つないだ図にする／to_welcome_reset＝S0 へ（設定を初めの値に）／stay＝画面に残る／keep＝出している文を変えない／route＝文を出さず、route が決める */
@@ -63,7 +90,7 @@ type Row = {
   other: MessageId;
 };
 
-const TABLE: Readonly<Record<'start' | 'restore_welcome' | 'link' | 'restore_merge' | 'delete', Row>> = {
+const TABLE: Readonly<Record<'start' | 'restore_welcome' | 'link' | 'restore_merge' | 'delete' | 'logout' | 'switch', Row>> = {
   start: { success: { effect: 'to_home' }, byError: { rate_limited: 'M2', network: 'M8' }, other: 'M8' },
   restore_welcome: {
     success: { effect: 'to_home' },
@@ -80,6 +107,14 @@ const TABLE: Readonly<Record<'start' | 'restore_welcome' | 'link' | 'restore_mer
     success: { effect: 'to_welcome_reset' },
     byError: { network: 'M8', apple_reauth_required: 'M37', incomplete: 'M38', apple_revoke_failed: 'M25' },
     other: 'M25',
+  },
+  // U5（BR4.3）：ログアウトの成功は文を出さず、道に任せる（状態が not_started になり、S0 へ移る。`route`）。失敗は、どれも M69
+  logout: { success: { effect: 'route' }, byError: {}, other: 'M69' },
+  // U5（BR4.3）：切り替えの成功は M65・同じアカウントは M66（どちらも S9 に残る）。つながっていない ID は M67
+  switch: {
+    success: { effect: 'stay', byNotice: { none: 'M65', same_account: 'M66' } },
+    byError: { network: 'M8', not_linked: 'M67', rate_limited: 'M42', email_exists: 'M63' },
+    other: 'M68',
   },
 };
 

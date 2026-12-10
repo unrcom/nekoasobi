@@ -117,6 +117,10 @@ export type AppController = {
   link(provider: Provider): Promise<void>;
   restoreIntoLinked(provider: Provider): Promise<void>;
   deleteAccount(appleReauth?: boolean): Promise<void>;
+  /** U5（BR1.5）：S9b の「ログアウト」で 1 回頼む。設定・回数・印は書かない（BR5.1）。成功したら、状態が not_started になり、道が S0 へ移る */
+  logout(): Promise<void>;
+  /** U5（BR2.1）：S9 の「アカウントを切り替える」（Apple か Google）。確認の画面なし。設定・回数・印は書かない（BR5.1） */
+  switchAccount(provider: Provider): Promise<void>;
   retryPending(): Promise<{ ok: boolean }>;
   leaveWelcome(): Promise<void>;
   rereadAccountState(): Promise<void>;
@@ -760,6 +764,8 @@ export function createAppController(services: AppServices, announcer: Announcer,
     link: (p) => runOperation('link', () => account.link(p)),
     restoreIntoLinked: (p) => runOperation('restore_merge', () => account.restoreIntoLinked(p)),
     deleteAccount: (appleReauth) => runOperation('delete', () => account.deleteAccount(appleReauth), { afterAppleReauth: appleReauth === true }),
+    logout: () => runOperation('logout', () => account.logout()),
+    switchAccount: (p) => runOperation('switch', () => account.switchAccount(p)),
     async retryPending() {
       if (state.account.account.readStatus !== 'ok') {
         warnDrop('retry', 'unreadable');

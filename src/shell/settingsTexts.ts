@@ -74,6 +74,22 @@ export function deleteDialogParagraphs(pendingCount: number, linked: boolean): s
   return [t.base, t.M61, ...count, ...(linked ? [t.linked] : []), t.reset, t.irreversible];
 }
 
+/**
+ * S9b ログアウトの確認の画面の文（U5。BR4.2・BR4.5）と、S9 の 2 つのボタンの文。文は案（本人は、承認の場で、できた画面で確かめる）。
+ * 結果の文（M65〜M69）は `operationMessages.ts`、S0 の 1 行（M64）は `screenTexts.ts`。待つ間の文（M70）は、ここ
+ */
+export const LOGOUT_TEXT = {
+  title: 'ログアウトしますか？',
+  body: 'この端末の記録は、残ります。記録は、このアカウントのものとして残り、次に入ったアカウントには渡りません。もう一度、このアカウントで入ると、記録が見えます。',
+  confirm: 'ログアウト',
+  cancel: 'やめる',
+  /** M70：ログアウトしている間 */
+  M70: 'ログアウトしています',
+  /** S9 の「アカウント」の 2 つのボタン（linked のときだけ） */
+  switchButton: 'アカウントを切り替える',
+  logoutButton: 'ログアウト',
+} as const;
+
 /** S9a の下の文のあとのボタンの組：delete＝「消す」／retry＝「もう一度」／reauth＝「Apple でサインイン」。理由（M37〜M39・M8・M25）で決める */
 export type DeleteButtons = 'delete' | 'retry' | 'reauth';
 

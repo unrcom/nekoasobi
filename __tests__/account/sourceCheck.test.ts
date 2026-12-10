@@ -217,6 +217,32 @@ describe('U6 UT-35 どの流れのあとも、保存にあるキーが決めた�
     expectOnlyDecided(held);
   });
 
+  it('U5-NFR4.1: ログアウト・切り替え・入り直し：どの時点でも、キーは決めたものだけ（新しい保存のキーを足さない）。状態にアドレス・しるしが入らない', async () => {
+    const h = createAccountHarness({ time: NOW });
+    h.auth.linkedProvider = 'google';
+    h.auth.linkedEmail = EMAIL;
+    await h.padded.ensureMarkKey();
+    await h.putSession({ userId: USER_A });
+    await h.putState({ phase: 'linked', userId: USER_A, linkedProvider: 'google', lastServerContactAt: NOW });
+    h.ops.reply = (op) => (op === 'check_linked' ? ok({ linked: true }) : ok());
+    await open(h);
+    await keep(h, 'r1');
+    expectOnlyDecided(h);
+    // 切り替え（B へ）→ ログアウト → 同じアカウント（B）で入り直す
+    expect((await h.account.switchAccount('google')).status).toBe('succeeded');
+    await h.account.settled();
+    expectOnlyDecided(h);
+    expect((await h.account.logout()).status).toBe('succeeded');
+    await h.account.settled();
+    expectOnlyDecided(h);
+    expect(stateOnDisk(h)).toContain('logged_out');
+    expect((await h.account.restoreFromWelcome('google')).status).toBe('succeeded');
+    await h.account.settled();
+    expectOnlyDecided(h);
+    expect(stateOnDisk(h)).not.toContain(EMAIL);
+    expect(JSON.stringify(h.storage.disk.manifest())).not.toContain(EMAIL);
+  });
+
   it('U6-UT-35: 引き継ぎ：v0.2 のキー（置いたもの）は消え、残るのは、決めたキーと、今のプロジェクトのログインのキー・U3 の新しい設定のキーだけ', async () => {
     const h = createAccountHarness({ time: NOW });
     await h.padded.ensureMarkKey();

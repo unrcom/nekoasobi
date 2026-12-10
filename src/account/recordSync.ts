@@ -10,7 +10,9 @@
  *   通信がなくて（使えるセッションがなくて）送らなかったときは、数えない（BR3.3）
  * - **読めなかった記録のキー**：全体の写しを書かない。メモリにだけ置き（`unsaved`）、送ってみて結果を返す（送れなければ `failed`。`kept` にしない）。
  *   次の機会に読み直し、読めたら、ディスクとメモリを clientId で合わせて、そのとき初めて全体の写しを書く。一部を捨てる頼みは、そのとき実行する
- * - **捨てる道は 4 つだけ**（NFR5.3）：`device_deleted`（`reset`）・`account_gone`（`discardExcept`）・`expired_hold`（`discardOwner`）・`legacy_v1`。
+ * - **捨てる道は 4 つだけ**（NFR5.3）：`device_deleted`（`discardAll`。`reset`）・`account_gone`（`discardAll`）・`expired_hold`（`discardOwner`）・`legacy_v1`。
+ *   `discardAll` は、**対象のアカウントの記録と持ち主なしの記録だけ**を捨てる（U5。BR3.4・BR3.5・NFR4.6。ほかのアカウントの記録は残す）。
+ *   見える記録の決め（数・一覧。BR3.2）は `isVisibleRecord`・`summarizeVisible`、捨てる範囲は `inDiscardScope`（1 か所ずつ）
  *   上限・network・server_error・not_authenticated・知らない返事・保存のまちがいでは、捨てない。捨てた持ち主は「閉じた持ち主」にし、
  *   AccountService が持ち主を変えるまで、その持ち主の記録は書かずに `discarded`
  * - `account_gone`（決まった「アカウントがない」。BR3.8）：残りを送らず、AccountService に知らせる（記録を捨てるのは AccountService の頼み）
@@ -127,6 +129,34 @@ function newestFirst(a: PlayRecord, b: PlayRecord): number {
   return a.clientId < b.clientId ? 1 : a.clientId > b.clientId ? -1 : 0;
 }
 
+/**
+ * 見える記録（U5。BR3.2・NFR8.3。1 か所の決め）：仮でなく、かつ、持ち主がない、または、今の持ち主と同じ記録。
+ * 今の持ち主がいない（S0。`ownerUserId` が空）ときは、持ち主なしの記録だけが見える。数・一覧は、みなこの決めを読む。
+ * 「消す」「消えていた」の捨てる範囲は、この決めでなく、対象のアカウントの userId で決める（NFR4.6。`inDiscardScope`）。
+ */
+export function isVisibleRecord(record: PendingRecord, ownerUserId: string | undefined): boolean {
+  if (record.draft) return false;
+  const recordOwner = record.ownerUserId;
+  return !recordOwner || recordOwner === ownerUserId;
+}
+
+/** 見える記録の数と、送り直しが続けて失敗している記録があるか。記録 1 件につき 1 回見る、1 回の走査（NFR1.2） */
+export function summarizeVisible(records: readonly PendingRecord[], ownerUserId: string | undefined): { count: number; hasFailed: boolean } {
+  let count = 0;
+  let hasFailed = false;
+  for (const record of records) {
+    if (!isVisibleRecord(record, ownerUserId)) continue;
+    count += 1;
+    if (record.failures >= MAX_RETRY_FAILURES) hasFailed = true;
+  }
+  return { count, hasFailed };
+}
+
+/** 捨てる範囲（NFR4.6・BR3.4・BR3.5）：対象のアカウント（`userId`）の記録と、持ち主なしの記録。ほかのアカウントの記録は入れない。`userId` がなければ、持ち主なしだけ */
+export function inDiscardScope(record: PendingRecord, userId: string | undefined): boolean {
+  return !record.ownerUserId || (userId !== undefined && record.ownerUserId === userId);
+}
+
 type Attempt = 'sent' | 'kept' | 'failed' | 'gone';
 
 export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
@@ -163,14 +193,13 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
   /** この起動で書いた仮の clientId（遊びの途中の仮。起動のときに印を外さない）。本物に置き換わったら空にする */
   let liveDraftId: string | undefined;
 
-  /** 仮の記録は、件数・一覧に出さない（遊びの途中の置き場。起動時に本物になる） */
+  /**
+   * 数と失敗の印は、「見える記録」（`isVisibleRecord`。BR3.2）だけで数える（BR3.3）。仮の記録・ほかのアカウントの記録は入れない。
+   * `blocked`（記録のキーが読めなかった印）は、持ち主に関係なく、いまのまま
+   */
   const status = (): PendingStatus => {
-    const shown = all().filter((r) => !r.draft);
-    return {
-      count: shown.length,
-      hasFailed: shown.some((r) => r.failures >= MAX_RETRY_FAILURES),
-      blocked: loadState !== 'ok' || slot.isBlocked(),
-    };
+    const { count, hasFailed } = summarizeVisible(all(), owner.userId);
+    return { count, hasFailed, blocked: loadState !== 'ok' || slot.isBlocked() };
   };
 
   const emit = (extra: { clientId?: string; state?: RecordState } = {}) => {
@@ -248,10 +277,11 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
 
   const record = (clientId: string): PendingRecord | undefined => all().find((r) => r.clientId === clientId);
 
-  const handleGone = (): 'gone' => {
+  /** `ownerUserId` は、送った記録の持ち主（U5。知らせを出した時点の今の持ち主ではない。受け手が、今のアカウントと比べる） */
+  const handleGone = (ownerUserId: string | undefined): 'gone' => {
     for (const l of [...goneListeners]) {
       try {
-        l(owner.userId);
+        l(ownerUserId);
       } catch {
         // 知らせの先が失敗しても、結果は変えない
       }
@@ -275,10 +305,10 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
     if (!rec.ownerUserId || rec.ownerUserId !== owner.userId) return 'kept'; // 持ち主が今のアカウントのときだけ送る（BR3.2）
     if (!(await net.isOnline())) return 'kept'; // 通信がなくて送らなかった：失敗に数えない
     const usable = await session.getUsable(false);
-    if (usable.type === 'gone') return handleGone();
+    if (usable.type === 'gone') return handleGone(rec.ownerUserId);
     if (usable.type === 'ambiguous') {
       const diagnosis = await session.diagnose();
-      return diagnosis === 'gone' ? handleGone() : 'kept';
+      return diagnosis === 'gone' ? handleGone(rec.ownerUserId) : 'kept';
     }
     if (usable.type !== 'fresh') return 'kept'; // セッションなし・一時のまちがい：置いたまま（失敗に数えない）
     if (usable.userId !== rec.ownerUserId) return 'kept'; // 食い違い：どちらの持ち主の記録も、ほかのアカウントへ送らない
@@ -288,11 +318,11 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
       if (again.type === 'fresh' && again.userId === rec.ownerUserId) mapped = await insertOnce(rec);
       if (mapped.type === 'kind' && mapped.kind === 'not_authenticated') {
         const diagnosis = await session.diagnose();
-        return diagnosis === 'gone' ? handleGone() : 'kept'; // ログインの情報が使えない・一時のまちがい：記録は残す
+        return diagnosis === 'gone' ? handleGone(rec.ownerUserId) : 'kept'; // ログインの情報が使えない・一時のまちがい：記録は残す
       }
     }
     if (mapped.type === 'ok') return 'sent';
-    if (mapped.type === 'gone') return handleGone();
+    if (mapped.type === 'gone') return handleGone(rec.ownerUserId);
     if (mapped.warn) log.emitOnce('unexpected_reply', `table:${mapped.warn.status ?? ''}`, { kind: 'table', status: mapped.warn.status });
     log.emitThrottled('send_failed', 'send', 10 * 60 * 1000, { kind: mapped.type === 'kind' ? mapped.kind : mapped.type });
     return 'failed';
@@ -450,29 +480,55 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
       emit();
     },
 
-    async clearOwner(options) {
+    /** 指したアカウントの記録だけ、持ち主を空にする（BR3.6）。ほかのアカウントの記録は、持ち主を変えない */
+    async clearOwner(userId) {
       await ensureLoaded();
-      await mutateRecords((cur) =>
-        cur.map((r) => (r.ownerUserId && r.ownerUserId !== options?.except ? { ...r, ownerUserId: undefined } : r)),
-      );
+      await mutateRecords((cur) => cur.map((r) => (r.ownerUserId === userId ? { ...r, ownerUserId: undefined } : r)));
       emit();
     },
 
-    async discardAll(reason: DiscardReason) {
+    /**
+     * 対象のアカウントの記録と、持ち主なしの記録だけを捨てる（BR3.4・BR3.5・NFR4.6）。ほかのアカウントの記録は残す。
+     * `device_deleted`：キー全体を、残す記録で書き直す（`reset`。読めなかった印のあるキーにも書ける。残す記録は、メモリにある分だけ）。
+     * `account_gone`：列から外す（読めなかったキーでは、次の機会に回す）。どちらも、範囲は渡された `userId` で決める（今の持ち主の知らせは使わない）。
+     * 捨てた件数と、ほかのアカウントの記録を残した件数を、数だけログに残す（NFR8.9）
+     */
+    async discardAll(reason: DiscardReason, userId: string | undefined) {
       await ensureLoaded();
+      if (reason !== 'device_deleted' && reason !== 'account_gone') {
+        log.emit('operation_failed', { reason: 'discard_refused', kind: reason }); // 捨ててよい道は 4 つだけ（NFR5.3）
+        return;
+      }
       if (reason === 'device_deleted') {
-        close([owner.userId, ...all().map((r) => r.ownerUserId)]);
-        const ids = all().map((r) => r.clientId);
-        volatile = [];
-        const result = await slot.reset([]);
-        if (result.status === 'ok' && loadState !== 'ok') loadState = 'ok'; // reset が書けた：印が消えた
-        deferred = [];
+        close([userId]);
+        const ids = all().filter((r) => inDiscardScope(r, userId)).map((r) => r.clientId);
+        const keep = all().filter((r) => !inDiscardScope(r, userId));
+        const wasOk = loadState === 'ok';
+        volatile = wasOk ? [] : keep;
+        const result = await slot.reset(keep);
+        if (result.status === 'ok' && !wasOk) {
+          loadState = 'ok'; // reset が書けた：印が消えた
+          volatile = [];
+          const pendingDiscards = deferred; // 読めなかった間に頼まれた、一部を捨てる頼み：読めたので、いま実行する（reconcile は、読めているときは走らない）
+          deferred = [];
+          for (const run of pendingDiscards) await run();
+        }
         for (const id of ids) setState(id, 'discarded');
+        log.emit('records_discarded', { reason, count: ids.length, kept: keep.length });
         emit();
         return;
       }
-      if (reason === 'account_gone') return self.discardExcept(undefined, reason);
-      log.emit('operation_failed', { reason: 'discard_refused', kind: reason }); // 捨ててよい道は 4 つだけ（NFR5.3）
+      const run = async () => {
+        const ids = all().filter((r) => inDiscardScope(r, userId)).map((r) => r.clientId);
+        const kept = all().length - ids.length;
+        close([userId]);
+        await mutateRecords((cur) => cur.filter((r) => !inDiscardScope(r, userId)));
+        for (const id of ids) setState(id, 'discarded');
+        log.emit('records_discarded', { reason, count: ids.length, kept });
+        emit();
+      };
+      if (loadState !== 'ok') deferred.push(run);
+      else await run();
     },
 
     async acknowledgeLoss() {
@@ -505,24 +561,6 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
         emit();
       };
       if (loadState !== 'ok') deferred.push(run); // 読めなかったキーでは実行せず、次の機会に回す
-      else await run();
-    },
-
-    async discardExcept(userId, reason) {
-      await ensureLoaded();
-      if (reason !== 'account_gone') {
-        log.emit('operation_failed', { reason: 'discard_refused', kind: reason });
-        return;
-      }
-      const run = async () => {
-        const dropped = all().filter((r) => userId === undefined || r.ownerUserId !== userId);
-        close([owner.userId, ...dropped.map((r) => r.ownerUserId)].filter((o) => o !== userId));
-        const ids = dropped.map((r) => r.clientId);
-        await mutateRecords((cur) => cur.filter((r) => userId !== undefined && r.ownerUserId === userId));
-        for (const id of ids) setState(id, 'discarded');
-        emit();
-      };
-      if (loadState !== 'ok') deferred.push(run);
       else await run();
     },
 
@@ -561,7 +599,7 @@ export function createRecordSync(deps: RecordSyncDeps): RecordSyncService {
 
     async listRecords(): Promise<ListRecordsResult> {
       await ensureLoaded();
-      const local = all().filter((r) => !r.draft && (!r.ownerUserId || r.ownerUserId === owner.userId)); // 仮は出さない
+      const local = all().filter((r) => isVisibleRecord(r, owner.userId)); // 見える記録だけ（BR3.2。仮・ほかのアカウントの記録は出さない）
       const pendingOnly: ListedRecord[] = local
         .map((r) => ({ record: toPlayRecord(r), pendingOnDevice: true }))
         .sort((a, b) => newestFirst(a.record, b.record));

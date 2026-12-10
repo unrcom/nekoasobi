@@ -167,6 +167,32 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
     }
   });
 
+  it('U5 BR4.4: ログアウトした（not_started・logged_out）：見出しの下に M64 の 1 行。ほかのわけの 1 行は出ない。「はじめる」「前に使っていたアカウントで入る」は、いつもどおりある', async () => {
+    const rig = createRig();
+    await mount(rig, { phase: 'not_started', goneReason: 'logged_out' as never });
+    expect(screen.getByTestId('welcome-reason')).toHaveTextContent(WELCOME_TEXT.M64);
+    expect(WELCOME_TEXT.M64).toContain('ログアウトしました');
+    expect(WELCOME_TEXT.M64).toContain('記録は、この端末に残っています');
+    for (const other of [WELCOME_TEXT.M26, WELCOME_TEXT.M27, WELCOME_TEXT.M35, WELCOME_TEXT.M36]) expect(screen.queryByText(other)).toBeNull();
+    expect(screen.getByTestId('welcome-start')).toBeTruthy();
+    expect(screen.getByTestId('welcome-account')).toBeTruthy();
+    // 見出しの下・説明の前（わけの 1 行の置き場。ほかのわけと同じ）
+    const tree = JSON.stringify(screen.toJSON());
+    expect(tree.indexOf('"testID":"welcome-heading"')).toBeLessThan(tree.indexOf('"testID":"welcome-reason"'));
+  });
+
+  it('U5 BR5.1: 設定・回数・印に触れない：ログアウトのあとの S0 でも、設定の保存の数は、ほかのわけの S0 と同じ（1 行は、読むだけ）。設定を初めの値に戻さない', async () => {
+    const saves = async (goneReason: string) => {
+      const rig = createRig();
+      const { unmount } = await mount(rig, { phase: 'not_started', goneReason: goneReason as never });
+      const counts = { save: rig.settings.counts.save, reset: rig.settings.counts.reset };
+      await unmount();
+      return counts;
+    };
+    expect(await saves('logged_out')).toEqual(await saves('session_lost'));
+    expect((await saves('logged_out')).reset).toBe(0);
+  });
+
   it('M12 は showLegacyNotice のときだけ。わけの 1 行と両方あれば、両方出る。M54 は片付け中（cleanupPending）だけ', async () => {
     const rig = createRig();
     rig.legacy.setResult({ showLegacyNotice: true });

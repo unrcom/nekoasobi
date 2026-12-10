@@ -24,6 +24,8 @@ export type AllowedFields = {
   status?: number | string;
   attempt?: number;
   nulls?: number;
+  /** U5（NFR8.9）：捨てたとき、ほかのアカウントの記録を何件残したか（数だけ。どのアカウントの分かは書かない） */
+  kept?: number;
 };
 
 const ALLOWED_NAMES: ReadonlySet<string> = new Set([
@@ -37,6 +39,7 @@ const ALLOWED_NAMES: ReadonlySet<string> = new Set([
   'status',
   'attempt',
   'nulls',
+  'kept',
 ]);
 
 export type AccountLogEvent =
@@ -56,7 +59,11 @@ export type AccountLogEvent =
   | 'random_failed'
   | 'unexpected_reply'
   | 'cleanup_pending'
-  | 'invalid_transition';
+  | 'invalid_transition'
+  /** U5（NFR8.9）：記録を捨てた（数だけ。`reason`・`count`＝捨てた件数・`kept`＝ほかのアカウントの記録を残した件数） */
+  | 'records_discarded'
+  /** U5（NFR8.7）：ログアウト・切り替えの前の送りを待つ上限に着いた。失敗ではない（残して先に進む）。`kind` ＝ logout・switch */
+  | 'flush_limit_reached';
 
 export type AccountLogSink = (line: string) => void;
 

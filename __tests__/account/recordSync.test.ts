@@ -214,7 +214,7 @@ describe('U6 UT-12 持ち主・閉じた持ち主・受けない状態', () => {
     const h = createHarness();
     h.net.online = false;
     await h.sync.saveRecord(record('c1'));
-    await h.sync.discardAll('device_deleted'); // A を閉じた持ち主にする
+    await h.sync.discardAll('device_deleted', USER_A); // A を閉じた持ち主にする（対象のアカウントを指す。U5・NFR4.6）
     expect((await h.sync.saveRecord(record('c2'))).outcome).toBe('discarded');
     h.sync.currentOwner({ userId: USER_A, accepting: true }); // 同じ持ち主のまま：閉じたまま
     expect((await h.sync.saveRecord(record('c3'))).outcome).toBe('discarded');
@@ -268,17 +268,17 @@ describe('U6 UT-18 記録を捨てる道は 4 つだけ', () => {
     expect(JSON.parse(h.storage.disk.file(KEY) as string)).toHaveLength(1);
   });
 
-  it('U6-UT-18: 捨てる頼みは、4 つの理由の道だけ受ける：device_deleted（discardAll）・account_gone（discardAll / discardExcept）・expired_hold（discardOwner）・legacy_v1（discardLegacy）。ほかの理由は断る', async () => {
+  it('U6-UT-18: 捨てる頼みは、4 つの理由の道だけ受ける：device_deleted・account_gone（どちらも discardAll。対象のアカウントを指す）・expired_hold（discardOwner）・legacy_v1（discardLegacy）。ほかの理由は断る', async () => {
     const h = createHarness();
     h.net.online = false;
     await h.sync.saveRecord(record('c1'));
-    await h.sync.discardAll('expired_hold'); // この道では受けない
-    await h.sync.discardAll('legacy_v1'); // 同じ
+    await h.sync.discardAll('expired_hold', USER_A); // この道では受けない
+    await h.sync.discardAll('legacy_v1', USER_A); // 同じ
     await h.sync.discardOwner(USER_A, 'device_deleted'); // 同じ
-    await h.sync.discardExcept(undefined, 'expired_hold'); // 同じ
+    await h.sync.discardAll('owner_closed', USER_A); // 同じ
     expect(h.sync.pendingRecords()).toHaveLength(1);
     expect(h.lines.filter((l) => l.includes('discard_refused'))).toHaveLength(4);
-    await h.sync.discardAll('account_gone');
+    await h.sync.discardAll('account_gone', USER_A);
     expect(h.sync.pendingRecords()).toHaveLength(0);
   });
 
@@ -606,7 +606,7 @@ describe('U6 XT-06〜XT-08 U8 が読む recordState・購読・書き込み', ()
     h.net.online = false;
     await h.sync.saveRecord(record('c1'));
     const release = h.storage.hold();
-    const clearing = h.sync.discardAll('device_deleted');
+    const clearing = h.sync.discardAll('device_deleted', USER_A);
     await Promise.resolve();
     h.sync.currentOwner({ userId: undefined, accepting: true }); // 持ち主を変える（閉じた持ち主は開く）
     const during = await h.sync.saveRecord(record('c2')); // reset の窓の間
@@ -770,7 +770,7 @@ describe('U6 UT-43e 読めなかった記録のキー：全体の写しを書か
     const run = await launchWithUnreadableRecords();
     const h = createHarness({ storage: run });
     await h.sync.init();
-    await h.sync.discardAll('device_deleted');
+    await h.sync.discardAll('device_deleted', USER_A);
     expect(JSON.parse(run.disk.file(KEY) as string)).toEqual([]);
     expect(h.sync.status().blocked).toBe(false);
     h.net.online = false;
@@ -781,7 +781,7 @@ describe('U6 UT-43e 読めなかった記録のキー：全体の写しを書か
   });
 });
 
-describe('U6 UT-04 持ち主の頼み（discardOwner・discardExcept・clearOwner・閉じた持ち主）', () => {
+describe('U6 UT-04 持ち主の頼み（discardOwner・discardAll・clearOwner・閉じた持ち主）', () => {
   async function withTwoOwners() {
     const h = createHarness({ userId: USER_A });
     h.net.online = false;
@@ -804,24 +804,24 @@ describe('U6 UT-04 持ち主の頼み（discardOwner・discardExcept・clearOwne
     expect((await h.sync.saveRecord(record('b2'))).outcome).toBe('kept'); // 名指しされなかった持ち主：ふつうに書く
   });
 
-  it('U6-UT-04: discardExcept(owner) は、owner の記録を残して、ほかをすべて捨てる。残す持ち主がなければ全部', async () => {
+  it('U6-UT-04（U5 で直した）: discardAll(account_gone, owner) は、owner の記録と持ち主なしの記録だけを捨てて、ほかの持ち主の記録を残す。owner がなければ、持ち主なしだけ（BR3.5・NFR4.6）', async () => {
     const h = await withTwoOwners();
-    await h.sync.discardExcept(USER_B, 'account_gone');
+    await h.sync.discardAll('account_gone', USER_A);
     expect(h.sync.pendingRecords().map((r) => r.clientId)).toEqual(['b1']);
-    const all = await withTwoOwners();
-    await all.sync.discardExcept(undefined, 'account_gone');
-    expect(all.sync.pendingRecords()).toHaveLength(0);
+    const none = await withTwoOwners();
+    await none.sync.discardAll('account_gone', undefined);
+    expect(none.sync.pendingRecords().map((r) => r.clientId).sort()).toEqual(['a1', 'b1']);
   });
 
-  it('U6-UT-04: clearOwner は、記録を捨てずに持ち主を空にする。except の持ち主の記録は空にしない。閉じた持ち主は作らない', async () => {
+  it('U6-UT-04（U5 で直した）: clearOwner は、記録を捨てずに、指した持ち主の記録だけ持ち主を空にする。ほかの持ち主の記録は変えない。閉じた持ち主は作らない（BR3.6）', async () => {
     const h = await withTwoOwners();
-    await h.sync.clearOwner({ except: USER_B });
+    await h.sync.clearOwner(USER_A);
     const owners = Object.fromEntries(h.sync.pendingRecords().map((r) => [r.clientId, r.ownerUserId]));
     expect(owners).toEqual({ a1: undefined, b1: USER_B, n1: undefined });
     h.sync.currentOwner({ userId: USER_A, accepting: true });
     expect((await h.sync.saveRecord(record('a2'))).outcome).toBe('kept'); // 閉じた持ち主は作られていない
-    await h.sync.clearOwner();
-    expect(h.sync.pendingRecords().every((r) => r.ownerUserId === undefined)).toBe(true);
+    await h.sync.clearOwner(USER_B);
+    expect(h.sync.pendingRecords().find((r) => r.clientId === 'b1')?.ownerUserId).toBeUndefined();
   });
 
   it('U6-UT-04: assignOwner は、持ち主のない記録だけに持ち主を入れる（すでにある持ち主は変えない）', async () => {
@@ -846,13 +846,16 @@ describe('U6 UT-04 持ち主の頼み（discardOwner・discardExcept・clearOwne
     expect(await h.sync.flushOwned()).toBe(false);
   });
 
-  it('U6-UT-04: discardAll(device_deleted) のあと、保存の中身は空で、持ち主ごとに閉じる。`reset` が終わったあとの読みは、初めの値', async () => {
+  it('U6-UT-04（U5 で直した）: discardAll(device_deleted, owner) のあと、保存の中身は、ほかの持ち主の記録だけ。消した持ち主だけが閉じる（ほかの持ち主は閉じない。BR3.4）', async () => {
     const h = await withTwoOwners();
-    await h.sync.discardAll('device_deleted');
-    expect(JSON.parse(h.storage.disk.file(KEY) as string)).toEqual([]);
-    expect(['a1', 'b1', 'n1'].map((id) => h.sync.recordState(id))).toEqual(['discarded', 'discarded', 'discarded']);
+    await h.sync.discardAll('device_deleted', USER_A);
+    expect(JSON.parse(h.storage.disk.file(KEY) as string).map((r: { clientId: string }) => r.clientId)).toEqual(['b1']);
+    expect(['a1', 'n1'].map((id) => h.sync.recordState(id))).toEqual(['discarded', 'discarded']);
+    expect(h.sync.recordState('b1')).toBe('kept');
+    h.sync.currentOwner({ userId: USER_A, accepting: true });
+    expect((await h.sync.saveRecord(record('a2'))).outcome).toBe('discarded'); // 消した持ち主は閉じる
     h.sync.currentOwner({ userId: USER_B, accepting: true });
-    expect((await h.sync.saveRecord(record('b2'))).outcome).toBe('discarded');
+    expect((await h.sync.saveRecord(record('b2'))).outcome).toBe('kept'); // ほかの持ち主は閉じない
   });
 });
 
@@ -967,7 +970,7 @@ describe('U6 B-10: 仮の記録（saveDraft）', () => {
     expect(h.sync.pendingRecords()[0].ownerUserId).toBeUndefined();
     await h.sync.assignOwner(USER_A);
     expect(h.sync.pendingRecords()[0]).toMatchObject({ ownerUserId: USER_A, draft: true });
-    await h.sync.discardAll('device_deleted');
+    await h.sync.discardAll('device_deleted', USER_A);
     expect(JSON.parse(h.storage.disk.file(KEY) as string)).toEqual([]);
   });
 

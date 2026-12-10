@@ -81,9 +81,9 @@ describe('U6 UT-14 消す・まとめるの順と、途中で止めて開き直�
       return okReply();
     };
     const origDiscard = h.records.discardAll.bind(h.records);
-    h.records.discardAll = async (reason) => {
+    h.records.discardAll = async (reason, userId) => {
       order.push('discardAll');
-      return origDiscard(reason);
+      return origDiscard(reason, userId);
     };
     const origClear = h.session.clear.bind(h.session);
     h.session.clear = async (reason) => {
@@ -223,9 +223,9 @@ describe('U6 UT-15 消すの後片付けの止めた形（SD7）', () => {
       snaps[name] ??= reopen(h);
     };
     const origDiscard = h.records.discardAll.bind(h.records);
-    h.records.discardAll = async (reason) => {
+    h.records.discardAll = async (reason, userId) => {
       snap('marked'); // 印のあと
-      await origDiscard(reason);
+      await origDiscard(reason, userId);
       snap('discarded'); // 記録を捨てたあと
     };
     const origClear = h.session.clear.bind(h.session);

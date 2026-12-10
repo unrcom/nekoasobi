@@ -380,12 +380,13 @@ describe('今井さん：縦スクロールのバーを出さない（B-35。US2
   test('AC2.5.1 画面（src/screens・app）の縦スクロールの部品は、全部 showsVerticalScrollIndicator={false}。S0・S2・S6・S7・S8・S9・「遊ぶ前に」を含む', () => {
     const files = [...sourceFilesUnder(join(ROOT, 'src', 'screens')), ...sourceFilesUnder(join(ROOT, 'app')), ...sourceFilesUnder(join(ROOT, 'src', 'ui'))];
     const hits = files.flatMap((file) => openingTagsOf(readFileSync(file, 'utf8'), SCROLLERS).map((t) => ({ file: relative(ROOT, file), ...t })));
-    // 取りこぼしを見張る：画面のスクロール部品は 9 つ（S0・S2・S6 の一覧・S7・S8・S9・遊ぶ前に・確かめ用の一時の画面・0.4.0 U3 の種類の一覧）
+    // 取りこぼしを見張る：画面のスクロール部品は 10 個（S0・S2・S6 の一覧・S7・S8・S9・遊ぶ前に・確かめ用の一時の画面・0.4.0 U3 の種類の一覧・0.4.0 U5 の S9b）
     expect(hits.map((h) => h.file).sort()).toEqual(
       [
         'app/guide.tsx',
         'app/temp-check.tsx',
         'src/screens/HomeScreen.tsx',
+        'src/screens/LogoutConfirmScreen.tsx',
         'src/screens/PreyOrderScreen.tsx',
         'src/screens/PreySettingsScreen.tsx',
         'src/screens/RecordsScreen.tsx',

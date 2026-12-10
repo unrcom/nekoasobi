@@ -63,17 +63,25 @@ export type OwnerState = { userId?: string; accepting: boolean };
 export type RecordSyncOwnerPort = {
   currentOwner(owner: OwnerState): void;
   assignOwner(userId: string): Promise<void>;
-  /** 持ち主を空にする（捨てない）。`except` の持ち主の記録は空にしない（SD8） */
-  clearOwner(options?: { except?: string }): Promise<void>;
-  /** 送れていない記録をすべて捨てる（SD5 の `reset`） */
-  discardAll(reason: DiscardReason): Promise<void>;
+  /**
+   * 持ち主を空にする（捨てない）。**指したアカウントの記録だけ**を空にする（U5・BR3.6。「ただし、この持ち主は除く」の形と、全員分を空にする形は、なくした）
+   */
+  clearOwner(userId: string): Promise<void>;
+  /**
+   * 対象のアカウント（`userId`）の記録と、持ち主なしの記録だけを捨てる。**ほかのアカウントの記録は残す**（U5・BR3.4・BR3.5・NFR4.6）。
+   * 理由は 2 つだけ：`device_deleted`（記録とアカウントを消す。キーを `reset` で書く）・`account_gone`（アカウントがない。列から外す）。ほかの理由は断る（NFR5.3）。
+   * 範囲は、今の持ち主の知らせでなく、渡された `userId` で決める（片付けを止めている間は、今の持ち主が空になるため。NFR4.6）。`userId` がなければ、持ち主なしの記録だけ
+   */
+  discardAll(reason: DiscardReason, userId: string | undefined): Promise<void>;
   /** 持ち主を指して捨てる（SD8 の (c)） */
   discardOwner(userId: string, reason: DiscardReason): Promise<void>;
-  /** `except` の持ち主以外を捨てる（BR8.3。SD8） */
-  discardExcept(userId: string | undefined, reason: DiscardReason): Promise<void>;
   /** 今のアカウントの分を全部送り、全部送れたかを返す（BR6.1） */
   flushOwned(): Promise<boolean>;
-  /** 記録を送って `account_gone` が返ったと知らせる先（BR3.8・BR8.4） */
+  /**
+   * 記録を送って `account_gone` が返ったと知らせる先（BR3.8・BR8.4）。
+   * `userId` は、**送った記録の持ち主**（知らせを出した時点の今の持ち主ではない。U5・承認の場の点 2・NFR6.3）。
+   * 受け手は、今のアカウントと違えば、何もしない（10 秒の上限に着いたあとも続く送りが、切り替えた先を「消えていた」にしないため）
+   */
   onAccountGone(listener: (userId: string | undefined) => void): () => void;
   /** v0.2 の `nekoui.pending.v1` を捨てる（BR11.5） */
   discardLegacy(): Promise<{ ok: boolean }>;

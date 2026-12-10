@@ -8,6 +8,8 @@
  * 操作が走っている間は、結果が返るまで「< ホーム」・Android の戻る・スワイプを止める（FR9.7）。結果の文は、この画面を開いたあとの操作のものだけ。
  * 「記録とアカウントを消す」は、S9a のダイアログを開く（操作はまだ始めない）。「消す」を押して、初めて U6 の `deleteAccount` を呼ぶ。
  * 消せたら、U6 が not_started にして、Navigation が S0 へ移す（この画面は外れる。戻る先は残らない）。U6 を直接呼ばない：すべて AccountContext の関数を通る。
+ * U5（0.4.0）：つないだ人（linked）には、「アカウントを切り替える」（見出しの下の Apple・Google。確認なしで `switchAccount`）と「ログアウト」（S9b を開くだけ。操作は、まだ始めない。BR1.5）を足した。
+ * 切り替えの間は、ほかのボタンと同じ latch で押せなくし、「< ホーム」・戻る・スワイプを止める（BR4.5）。結果の文（M65〜M68）は、操作の結果の表から出すだけ。ログアウトの結果は、S9b（`LogoutConfirmScreen`）で扱う。
  */
 import { useNavigation, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -41,7 +43,10 @@ import { colors, fontSize, spacing } from '../ui/theme';
 /** M22 を出す項目の名前（`updateSettings` に渡す `field`。画面ごとに、この名前の下に出す） */
 const FIELD = { playCap: 'playCap', camera: 'camera', absentEnd: 'absentEnd', bored: 'bored', sound: 'sound', background: 'background' } as const;
 
-type Action = { kind: 'restore'; provider: Provider } | { kind: 'delete'; appleReauth: boolean };
+type Action = { kind: 'restore'; provider: Provider } | { kind: 'switch'; provider: Provider } | { kind: 'delete'; appleReauth: boolean };
+
+/** S9b ログアウトの確認の画面の道（`app/logout.tsx`。U5。BR4.2） */
+export const LOGOUT_ROUTE = '/logout';
 
 export type SettingsScreenProps = {
   /** 「< ホーム」・見出しなどへフォーカスを移すとき、端末の取っ手を取る関数（初めは `findNodeHandle`。端末の部品のないテストが差しかえる） */
@@ -75,15 +80,35 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
         ? 'restoring'
         : op.kind === 'delete'
           ? 'deleting'
-          : 'none'
+          : op.kind === 'switch'
+            ? 'switching'
+            : op.kind === 'logout'
+              ? 'loggingOut'
+              : 'none'
     : 'none';
 
-  // ボタン（「記録を守る」のサインイン・消す）は 1 つの latch を分け合う（どれかを押した同期で、まとめて押せなくなる）
+  // ボタン（「記録を守る」のサインイン・切り替えのサインイン・消す）は 1 つの latch を分け合う（どれかを押した同期で、まとめて押せなくなる）
   const { press, pressing } = usePressOnce((action: Action) => {
     if (action.kind === 'restore') return account.restoreIntoLinked(action.provider);
+    if (action.kind === 'switch') return account.switchAccount(action.provider);
     return account.deleteAccount(action.appleReauth);
   });
   const busy = running || pressing;
+
+  // 「ログアウト」は S9b を開くだけ（BR1.5）。二度押しで S9b が 2 つ重ならないよう、S9 に戻る（focus）まで 1 回だけ開く
+  const logoutOpening = useRef(false);
+  useEffect(
+    () =>
+      navigation.addListener?.('focus', () => {
+        logoutOpening.current = false;
+      }),
+    [navigation],
+  );
+  const openLogout = () => {
+    if (logoutOpening.current) return;
+    logoutOpening.current = true;
+    router.push(LOGOUT_ROUTE);
+  };
 
   // 待つ間は、「< ホーム」・Android の戻る・スワイプを止める（FR9.7・FR11.4）
   const setGestureEnabled = useCallback((enabled: boolean) => navigation.setOptions({ gestureEnabled: enabled }), [navigation]);
@@ -104,7 +129,7 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
 
   /* ---------- アカウントの結果の文 ---------- */
   const accountResult =
-    result && (result.kind === 'link' || result.kind === 'restore_merge') && result.message && result.tone !== 'none'
+    result && (result.kind === 'link' || result.kind === 'restore_merge' || result.kind === 'switch') && result.message && result.tone !== 'none'
       ? { text: MESSAGES[result.message], tone: result.tone }
       : undefined;
 
@@ -228,6 +253,8 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
           linkedFocusRef={linkedRef}
           deleteButtonRef={deleteRef}
           onRestore={(provider) => press({ kind: 'restore', provider })}
+          onSwitch={(provider) => press({ kind: 'switch', provider })}
+          onLogout={openLogout}
           onDelete={() => setDialogOpen(true)}
           testID="settings-account"
         />

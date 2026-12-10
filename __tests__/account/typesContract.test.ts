@@ -11,7 +11,7 @@ import type {
   RecordSyncEvent,
   RecordSyncForPlay,
 } from '../../src/account/recordSyncTypes';
-import type { LoginRestore, StorageKind } from '../../src/account/types';
+import type { AccountNotice, AccountOperationKind, GoneReason, LoginRestore, StorageKind } from '../../src/account/types';
 
 /** U8 が使う口は、この 4 つだけ（C-B6。0.3.1 の B-10 で、仮の記録の `saveDraft` を足した） */
 type PlayPort = Pick<RecordSync, 'saveRecord' | 'saveDraft' | 'recordState' | 'subscribe'>;
@@ -101,6 +101,45 @@ describe('U6 types contract', () => {
       'loginRestore',
     ];
     expect(new Set(members).size).toBe(15);
+  });
+
+  it('U5-型: logout・switchAccount が AccountService の口にある。わけに logged_out・操作の種類に logout・switch・知らせに same_account がある。知らない値は代入できない', () => {
+    const members: Array<keyof AccountService> = ['logout', 'switchAccount'];
+    expect(members).toHaveLength(2);
+    const reasons: GoneReason[] = ['other_device', 'inactive', 'merged', 'session_lost', 'logged_out'];
+    expect(new Set(reasons).size).toBe(5);
+    const kinds: AccountOperationKind[] = ['start', 'link', 'restore_welcome', 'restore_merge', 'delete', 'logout', 'switch'];
+    expect(new Set(kinds).size).toBe(7);
+    const notices: AccountNotice[] = ['none', 'linked_no_records', 'restored', 'unfinished_delete', 'same_account'];
+    expect(new Set(notices).size).toBe(5);
+    // @ts-expect-error 知らない値は代入できない
+    const badReason: GoneReason = 'signed_out';
+    expect(badReason).toBe('signed_out');
+    // @ts-expect-error ログアウトの口は、引数を取らない（確認の画面は、画面の側）
+    const noArgs: Parameters<AccountService['logout']> = ['google'];
+    expect(noArgs).toHaveLength(1);
+  });
+
+  it('U5-型: RecordSync の持ち主の口は、持ち主を指す形（全員を空にする・「ただし、この持ち主は除く」の形を、型で作れない）', () => {
+    const port: Pick<RecordSync, 'clearOwner' | 'discardAll'> = {
+      async clearOwner(userId) {
+        expect(typeof userId).toBe('string');
+      },
+      async discardAll(reason, userId) {
+        expect([reason, userId]).toBeDefined();
+      },
+    };
+    // 型の確かめだけ（呼ばない）：次の 3 つの呼び出しは、型の誤りになる
+    const typeOnly = () => {
+      // @ts-expect-error 持ち主を指さない呼び出しは作れない（BR3.6）
+      void port.clearOwner();
+      // @ts-expect-error 対象のアカウントを指さない「消す」は作れない（NFR4.6）
+      void port.discardAll('device_deleted');
+      // @ts-expect-error `{ except }` の形は、もうない
+      void port.clearOwner({ except: 'user-a' });
+    };
+    expect(typeof typeOnly).toBe('function');
+    expect(Object.keys(port).sort()).toEqual(['clearOwner', 'discardAll']);
   });
 
   it('U6-XT-10: the RecordSync notification carries the status and may name one record (C-B2)', () => {

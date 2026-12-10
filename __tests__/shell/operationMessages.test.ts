@@ -79,6 +79,44 @@ describe('UT-10: 結果の表（SD5）', () => {
     expect(messageFor(failed('link', 'not_authenticated'), { afterAppleReauth: true })).toEqual(err('M10'));
   });
 
+  // U5（0.4.0。BR4.3）：ログアウト・切り替えの行。文は `functional-spec.md` の「文」の案のとおり（番号は M65〜M69。M64 は S0 の 1 行・M70 はログアウトの待つ間）
+  it('U5 logout：できたら文を出さず、道に任せる（route）。失敗は、まちがいの種類によらず M69。account_gone は文なし（route）', () => {
+    expect(messageFor(ok('logout'))).toEqual({ tone: 'none', effect: 'route' });
+    for (const e of ['network', 'server_error', 'invalid_request', 'not_authenticated', 'incomplete', 'busy'] as const) {
+      expect(messageFor(failed('logout', e))).toMatchObject({ message: 'M69', tone: 'error', effect: 'stay' });
+    }
+    expect(messageFor(failed('logout', 'account_gone'))).toEqual({ tone: 'none', effect: 'route' });
+    expect(messageFor(failed('logout', 'cancelled'))).toEqual({ tone: 'none', effect: 'keep' });
+  });
+
+  it('U5 switch：できたら M65・同じアカウント（same_account）は M66（どちらも S9 に残る。ふつうの色）。failed は、network が M8・rate_limited が M42・email_exists が M63・not_linked が M67・そのほかが M68', () => {
+    expect(messageFor(ok('switch'))).toEqual({ message: 'M65', tone: 'info', effect: 'stay' });
+    expect(messageFor(ok('switch', 'same_account'))).toEqual({ message: 'M66', tone: 'info', effect: 'stay' });
+    expect(messageFor(failed('switch', 'network'))).toEqual(err('M8'));
+    expect(messageFor(failed('switch', 'rate_limited'))).toEqual(err('M42'));
+    expect(messageFor(failed('switch', 'email_exists'))).toEqual(err('M63'));
+    expect(messageFor(failed('switch', 'not_linked'))).toEqual(err('M67'));
+    for (const e of ['server_error', 'invalid_request', 'not_authenticated', 'incomplete'] as const) expect(messageFor(failed('switch', e))).toEqual(err('M68'));
+    expect(messageFor(failed('switch', 'account_gone'))).toEqual({ tone: 'none', effect: 'route' });
+    expect(messageFor(failed('switch', 'cancelled'))).toEqual({ tone: 'none', effect: 'keep' });
+    expect(messageFor(failed('switch', 'busy'))).toEqual({ ...err('M68'), warn: 'busy' });
+    expect(messageFor(failed('switch', 'unknown'))).toEqual({ ...err('M68'), warn: 'unknown_error' });
+  });
+
+  it('U5 文の案：M65〜M69 は、案のとおり。ほかの文と重ならない。Apple・Google の名前やアドレスを入れない', () => {
+    expect(MESSAGES.M65).toBe('アカウントを切り替えました');
+    expect(MESSAGES.M66).toBe('いま使っているアカウントです');
+    expect(MESSAGES.M67).toBe('このアカウントは、まだ使われていません。切り替えられません');
+    expect(MESSAGES.M68).toBe('切り替えられませんでした。もう一度お試しください');
+    expect(MESSAGES.M69).toBe('ログアウトできませんでした。もう一度お試しください');
+    expect(new Set(Object.values(MESSAGES)).size).toBe(Object.values(MESSAGES).length);
+  });
+
+  it('U5: boundary の readOperation を通した logout・switch・same_account の値で、同じ答えになる', () => {
+    expect(messageFor(readOperation({ kind: 'logout', status: 'failed', error: { kind: 'server_error' } }).value)).toEqual(err('M69'));
+    expect(messageFor(readOperation({ kind: 'switch', status: 'succeeded', notice: 'same_account' }).value)).toEqual({ message: 'M66', tone: 'info', effect: 'stay' });
+  });
+
   it('account_gone は、どの操作でも文を出さない（route が決める。S0 のわけの 1 行は別）', () => {
     for (const kind of ['start', 'restore_welcome', 'link', 'restore_merge', 'delete'] as const) {
       expect(messageFor(failed(kind, 'account_gone'))).toEqual({ tone: 'none', effect: 'route' });
