@@ -28,7 +28,7 @@ function good() {
       name: 'nekoasobi',
       slug: 'nekoasobi',
       scheme: 'nekoasobi',
-      version: '0.3.1',
+      version: '0.4.0',
       orientation: 'default',
       icon: './assets/icon/icon-light.png',
       ios: {
@@ -66,7 +66,7 @@ function good() {
     },
   };
 }
-const goodPkg = () => ({ name: 'catcha', version: '0.3.1' });
+const goodPkg = () => ({ name: 'catcha', version: '0.4.0' });
 
 function clone<T>(x: T): T {
   return JSON.parse(JSON.stringify(x));
@@ -78,12 +78,12 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     expect(issues).toEqual([]);
   });
 
-  test('見本：版がずれると失敗する（app.json と package.json が違う・0.3.1 でない）', () => {
+  test('見本：版がずれると失敗する（app.json と package.json が違う・0.4.0 でない）', () => {
     expect(checkVersion(good(), { version: '0.2.0' }).length).toBeGreaterThan(0);
-    // 前の版（0.3.0）のままでは、守る版（0.3.1）に合わない
+    // 前の版（0.3.1）のままでは、守る版（0.4.0）に合わない
     const previous = clone(good());
-    previous.expo.version = '0.3.0';
-    expect(checkVersion(previous, { version: '0.3.0' }).map((i) => i.rule)).toEqual(['version']);
+    previous.expo.version = '0.3.1';
+    expect(checkVersion(previous, { version: '0.3.1' }).map((i) => i.rule)).toEqual(['version']);
     const old = clone(good());
     old.expo.version = '0.2.0';
     expect(checkVersion(old, { version: '0.2.0' }).map((i) => i.rule)).toEqual(['version']);

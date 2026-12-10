@@ -130,44 +130,44 @@ describe('運営：legacy-cleanup は変えない（B-67。US5.1）', () => {
   });
 });
 
-describe('運営：版を 0.3.1・ビルド 29 にした（FR6.1。US5.2）', () => {
+describe('運営：版を 0.4.0・ビルド 30 にした（FR6.1。US5.2）', () => {
   const APP = join(REPO, 'apps', 'catcha');
   const appJson = JSON.parse(readFileSync(join(APP, 'app.json'), 'utf8')) as { expo: { version: string; ios: { buildNumber: string }; android: { versionCode: number } } };
   const packageJson = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')) as { version: string };
 
-  test('AC5.2.1 app.json の値から、ホーム画面の隅の文字は iOS も Android も「v0.3.1 (29)」になる', () => {
-    expect(appJson.expo.version).toBe('0.3.1');
-    expect(appJson.expo.ios.buildNumber).toBe('29'); // iOS は文字
-    expect(appJson.expo.android.versionCode).toBe(29); // Android は数
-    expect(formatAppVersion(appJson.expo, 'ios')).toBe('v0.3.1 (29)');
-    expect(formatAppVersion(appJson.expo, 'android')).toBe('v0.3.1 (29)');
+  test('AC5.2.1 app.json の値から、ホーム画面の隅の文字は iOS も Android も「v0.4.0 (30)」になる', () => {
+    expect(appJson.expo.version).toBe('0.4.0');
+    expect(appJson.expo.ios.buildNumber).toBe('30'); // iOS は文字
+    expect(appJson.expo.android.versionCode).toBe(30); // Android は数
+    expect(formatAppVersion(appJson.expo, 'ios')).toBe('v0.4.0 (30)');
+    expect(formatAppVersion(appJson.expo, 'android')).toBe('v0.4.0 (30)');
   });
 
-  test('AC5.2.1 ビルド番号は、前のビルド（28）より 1 つ上。版の 3 つ目の数は、不具合の直し（0.3.0 → 0.3.1）で上げた', () => {
-    expect(Number(appJson.expo.ios.buildNumber)).toBe(28 + 1);
-    expect(appJson.expo.android.versionCode).toBe(28 + 1);
-    expect(appJson.expo.version.split('.')).toEqual(['0', '3', '1']);
+  test('AC5.2.1 ビルド番号は、前のビルド（29）より 1 つ上。版の 2 つ目の数は、新しい機能の版（0.3.1 → 0.4.0）で上げた', () => {
+    expect(Number(appJson.expo.ios.buildNumber)).toBe(29 + 1);
+    expect(appJson.expo.android.versionCode).toBe(29 + 1);
+    expect(appJson.expo.version.split('.')).toEqual(['0', '4', '0']);
   });
 
-  test('AC5.2.2 package.json の version が app.json と同じ 0.3.1', () => {
+  test('AC5.2.2 package.json の version が app.json と同じ 0.4.0', () => {
     expect(packageJson.version).toBe(appJson.expo.version);
-    expect(packageJson.version).toBe('0.3.1');
+    expect(packageJson.version).toBe('0.4.0');
   });
 
-  test('AC5.2.2 release/configCheck が、0.3.1 を守る版として期待し、本物の app.json・package.json で通る（版・ビルド番号のずれがない）', () => {
-    expect(EXPECTED_VERSION).toBe('0.3.1');
+  test('AC5.2.2 release/configCheck が、0.4.0 を守る版として期待し、本物の app.json・package.json で通る（版・ビルド番号のずれがない）', () => {
+    expect(EXPECTED_VERSION).toBe('0.4.0');
     expect(checkVersion(appJson, packageJson)).toEqual([]);
     expect(checkBuildNumbers(appJson.expo)).toEqual([]);
     const files = { 'app.json': readFileSync(join(APP, 'app.json'), 'utf8'), 'package.json': readFileSync(join(APP, 'package.json'), 'utf8') };
     expect(checkAll({ appJson, packageJson, files, exists: (p) => existsSync(join(APP, p)) })).toEqual([]);
   });
 
-  test('AC5.2.2 前の版（0.3.0）のままだと、configCheck は落ちる', () => {
-    expect(checkVersion({ expo: { ...appJson.expo, version: '0.3.0' } }, { version: '0.3.0' }).map((i) => i.rule)).toEqual(['version']);
+  test('AC5.2.2 前の版（0.3.1）のままだと、configCheck は落ちる', () => {
+    expect(checkVersion({ expo: { ...appJson.expo, version: '0.3.1' } }, { version: '0.3.1' }).map((i) => i.rule)).toEqual(['version']);
   });
 
-  test('AC5.2.2 ビルド番号が iOS と Android でずれると、configCheck は落ちる（28 と 29）', () => {
-    const skewed = { ...appJson.expo, ios: { ...appJson.expo.ios, buildNumber: '28' } };
+  test('AC5.2.2 ビルド番号が iOS と Android でずれると、configCheck は落ちる（29 と 30）', () => {
+    const skewed = { ...appJson.expo, ios: { ...appJson.expo.ios, buildNumber: '29' } };
     expect(checkBuildNumbers(skewed).length).toBeGreaterThan(0);
   });
 });

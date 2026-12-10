@@ -3,7 +3,7 @@
     "name": "nekoasobi",
     "slug": "nekoasobi",
     "scheme": "nekoasobi",
-    "version": "0.3.1",
+    "version": "0.4.0",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FFFFFF",
@@ -12,7 +12,7 @@
       "supportsTablet": true,
       "requireFullScreen": true,
       "bundleIdentifier": "dev.nekoui.app",
-      "buildNumber": "29",
+      "buildNumber": "30",
       "appleTeamId": "XAFS99C4CC",
       "usesAppleSignIn": true,
       "icon": {
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "com.llamune.nekoasobi",
-      "versionCode": 29,
+      "versionCode": 30,
       "permissions": [
         "android.permission.CAMERA"
       ],

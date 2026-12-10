@@ -7,7 +7,7 @@
  */
 
 /** 守る値（NFR10.2・FR12）。 */
-export const EXPECTED_VERSION = '0.3.1';
+export const EXPECTED_VERSION = '0.4.0';
 /** ホーム画面と、ストアに出す名前（FR12.1）。 */
 export const DISPLAY_NAME = 'ネコあそび';
 /**
