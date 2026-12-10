@@ -136,14 +136,57 @@ describe('U8-UT-01: 5 つの終わり方で、saveRecord が 1 回・router.repl
   });
 });
 
-describe('U8-UT-02: 記録にしない遊び', () => {
-  it('U8-UT-02: 触っていない遊びは saveRecord を呼ばず、S5 へは移る', async () => {
+describe('U8-UT-02: 記録にしない遊び（0.4.0 の B-75 から、触らず・見えた時間も 0 で 10 秒より短い遊びだけ）', () => {
+  /** 触らずに、飼い主メニューの「遊びを終える」で終える（α は触った回数に数えない） */
+  const endByOwnerUntouched = async () => {
+    await drawStroke(screen.getByTestId('play-field'), alphaStroke(), 2);
+    await fireEvent.press(screen.getByTestId('owner-menu-end-button'));
+  };
+
+  it('U8-UT-02: 触っていなくて 10 秒より短い遊びは saveRecord を呼ばず、S5 へは移る', async () => {
+    const { h } = await start({ prefs: { playCapMinutes: 1 } });
+    const save = saveSpy(h);
+    await advance(5_000);
+    await endByOwnerUntouched();
+    expect(save).not.toHaveBeenCalled();
+    expect(h.records.counts.saveRecord).toBe(0);
+    expect(mockRouter.replace).toHaveBeenCalledWith('/result');
+    expect(getLatestResult()).toMatchObject({ recorded: false });
+  });
+
+  it('U8-UT-02: 触っていなくても 10 秒以上の遊び（上限で終わる）は saveRecord が 1 回・S5 より前。触った回数 0・当たった数が空・上限の分が入る（B-75）', async () => {
     const { h } = await start({ prefs: { playCapMinutes: 1 } });
     const save = saveSpy(h);
     await advance(61_000);
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(order(save as unknown as jest.Mock)).toBeLessThan(order(mockRouter.replace));
     expect(mockRouter.replace).toHaveBeenCalledWith('/result');
-    expect(getLatestResult()).toMatchObject({ recorded: false });
+    expect(save.mock.calls[0][0]).toMatchObject({ tapCount: 0, hitCounts: {}, cameraUsed: false, catDurationMs: 0, humanDurationMs: 0, cappedAtMinutes: 1 });
+    const result = getLatestResult();
+    expect(result).toMatchObject({ recorded: true, endReason: 'playCap' });
+    expect(result?.recorded && result.record.clientId).toBe(save.mock.calls[0][0].clientId);
+  });
+
+  it('U8-UT-02: 触っていなくて、飼い主が 10 秒以上で終えた遊びも、saveRecord が 1 回（記録になる）', async () => {
+    const { h } = await start({ prefs: { playCapMinutes: 5 } });
+    const save = saveSpy(h);
+    await advance(20_000);
+    await endByOwnerUntouched();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(getLatestResult()).toMatchObject({ recorded: true, endReason: 'owner', record: { tapCount: 0, hitCounts: {} } });
+  });
+
+  it('U8-UT-02: 触っていなくて 10 秒以上の遊びで、保存が失敗する（投げる）偽の口でも、S5 へ移る（NFR6.1）', async () => {
+    const { h } = await start({ prefs: { playCapMinutes: 1 } });
+    saveSpy(h).mockImplementation(() => {
+      throw new TypeError('save-failed');
+    });
+    await advance(61_000);
+    expect(mockRouter.replace).toHaveBeenCalledWith('/result');
+    expect(mockRouter.replace).toHaveBeenCalledTimes(1);
+    const result = getLatestResult();
+    expect(result).toMatchObject({ recorded: true });
+    expect(result?.recorded && result.save).toBe('threw');
   });
 
   it('U8-UT-02: アカウントがない偽物でも、記録にする遊びでは呼ばれ、渡した記録に userId がなく、キーは決めた分だけ', async () => {
@@ -418,7 +461,7 @@ describe('向きの固定（持ち越し 20・Q-G）', () => {
 });
 
 describe('U8-FT-14: 保存の呼び出しは、遊びの終わりの 1 回だけ（S5 を出しても増えない）', () => {
-  it('U8-FT-14: 触った遊びは終わりで 1 回。つづけて S5 を出しても 1 回のまま。触っていない遊びは 0 回のまま', async () => {
+  it('U8-FT-14: 触った遊びは終わりで 1 回。つづけて S5 を出しても 1 回のまま。触っていなくて 10 秒より短い遊びは 0 回のまま・10 秒以上の遊び（B-75）は 1 回のまま', async () => {
     const { h, touch } = await start({ prefs: { playCapMinutes: 1 } });
     const save = saveSpy(h);
     await touch();
@@ -432,10 +475,22 @@ describe('U8-FT-14: 保存の呼び出しは、遊びの終わりの 1 回だけ
     await act(async () => clearLatestResult());
     const second = await start({ prefs: { playCapMinutes: 1 } });
     const save2 = saveSpy(second.h);
-    await advance(61_000);
+    await advance(3_000);
+    await drawStroke(screen.getByTestId('play-field'), alphaStroke(), 2);
+    await fireEvent.press(screen.getByTestId('owner-menu-end-button'));
     await renderWithApp(<ResultScreen />, second.h);
     await act(async () => {});
     expect(save2).not.toHaveBeenCalled();
     expect(second.h.records.counts.saveRecord).toBe(0);
+
+    await act(async () => clearLatestResult());
+    const third = await start({ prefs: { playCapMinutes: 1 } });
+    const save3 = saveSpy(third.h);
+    await advance(61_000);
+    expect(save3).toHaveBeenCalledTimes(1);
+    await renderWithApp(<ResultScreen />, third.h);
+    await act(async () => {});
+    expect(save3).toHaveBeenCalledTimes(1);
+    expect(third.h.records.counts.saveRecord).toBe(1);
   });
 });

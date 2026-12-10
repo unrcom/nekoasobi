@@ -489,7 +489,7 @@ describe('B-10: iPad・iPhone で後ろに回ったとき、終えずに止め�
     expect(r.box.session.startedAt).toBe(T0 + N * 3);
   });
 
-  it('B-10: 触っていない遊び（記録にならない）でも、止めて待つ。180 秒以内に戻れば続き、超えれば background で終わる', async () => {
+  it('B-10: 触っていなくて 10 秒より短い遊び（記録にならない）でも、止めて待つ。180 秒以内に戻れば続き、超えれば background で終わる', async () => {
     const away = jest.fn();
     const r = rig('ios', undefined, away);
     await render(r.view(feed('running')));
@@ -500,5 +500,32 @@ describe('B-10: iPad・iPhone で後ろに回ったとき、終えずに止め�
     await r.send(() => r.appState.comeBack('ios'));
     expect(r.box.finishes).toBe(1);
     expect(outcomeOf(r.box.session).recorded).toBe(false);
+    expect(outcomeOf(away.mock.calls[0][0] as PlaySession).recorded).toBe(false); // 仮にする側（onAway に渡る区切った遊び）も、同じ答え
+  });
+
+  it('B-75: 触っていなくても 10 秒以上の遊びは、止めて待つ。onAway に渡る区切った遊びも、超えて戻って終わった遊びも、記録になる（同じ決め）。10 秒より短いと、どちらもならない', async () => {
+    const away = jest.fn();
+    const r = rig('ios', undefined, away);
+    await render(r.view(feed('running')));
+    await r.play(20_000); // 触らない・見分けの結果も来ない（running だけ。カメラの結果は受け取らない）
+    await r.send(() => r.appState.goBackground('ios'));
+    expect(away).toHaveBeenCalledTimes(1);
+    const passed = away.mock.calls[0][0] as PlaySession;
+    expect(passed.firstTouchAt).toBeNull();
+    expect(outcomeOf(passed)).toMatchObject({ recorded: true, durationMs: 20_000, cameraUsed: false, catDurationMs: 0, humanDurationMs: 0 });
+    expect(r.box.finishes).toBe(0);
+    r.away(N + 1);
+    await r.send(() => r.appState.comeBack('ios'));
+    expect(r.box.finishes).toBe(1);
+    expect(outcomeOf(r.box.session)).toMatchObject({ recorded: true, durationMs: 20_000 });
+
+    const short = rig('ios', undefined, jest.fn());
+    await render(short.view(feed('running')));
+    await short.play(9_000);
+    await short.send(() => short.appState.goBackground('ios'));
+    expect(outcomeOf(short.box.session).recorded).toBe(false);
+    short.away(N + 1);
+    await short.send(() => short.appState.comeBack('ios'));
+    expect(outcomeOf(short.box.session).recorded).toBe(false);
   });
 });

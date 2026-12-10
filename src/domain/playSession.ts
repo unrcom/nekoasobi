@@ -419,10 +419,21 @@ function cappedAtMinutesOf(s: PlaySession): number | undefined {
 }
 
 /**
- * 終わった遊びを記録にするか（WF5）。
- * - カメラの結果を一度も受け取っていない遊び（not_used・denied・unsupported）：一度も触られなかったら記録しない（FR4.7）。触っていれば記録する
- * - カメラの結果を受け取った遊び（used）：触っているか、ネコか人間の時間が 0 より大きければ記録する
+ * 触らず・見えた時間も 0 の遊びを、記録にする最短の長さ（ミリ秒。0.4.0 の B-75。BR5.1）。
+ * 始めてから終わるまでの時間がこれ以上（ちょうどを含む）なら記録にする。これより短い遊びだけ記録にしない。
+ * 触れた遊び・見えた時間がある遊びは、何秒でも記録になる（この長さの決めは当てない）。
+ */
+export const MIN_UNTOUCHED_RECORD_MS = 10_000;
+
+/**
+ * 終わった遊びを記録にするか（WF5。0.4.0 の B-75 で、触らない遊びの扱いを直した。BR1.1〜BR1.5）。
+ * 次のどれかなら記録にする。どれでもなければ記録にしない（ごく短い、触らず見えもしなかった遊びだけ）。
+ * - 触っている（firstTouchAt がある）：何秒でも記録にする
+ * - カメラを使った遊び（used）で、ネコか人間の時間が 0 より大きい：何秒でも記録にする
+ * - 始めてから終わるまでの時間が MIN_UNTOUCHED_RECORD_MS 以上（触らなくても、カメラを使わなくても）
+ * 時間は、数でない・負なら 0 として比べる（`elapsedMs` 自体は直さない。記録の durationMs は今までどおり）。
  * 大きい数字（durationMs）は、どの場合も endedAt − startedAt。内わけは、カメラを使った遊びだけ（使っていないときは 0）。
+ * 本物の記録も仮の記録（saveAwayDraft）も、この関数 1 つで決める（呼び手は直さない）。
  */
 export function outcomeOf(s: PlaySession): SessionOutcome {
   const cappedAtMinutes = cappedAtMinutesOf(s);
@@ -430,7 +441,11 @@ export function outcomeOf(s: PlaySession): SessionOutcome {
   const catDurationMs = used ? catWatchedMs(s) : 0;
   const humanDurationMs = used ? humanWatchedMs(s) : 0;
   const touched = s.firstTouchAt !== null;
-  if (!touched && !(used && (catDurationMs > 0 || humanDurationMs > 0))) return { recorded: false };
+  const seen = used && (catDurationMs > 0 || humanDurationMs > 0);
+  const elapsed = elapsedMs(s);
+  const safeElapsed = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
+  const longEnough = safeElapsed >= MIN_UNTOUCHED_RECORD_MS;
+  if (!touched && !seen && !longEnough) return { recorded: false };
   return {
     recorded: true,
     playedAt: new Date(s.firstTouchAt ?? s.startedAt).toISOString(),

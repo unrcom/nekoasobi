@@ -96,17 +96,52 @@ describe('S3 遊び画面', () => {
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 
-  it('U8-FT-01: 触らなくても、30 秒・1 分では終わらない（画面に触らない時間では終わらない。FR7.5）。上限（5 分）で終わり、触っていないので記録しない', async () => {
+  it('U8-FT-01: 触らなくても、30 秒・1 分では終わらない（画面に触らない時間では終わらない。FR7.5）。上限（5 分）で終わり、触っていなくても 10 秒以上なので記録にする（B-75）', async () => {
     jest.useFakeTimers();
-    await renderWithApp(<PlayScreen />, makeHarness());
+    const harness = makeHarness();
+    const save = jest.spyOn(harness.records.service, 'saveRecord');
+    await renderWithApp(<PlayScreen />, harness);
 
     await advance(30_250);
     expect(mockRouter.replace).not.toHaveBeenCalled();
     await advance(30_000);
     expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
     await advance(240_000);
     expect(mockRouter.replace).toHaveBeenCalledWith('/result');
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][0]).toMatchObject({ tapCount: 0, hitCounts: {}, cappedAtMinutes: 5, cameraUsed: false });
+    expect(getLatestResult()).toMatchObject({ recorded: true, endReason: 'playCap', record: { tapCount: 0, hitCounts: {}, durationMs: 300_000 } });
+  });
+
+  it('B-75: 触らず 10 秒より短く終えた遊びは、保存の頼みが 0 回・結果は「記録にしない」。結果の画面へは移る', async () => {
+    jest.useFakeTimers();
+    const harness = makeHarness();
+    const save = jest.spyOn(harness.records.service, 'saveRecord');
+    await renderWithApp(<PlayScreen />, harness);
+
+    await advance(5_000);
+    await drawStroke(screen.getByTestId('play-field'), alphaStroke(), 1);
+    await fireEvent.press(screen.getByTestId('owner-menu-end-button'));
+    expect(save).not.toHaveBeenCalled();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/result');
     expect(getLatestResult()).toMatchObject({ recorded: false });
+  });
+
+  it('B-75: 触らず 10 秒以上で飼い主が終えた遊びは、保存の頼みが 1 回・結果は「記録にした」。保存が失敗する偽の口でも結果の画面へ移る（NFR6.1）', async () => {
+    jest.useFakeTimers();
+    const harness = makeHarness();
+    const save = jest.spyOn(harness.records.service, 'saveRecord').mockRejectedValue(new Error('save-failed'));
+    await renderWithApp(<PlayScreen />, harness);
+
+    await advance(15_000);
+    await drawStroke(screen.getByTestId('play-field'), alphaStroke(), 1);
+    await fireEvent.press(screen.getByTestId('owner-menu-end-button'));
+    await advance(0);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).toHaveBeenCalledWith('/result');
+    expect(getLatestResult()).toMatchObject({ recorded: true, record: { tapCount: 0, hitCounts: {} } });
   });
 
   it('records the start-to-end elapsed time when the owner ends the play (FR4.1, FR3.2 ループバック2)', async () => {

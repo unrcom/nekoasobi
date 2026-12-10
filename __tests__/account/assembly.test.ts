@@ -259,6 +259,11 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
       ['c-b', false, 'hi'],
       ['c-a', true, null],
     ]);
+    // 触った回数・当たった数が null の行（サーバーの行に項目がないとき）も、落ちず 0 と空になる（0.4.0 の B-75：触らない遊びの記録も同じ形）
+    expect(listed.records.map((r) => [r.record.clientId, r.record.tapCount, r.record.hitCounts])).toEqual([
+      ['c-b', 3, { a: 1 }],
+      ['c-a', 0, {}],
+    ]);
     const request = net.requests.filter((r) => r.url.includes('/rest/v1/records') && r.method === 'GET').pop();
     const url = decodeURIComponent(request?.url ?? '');
     expect(url).toContain('order=played_at.desc,client_id.desc');

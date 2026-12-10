@@ -11,7 +11,7 @@ import type { ListedRecord, ListRecordsResult } from '../../src/account/recordSy
 import { MEMO_MAX_LENGTH, type PlayRecord } from '../../src/domain/records';
 import { defaults } from '../../src/settings';
 import { HOME_TEXT } from '../../src/shell/homeTexts';
-import { RECORDS_TEXT } from '../../src/shell/recordsTexts';
+import { RECORDS_TEXT, recordRowLabel } from '../../src/shell/recordsTexts';
 import { RecordsScreen } from '../../src/screens/RecordsScreen';
 import { AppStateProvider } from '../../src/state/AppStateProvider';
 import * as notice from '../../src/ui/retentionNotice';
@@ -143,6 +143,47 @@ describe('UT-13: S6 の表示（FR6.1〜FR6.3・FR8.8）', () => {
     expect(screen.queryByTestId('records-average')).toBeNull();
     // 送れた行には編集がある
     expect(screen.getByTestId('records-edit-r2')).toBeTruthy();
+  });
+
+  // 0.4.0（B-75）：触らなかった遊びも記録になる。触った回数 0・当たった数が空の記録は、触った遊びの行と同じ形で並ぶ（区別しない。BR3.1）
+  const noCamera = (id: string, day: number, over: Partial<PlayRecord>): PlayRecord => ({
+    ...rec(id, day, 95_000),
+    cameraUsed: false,
+    catDurationMs: 0,
+    humanDurationMs: 0,
+    ...over,
+  });
+
+  it('B-75: 触った回数 0・当たった数が空の記録は、一覧に 1 行出る。触った遊び（カメラなし）の行と、同じ形（同じ要素・同じ文・読み上げ）で、「触らなかった」の文はない', async () => {
+    const touched = noCamera('t1', 2, { tapCount: 12, hitCounts: { mouse: 3 } });
+    const untouched = noCamera('u1', 2, { tapCount: 0, hitCounts: {} });
+    await mount(createRig(), ok([sent(untouched), sent(touched)]));
+    expect(rows().map((r) => r.props.testID)).toEqual(['records-item-u1', 'records-item-t1']);
+
+    const shape = (id: string, record: PlayRecord) => {
+      const label = recordRowLabel(record, false);
+      return {
+        label,
+        ids: [`records-no-split-${id}`, `records-split-${id}`, `records-legacy-${id}`, `records-capped-${id}`, `records-edit-${id}`].map((t) => screen.queryByTestId(t) !== null),
+        noSplit: screen.getByTestId(`records-no-split-${id}`).props.children,
+      };
+    };
+    const shapeU = shape('u1', untouched);
+    expect(shapeU).toEqual(shape('t1', touched));
+    expect(screen.getAllByLabelText(shapeU.label)).toHaveLength(2); // 画面に出ている読み上げは、2 行とも同じ文
+    expect(shapeU.ids).toEqual([true, false, false, false, true]);
+    expect(shapeU.noSplit).toBe('カメラを使わなかったので、ネコと人間は分けていません');
+    expect(screen.getByTestId('records-no-split-u1')).toHaveTextContent('カメラを使わなかったので、ネコと人間は分けていません');
+    expect(screen.queryByText(/触らなかった|触っていない|触らず/)).toBeNull();
+    expect(screen.queryByLabelText(/触らなかった|触っていない|触らず/)).toBeNull();
+  });
+
+  it('B-75: 触った回数の項目がない記録（tapCount・hitCounts が欠けた値）でも、画面は落ちず、普通の行になる', async () => {
+    const broken = { ...noCamera('b1', 3, {}), tapCount: undefined, hitCounts: undefined } as unknown as PlayRecord;
+    await mount(createRig(), ok([sent(broken)]));
+    expect(screen.getByTestId('records-item-b1')).toBeTruthy();
+    expect(screen.getByTestId('records-no-split-b1')).toBeTruthy();
+    expect(screen.getByText('1分35秒')).toBeTruthy();
   });
 
   it('(f) 空：まだ記録がありません → ネコを遊ばせる → M13。M43 は出ない', async () => {

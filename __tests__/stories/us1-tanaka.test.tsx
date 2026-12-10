@@ -1270,7 +1270,7 @@ describe('田中さん：通知を下ろしても遊びが続く。本当に後�
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 
-  test('AC1.4.1 触っていない・見られていない遊び（記録にならない）：仮は置かない。180 秒以内なら続き、超えて戻ると結果の画面（記録しない）', async () => {
+  test('AC1.4.1 触っていない・見られていなくて 10 秒より短い遊び（記録にならない）：仮は置かない。180 秒以内なら続き、超えて戻ると結果の画面（記録しない）', async () => {
     const t = await startPlay();
     await advance(5 * SEC);
     await act(async () => t.os.goBackground('ios'));
@@ -1281,6 +1281,37 @@ describe('田中さん：通知を下ろしても遊びが続く。本当に後�
     expect(mockRouter.replace).toHaveBeenCalledWith('/result');
     expect(t.saveRecord).not.toHaveBeenCalled();
     expect(getLatestResult()).toMatchObject({ recorded: false });
+  });
+
+  test('B-75 AC1.3.3 触っていなくても 10 秒以上の遊び（記録になる）：後ろに回ると仮が 1 回置かれ（触った回数 0）、180 秒を超えて戻ると、同じ clientId の本物が 1 回だけ。仮の決めと本物の決めは同じ', async () => {
+    const t = await startPlay();
+    await advance(20 * SEC);
+    await act(async () => t.os.goBackground('ios'));
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(t.saveRecord).not.toHaveBeenCalled();
+    expect(t.saveDraft).toHaveBeenCalledTimes(1);
+    expect(t.saveDraft.mock.calls[0][0]).toMatchObject({ durationMs: 20 * SEC, elapsedMs: 20 * SEC, tapCount: 0, hitCounts: {} });
+    const draftId = clientIdOf(t.saveDraft);
+    await advance(BACKGROUND_RESUME_WINDOW_MS + 1);
+    await act(async () => t.os.comeBack('ios'));
+    expect(mockRouter.replace).toHaveBeenCalledWith('/result');
+    expect(t.saveRecord).toHaveBeenCalledTimes(1);
+    expect(clientIdOf(t.saveRecord)).toBe(draftId);
+    expect(t.saveRecord.mock.calls[0][0]).toMatchObject({ durationMs: 20 * SEC, tapCount: 0, hitCounts: {} });
+    expect(orderOf(t.saveDraft)).toBeLessThan(orderOf(t.saveRecord));
+    expect(getLatestResult()).toMatchObject({ recorded: true, endReason: 'background', record: { clientId: draftId } });
+  });
+
+  test('B-75 AC1.3.3 触っていなくて 9 秒の遊び：後ろに回っても仮は置かない（10 秒より短い）。11 秒の遊びは仮を置く（仮の境目も、本物と同じ 10 秒）', async () => {
+    const short = await startPlay();
+    await advance(9 * SEC);
+    await act(async () => short.os.goBackground('ios'));
+    expect(short.saveDraft).not.toHaveBeenCalled();
+
+    const long = await startPlay();
+    await advance(11 * SEC);
+    await act(async () => long.os.goBackground('ios'));
+    expect(long.saveDraft).toHaveBeenCalledTimes(1);
   });
 
   test('AC1.4.2 仮が置けなくても（投げる・失敗する）、遊びは止めて待ち、結果の画面へ移らない。ログは save_threw（place: draft）', async () => {

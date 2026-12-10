@@ -395,6 +395,30 @@ describe('U6 UT-19〜UT-22 記録の上限（RET-300）を U6 から見た形', 
     k.session.usable = { type: 'transient' };
     expect((await k.sync.listRecords()).ok).toBe(false);
   });
+
+  // 0.4.0（B-75。U6 の Unit）：触らなかった遊びの記録（触った回数 0・当たった数が空）を、保存・読み込みが、そのまま通す
+  it('B-75: 触った回数 0・当たった数が空の記録：行に tap_count 0・hit_counts {} が入る（省かない）。端末に置いて読み直しても、0 と空のまま', async () => {
+    const untouched = record('u1', '2026-03-01T00:00:00.000Z', { tapCount: 0, hitCounts: {} });
+    expect(toRecordRow({ ...untouched, failures: 0 })).toMatchObject({ tap_count: 0, hit_counts: {} });
+    const h = createHarness();
+    h.net.online = false;
+    await h.sync.saveRecord(untouched);
+    const out = await h.sync.listRecords();
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.records.map((r) => [r.record.clientId, r.record.tapCount, r.record.hitCounts, r.pendingOnDevice])).toEqual([['u1', 0, {}, true]]);
+  });
+
+  it('B-75: 端末に置いた記録に、触った回数・当たった数の項目がなくても、読み込みは落ちず 0 と空にする（?? 0・?? {}）', async () => {
+    const h = createHarness();
+    h.net.online = false;
+    const { tapCount: _t, hitCounts: _h, ...withoutCounts } = record('old1');
+    void _t;
+    void _h;
+    await h.sync.saveRecord(withoutCounts);
+    const out = await h.sync.listRecords();
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.records.map((r) => [r.record.clientId, r.record.tapCount, r.record.hitCounts])).toEqual([['old1', 0, {}]]);
+  });
 });
 
 describe('U6 BR3.3 送り直し（今の pendingQueue の観点）', () => {

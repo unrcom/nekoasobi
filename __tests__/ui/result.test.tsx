@@ -2,6 +2,9 @@ import { act, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import ResultScreen from '../../app/result';
+import { endByOwner, noteCameraStatus, outcomeOf, startSession, type PlaySession } from '../../src/domain/playSession';
+import { buildRecord } from '../../src/play/buildRecord';
+import { SCREEN_TEXT } from '../../src/shell/screenTexts';
 import { clearLatestResult, getLatestResult, setLatestResult, settleResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
@@ -190,6 +193,52 @@ describe('S5 遊びの結果', () => {
     expect(screen.getByText('今回は遊びませんでした')).toBeOnTheScreen();
     expect(screen.queryByTestId('result-time')).toBeNull();
     expect(h.records.counts.saveRecord).toBe(0);
+  });
+
+  // 0.4.0（B-75）：触らず・見えた時間も 0 でも、10 秒以上なら記録になる。結果の画面は、記録にした遊びとして時間と内わけを出す。
+  // 本物の `outcomeOf`・`buildRecord` を通した記録で確かめる（手で作った値だけにしない）
+  const untouchedRecord = (modeOf: (s: PlaySession) => PlaySession = (s) => s) => {
+    const ended = endByOwner(modeOf(startSession(1_000_000, { playCapMinutes: 5, absentEndSeconds: 30 })), 1_000_000 + 95_000);
+    const outcome = outcomeOf(ended);
+    if (!outcome.recorded) throw new Error('触らなくても 10 秒以上なら記録になるはず');
+    return buildRecord(outcome, 'untouched-1', 0, {});
+  };
+
+  it('B-75: 触らなかった遊びが記録になったとき、遊んだ時間と「カメラを使わなかった」内わけを出し、「今回は遊びませんでした」は出さない', async () => {
+    setLatestResult({ recorded: true, record: untouchedRecord(), save: 'sent' });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.getByRole('header', { name: '遊びが終わりました' })).toBeOnTheScreen();
+    expect(screen.getByTestId('result-time')).toHaveTextContent('1分35秒');
+    expect(screen.getByTestId('result-no-split')).toHaveTextContent('カメラを使わなかったので、ネコと人間は分けていません');
+    expect(screen.queryByText('今回は遊びませんでした')).toBeNull();
+    expect(screen.queryByTestId('result-not-played')).toBeNull();
+    expect(await screen.findByText('記録しました')).toBeOnTheScreen();
+  });
+
+  it('B-75: 見分けの部品がない端末（unsupported）で記録になった触らない遊びは、内わけが M28。「カメラを使わなかったので…」は出さない', async () => {
+    const record = untouchedRecord((s) => noteCameraStatus(s, 'unsupported'));
+    setLatestResult({ recorded: true, record, cameraMode: 'unsupported' });
+    await renderWithApp(<ResultScreen />, makeHarness());
+
+    expect(screen.getByTestId('result-time')).toHaveTextContent('1分35秒');
+    expect(screen.getByTestId('result-camera-unsupported')).toHaveTextContent(SCREEN_TEXT.M28);
+    expect(screen.queryByTestId('result-no-split')).toBeNull();
+    expect(screen.queryByText('今回は遊びませんでした')).toBeNull();
+  });
+
+  it('B-75: 記録にしなかった遊び（10 秒より短い）・許可を断られて記録にしなかった遊びの文は、いままでのまま', async () => {
+    setLatestResult({ recorded: false, cameraMode: 'not_used' });
+    const first = await renderWithApp(<ResultScreen />, makeHarness());
+    expect(screen.getByText('今回は遊びませんでした')).toBeOnTheScreen();
+    expect(screen.queryByTestId('result-time')).toBeNull();
+    expect(screen.queryByTestId('result-no-split')).toBeNull();
+    await first.unmount();
+
+    setLatestResult({ recorded: false, cameraPermissionDenied: true, cameraMode: 'denied' });
+    await renderWithApp(<ResultScreen />, makeHarness());
+    expect(screen.getByTestId('result-camera-denied')).toHaveTextContent(/カメラの許可がなかった/);
+    expect(screen.queryByTestId('result-not-played')).toBeNull();
   });
 
   it('shows the cat and human watched time separately for a camera-driven session (FR9.1)', async () => {

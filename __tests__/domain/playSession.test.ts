@@ -22,6 +22,7 @@ import {
   humanWatchedMs,
   MENU_AUTO_CLOSE_MS,
   menuSecondsLeft,
+  MIN_UNTOUCHED_RECORD_MS,
   noteCameraStatus,
   NO_CAMERA_LIMIT_MS,
   observeLook,
@@ -415,9 +416,11 @@ describe('U8-FT-10: カメラの扱い（cameraMode。WF4・D4）', () => {
     expect(begin().lookMode).toBe('not_detecting');
   });
 
-  it('U8-FT-10: カメラが使えない遊び（denied）は、触らなければ記録しない・触れば記録（カメラなしの値）', () => {
+  it('U8-FT-10: カメラが使えない遊び（denied）は、触らず 10 秒より短ければ記録しない・触らなくても 10 秒以上なら記録（B-75）・触れば何秒でも記録（カメラなしの値）', () => {
+    const shortNoTouch = endByOwner(noteCameraStatus(begin(), 'denied'), T0 + 9 * S);
+    expect(outcomeOf(shortNoTouch)).toEqual({ recorded: false });
     const noTouch = tick(noteCameraStatus(begin(), 'denied'), T0 + 5 * MIN);
-    expect(outcomeOf(noTouch)).toEqual({ recorded: false });
+    expect(outcomeOf(noTouch)).toMatchObject({ recorded: true, cameraUsed: false, catDurationMs: 0, humanDurationMs: 0, durationMs: 5 * MIN, cappedAtMinutes: 5 });
     const touched = tick(catTouch(noteCameraStatus(begin(), 'unsupported'), T0 + 10 * S), T0 + 5 * MIN);
     expect(outcomeOf(touched)).toMatchObject({ recorded: true, cameraUsed: false, catDurationMs: 0, humanDurationMs: 0, durationMs: 5 * MIN });
   });
@@ -441,19 +444,24 @@ describe('U8-FT-11: 記録にするか・記録の値（WF5）', () => {
     });
   });
 
-  it('U8-FT-11: カメラを使っていない遊びで、一度も触っていなければ記録しない（elapsed が 0 より大きくても）', () => {
+  it('U8-FT-11: カメラを使っていない遊びで、一度も触っていなければ、10 秒より短いと記録しない・10 秒以上なら記録する（B-75。elapsed が 0 より大きくても短ければ記録しない）', () => {
+    const short = endByOwner(begin(), T0 + 5 * S);
+    expect(elapsedMs(short)).toBeGreaterThan(0);
+    expect(outcomeOf(short)).toEqual({ recorded: false });
     const s = tick(begin(), T0 + 5 * MIN);
     expect(elapsedMs(s)).toBeGreaterThan(0);
-    expect(outcomeOf(s)).toEqual({ recorded: false });
+    expect(outcomeOf(s)).toMatchObject({ recorded: true, cameraUsed: false, durationMs: 5 * MIN });
   });
 
-  it('U8-FT-11: カメラを使った遊び：触っていなくても、ネコか人間の時間が 0 より大きければ記録する。両方 0 で触らなければ記録しない', () => {
+  it('U8-FT-11: カメラを使った遊び：触っていなくても、ネコか人間の時間が 0 より大きければ記録する。両方 0 で触らなければ、10 秒より短いと記録しない・10 秒以上なら記録する（B-75）', () => {
     const watched = endByOwner(seen(begin(), T0, 'looking'), T0 + 10 * S);
     expect(outcomeOf(watched)).toMatchObject({ recorded: true, cameraUsed: true, catDurationMs: 10 * S, humanDurationMs: 0, durationMs: 10 * S });
     const humanOnly = endByOwner(seen(begin(), T0, 'absent', 'looking'), T0 + 10 * S);
     expect(outcomeOf(humanOnly)).toMatchObject({ recorded: true, catDurationMs: 0, humanDurationMs: 10 * S });
+    const nothingShort = endByOwner(seen(begin(), T0, 'absent'), T0 + 9 * S);
+    expect(outcomeOf(nothingShort)).toEqual({ recorded: false });
     const nothing = tick(seen(begin(), T0, 'absent'), T0 + 31 * S);
-    expect(outcomeOf(nothing)).toEqual({ recorded: false });
+    expect(outcomeOf(nothing)).toMatchObject({ recorded: true, cameraUsed: true, catDurationMs: 0, humanDurationMs: 0, durationMs: 31 * S });
   });
 
   it('U8-FT-11: 触った遊びなら、見ていた時間が 0 でも記録する（FR4.7）。playedAt は最初に触った時刻', () => {
@@ -481,6 +489,142 @@ describe('U8-FT-11: 記録にするか・記録の値（WF5）', () => {
     const ended = tick(seen(s, T0 + MIN, 'looking'), T0 + MIN);
     expect(ended.endReason).toBe('playCap');
     expect(outcomeOf(ended)).toMatchObject({ recorded: true, durationMs: MIN, cameraUsed: true, cappedAtMinutes: 1 });
+  });
+});
+
+describe('U6: 触らない遊びの記録（0.4.0 の B-75。BR1.1〜BR1.5・BR5.1）', () => {
+  /** 上限なしの遊びを、始めてから ms ミリ秒で飼い主が終えた状態にする（触らず・カメラなし） */
+  const endedAfter = (ms: number, base: PlaySession = begin({ playCapMinutes: null })): PlaySession => endByOwner(base, T0 + ms);
+  /** 終わった時刻だけを差し替える（壊れた入力の試験用。elapsedMs を通さずに作る） */
+  const withEndedAt = (s: PlaySession, endedAt: number): PlaySession => ({ ...s, phase: 'ended', endedAt, endReason: 'owner' });
+  const deepFreeze = <T,>(o: T): T => {
+    if (o !== null && typeof o === 'object') {
+      Object.values(o as object).forEach(deepFreeze);
+      Object.freeze(o);
+    }
+    return o;
+  };
+
+  it('U6: 定数は 10,000 ミリ秒（10 秒）。値そのものを固定する（BR5.1）', () => {
+    expect(MIN_UNTOUCHED_RECORD_MS).toBe(10000);
+  });
+
+  it('U6: 境目（リテラル）：触らず・カメラなし・見えた時間 0 の遊びは、9,999 ミリ秒は記録しない・10,000 と 10,001 は記録する', () => {
+    expect(outcomeOf(endedAfter(9_999))).toEqual({ recorded: false });
+    expect(outcomeOf(endedAfter(10_000))).toMatchObject({ recorded: true, durationMs: 10_000 });
+    expect(outcomeOf(endedAfter(10_001))).toMatchObject({ recorded: true, durationMs: 10_001 });
+  });
+
+  it('U6: 境目（定数を読んで作る）：定数 − 1 は記録しない・定数ちょうどと定数 + 1 は記録する。0 ミリ秒・開始直後は記録しない', () => {
+    expect(outcomeOf(endedAfter(MIN_UNTOUCHED_RECORD_MS - 1))).toEqual({ recorded: false });
+    expect(outcomeOf(endedAfter(MIN_UNTOUCHED_RECORD_MS)).recorded).toBe(true);
+    expect(outcomeOf(endedAfter(MIN_UNTOUCHED_RECORD_MS + 1)).recorded).toBe(true);
+    expect(outcomeOf(endedAfter(0))).toEqual({ recorded: false });
+    expect(outcomeOf(endedAfter(1))).toEqual({ recorded: false });
+  });
+
+  it('U6: 触れた遊びは、とても短くても記録する（FD-Q2。10 秒の決めは当てない）。playedAt は最初に触った時刻', () => {
+    const touched = endByOwner(catTouch(begin(), T0 + 100), T0 + 200);
+    expect(elapsedMs(touched)).toBe(200);
+    expect(outcomeOf(touched)).toMatchObject({ recorded: true, playedAt: new Date(T0 + 100).toISOString(), durationMs: 200, cameraUsed: false });
+    const touchedAtEnd = endByOwner(catTouch(begin(), T0 + 9_999), T0 + 9_999);
+    expect(outcomeOf(touchedAtEnd).recorded).toBe(true);
+  });
+
+  it('U6: 見えた時間がある短い遊び（ネコだけ・人間だけ）は、触らなくても記録する（カメラを使った。10 秒の決めは当てない）', () => {
+    const catOnly = endByOwner(seen(begin(), T0, 'looking'), T0 + 2 * S);
+    expect(outcomeOf(catOnly)).toMatchObject({ recorded: true, cameraUsed: true, catDurationMs: 2 * S, humanDurationMs: 0, durationMs: 2 * S });
+    const humanOnly = endByOwner(seen(begin(), T0, 'absent', 'looking'), T0 + 2 * S);
+    expect(outcomeOf(humanOnly)).toMatchObject({ recorded: true, cameraUsed: true, catDurationMs: 0, humanDurationMs: 2 * S, durationMs: 2 * S });
+    const oneMs = endByOwner(seen(begin(), T0, 'looking'), T0 + 1);
+    expect(outcomeOf(oneMs)).toMatchObject({ recorded: true, catDurationMs: 1 });
+  });
+
+  it('U6: カメラを使った遊びで、触らず・見えた時間が両方 0：10 秒以上なら記録（内わけ 0・cameraUsed true）・10 秒より短いと記録しない', () => {
+    const base = seen(begin({ playCapMinutes: null }), T0, 'absent');
+    expect(base.cameraMode).toBe('used');
+    expect(outcomeOf(endByOwner(base, T0 + MIN_UNTOUCHED_RECORD_MS - 1))).toEqual({ recorded: false });
+    expect(outcomeOf(endByOwner(base, T0 + MIN_UNTOUCHED_RECORD_MS))).toMatchObject({
+      recorded: true,
+      cameraUsed: true,
+      catDurationMs: 0,
+      humanDurationMs: 0,
+      durationMs: MIN_UNTOUCHED_RECORD_MS,
+    });
+  });
+
+  it('U6: カメラを使わなかった（not_used）・許可を断られた（denied）・部品がない（unsupported）、触らない遊びも、10 秒以上なら記録する（cameraUsed false・内わけ 0）', () => {
+    const modes: PlaySession[] = [
+      begin({ playCapMinutes: null }),
+      noteCameraStatus(begin({ playCapMinutes: null }), 'denied'),
+      noteCameraStatus(begin({ playCapMinutes: null }), 'unsupported'),
+    ];
+    expect(modes.map((m) => m.cameraMode)).toEqual(['not_used', 'denied', 'unsupported']);
+    for (const m of modes) {
+      expect(outcomeOf(endByOwner(m, T0 + 30 * S))).toMatchObject({ recorded: true, cameraUsed: false, catDurationMs: 0, humanDurationMs: 0, durationMs: 30 * S });
+      expect(outcomeOf(endByOwner(m, T0 + 9 * S))).toEqual({ recorded: false });
+    }
+  });
+
+  it('U6: 時間が数でない・負・無限は 0 として比べる（記録にしない）。触った遊び・見えた遊びは、時間が壊れていても記録する', () => {
+    const base = begin({ playCapMinutes: null });
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, T0 - 5 * S]) {
+      expect(outcomeOf(withEndedAt(base, bad))).toEqual({ recorded: false });
+    }
+    expect(outcomeOf(withEndedAt(catTouch(base, T0 + S), Number.NaN)).recorded).toBe(true);
+    expect(outcomeOf(withEndedAt(seen(base, T0, 'looking'), Number.POSITIVE_INFINITY)).recorded).toBe(true);
+    // elapsedMs 自体は直していない：負は 0、終わっていなければ 0（今までどおり）
+    expect(elapsedMs(withEndedAt(base, T0 - 5 * S))).toBe(0);
+  });
+
+  it('U6: まだ終わっていない遊び（endedAt なし）は、いくら時間が進んでいても elapsed は 0 なので、触らなければ記録しない', () => {
+    const waiting = begin({ playCapMinutes: null });
+    expect(waiting.endedAt).toBeNull();
+    expect(outcomeOf(waiting)).toEqual({ recorded: false });
+    const later = tick(waiting, T0 + 60 * MIN); // 上限なしの見分けなし：120 分までは終わらない
+    expect(later.endedAt).toBeNull();
+    expect(outcomeOf(later)).toEqual({ recorded: false });
+  });
+
+  it('U6: 上限で終わった触らない遊びは記録になる（上限の分が入る）。上限なし・見分けなしの 120 分も', () => {
+    const cap = tick(begin({ playCapMinutes: 1 }), T0 + MIN);
+    expect(cap).toMatchObject({ phase: 'ended', endReason: 'playCap', firstTouchAt: null });
+    expect(outcomeOf(cap)).toEqual({
+      recorded: true,
+      playedAt: new Date(T0).toISOString(),
+      durationMs: MIN,
+      cameraUsed: false,
+      catDurationMs: 0,
+      humanDurationMs: 0,
+      cappedAtMinutes: 1,
+    });
+    const noCap = tick(begin({ playCapMinutes: null }), T0 + 121 * MIN);
+    expect(outcomeOf(noCap)).toMatchObject({ recorded: true, durationMs: 120 * MIN, cappedAtMinutes: 120 });
+  });
+
+  it('U6: 触らず記録になる遊びの値：playedAt は始めた時刻・durationMs は elapsedMs と同じ・cameraUsed false・内わけ 0。ほかの項目は増えない', () => {
+    const s = endedAfter(25 * S);
+    const o = outcomeOf(s);
+    expect(o).toEqual({
+      recorded: true,
+      playedAt: new Date(T0).toISOString(),
+      durationMs: 25 * S,
+      cameraUsed: false,
+      catDurationMs: 0,
+      humanDurationMs: 0,
+      cappedAtMinutes: undefined,
+    });
+    expect(o.recorded && o.durationMs).toBe(elapsedMs(s));
+    expect(Object.keys(o).sort()).toEqual(['cameraUsed', 'cappedAtMinutes', 'catDurationMs', 'durationMs', 'humanDurationMs', 'playedAt', 'recorded']);
+  });
+
+  it('U6: 同じ入力からは同じ答え。入力の状態は書きかえない（凍らせても投げない）', () => {
+    for (const s of [endedAfter(9_999), endedAfter(10_000), endByOwner(catTouch(begin(), T0), T0 + 1), withEndedAt(begin(), Number.NaN)]) {
+      const frozen = deepFreeze({ ...s });
+      const copy = JSON.stringify(frozen);
+      expect(outcomeOf(frozen)).toEqual(outcomeOf(frozen));
+      expect(JSON.stringify(frozen)).toBe(copy);
+    }
   });
 });
 
@@ -513,12 +657,14 @@ describe('飼い主メニュー（FR3.2・FR4.5）', () => {
     expect(s.phase).toBe('waiting');
   });
 
-  it('U8-FT-02: 飼い主が終えると owner。触っていれば記録・触っていなければ（カメラなし）記録しない', () => {
+  it('U8-FT-02: 飼い主が終えると owner。触っていれば記録・触っていなくて（カメラなし）10 秒より短ければ記録しない・10 秒以上なら記録する（B-75）', () => {
     const touched = endByOwner(openMenu(catTouch(begin(), T0), T0 + S), T0 + 2 * S);
     expect(touched).toMatchObject({ phase: 'ended', endReason: 'owner' });
     expect(outcomeOf(touched).recorded).toBe(true);
     const untouched = endByOwner(openMenu(begin(), T0 + S), T0 + 2 * S);
     expect(outcomeOf(untouched)).toEqual({ recorded: false });
+    const untouchedLong = endByOwner(openMenu(begin(), T0 + S), T0 + 20 * S);
+    expect(outcomeOf(untouchedLong)).toMatchObject({ recorded: true, durationMs: 20 * S, cameraUsed: false });
   });
 
   it('U8-FT-02: 終わったあとのタッチ・メニューの操作・終える・tick は、何もしない（同じ値）', () => {
