@@ -10,7 +10,7 @@ import { clearLatestResult, getLatestResult } from '../../src/state/resultStore'
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
 import { TEST_CATALOG } from '../helpers/settingsHarness';
-import { alphaStroke, lineStroke } from '../fixtures/strokes';
+import { alphaStroke, lineStroke, mirroredAlphaStroke, reversedStroke } from '../fixtures/strokes';
 
 jest.mock('expo-router', () => require('../helpers/routerMock'));
 
@@ -93,6 +93,19 @@ describe('S3 遊び画面', () => {
 
     await advance(5_250);
     expect(screen.queryByTestId('owner-menu')).toBeNull();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it('U7: opens the owner menu with an α written from the top, and does not open it for a mirrored α (AC1.4.2, AC1.4.3)', async () => {
+    jest.useFakeTimers();
+    await renderWithApp(<PlayScreen />, makeHarness());
+
+    await drawStroke(screen.getByTestId('play-field'), mirroredAlphaStroke(), 1);
+    expect(screen.queryByTestId('owner-menu')).toBeNull();
+
+    await drawStroke(screen.getByTestId('play-field'), reversedStroke(alphaStroke()), 2);
+    expect(screen.getByRole('header', { name: '飼い主メニュー' })).toBeOnTheScreen();
+    expect(screen.getByTestId('owner-menu-countdown')).toHaveTextContent('10秒で遊びに戻ります');
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 

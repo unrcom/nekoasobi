@@ -4,7 +4,7 @@ import React from 'react';
 import type { Point, StrokeEnd } from '../../src/domain/alphaGesture';
 import { makeMoveGate, MOVE_SEND_GAP_MS } from '../../src/ui/PlayField';
 import { TouchSurface } from '../../src/ui/TouchSurface';
-import { alphaStroke, lineStroke } from '../fixtures/strokes';
+import { alphaStroke, lineStroke, mirroredAlphaStroke, reversedStroke } from '../fixtures/strokes';
 
 /** 実機のように 16 ミリ秒ごとに指を動かす（TouchSurface は時刻を Date.now() で付ける） */
 async function drawSlowly(el: Parameters<typeof fireEvent>[0], points: Point[], identifier = 1) {
@@ -54,6 +54,21 @@ describe('指の動きを知らせても「α」の判定は変わらない (FR4
     const withMove = await strokesOf(lineStroke(), true);
     expect(without.ends[0].isAlpha).toBe(false);
     expect(withMove.ends).toEqual(without.ends);
+  });
+
+  it('tells "α" for a stroke written from the top, with or without onTouchMove (AC1.4.2, BR5.1)', async () => {
+    const without = await strokesOf(reversedStroke(alphaStroke()), false);
+    jest.setSystemTime(1_000_000);
+    const withMove = await strokesOf(reversedStroke(alphaStroke()), true);
+    expect(without.ends).toHaveLength(1);
+    expect(without.ends[0].isAlpha).toBe(true);
+    expect(withMove.ends).toEqual(without.ends);
+  });
+
+  it('does not tell "α" for a mirrored α (AC1.4.3, BR2.1)', async () => {
+    const { ends } = await strokesOf(mirroredAlphaStroke(), false);
+    expect(ends).toHaveLength(1);
+    expect(ends[0].isAlpha).toBe(false);
   });
 
   it('tells every move of the finger, with its position and time', async () => {

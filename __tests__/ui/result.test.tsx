@@ -8,7 +8,7 @@ import { SCREEN_TEXT } from '../../src/shell/screenTexts';
 import { clearLatestResult, getLatestResult, setLatestResult, settleResult } from '../../src/state/resultStore';
 import { drawStroke, makeHarness, renderWithApp } from '../helpers/appHarness';
 import { mockRouter, resetRouter } from '../helpers/routerMock';
-import { alphaStroke, lineStroke, tapStroke } from '../fixtures/strokes';
+import { alphaStroke, lineStroke, mirroredAlphaStroke, reversedStroke, tapStroke } from '../fixtures/strokes';
 
 jest.mock('expo-router', () => require('../helpers/routerMock'));
 
@@ -359,6 +359,18 @@ describe('S5 遊びの結果', () => {
     expect(mockRouter.replace).not.toHaveBeenCalled();
 
     await drawStroke(surface, alphaStroke(), 3);
+    expect(mockRouter.replace).toHaveBeenCalledWith('/');
+  });
+
+  it('U7: an α written from the top returns home, and a mirrored α does not (AC1.4.2, AC1.4.3)', async () => {
+    setLatestResult({ recorded: false });
+    await renderWithApp(<ResultScreen />, makeHarness());
+    const surface = screen.getByTestId('result-screen');
+
+    await drawStroke(surface, mirroredAlphaStroke(), 1);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+
+    await drawStroke(surface, reversedStroke(alphaStroke()), 2);
     expect(mockRouter.replace).toHaveBeenCalledWith('/');
   });
 });

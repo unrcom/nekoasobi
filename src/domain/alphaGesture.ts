@@ -5,11 +5,18 @@
  *   どれか1本が「α」なら認識する。指どうしの軌跡は混ぜない。
  * - 「α」とみなす形（一筆）：
  *     1. 自分自身との交差がちょうど1回（輪が1つ。ぐるぐるは交差が2回以上、直線・ジグザグは0回）
- *     2. 交差で区切られた輪の部分が、見た目で左回り（反時計回り）
+ *     2. 交差で区切られた輪の部分が、次のどちらか（BR1.2・BR1.3）
+ *          - 見た目で左回り（反時計回り）：輪がどこにあっても通す（右下から書く形など）
+ *          - 見た目で右回り（時計回り）で、輪が左側にある：輪の点の x の平均が、交差した点の x より
+ *            小さいときだけ通す。等しい・大きいときは通さない（BR1.4。上から書く形など）。
+ *            面積がちょうど 0 の輪は通さない
  *     3. 輪の前後にしっぽ（書き始めと書き終わりの線）があり、始点と終点が離れている
  * - 大きさは問わない（軌跡を同じ間隔の点に並べ直してから判定するので、大きさに左右されない）。
+ * - 判定は純粋（入力の点を書きかえない。通信・保存・ログ・乱数・時計を持たない）で、指が離れたときの
+ *   1回だけ走る。点の値が数でない線は、落ちずに「α ではない」を返す。
  *
  * 数値の閾値は実機での合格基準（飼い主10回中8回以上、ネコ10分×3回で0回）を見て調整する。
+ * ネコの手の基準（ネコ10分×3回で0回）は、見本の線の自動テストでは確かめられない（本物のネコでは確かめていない）。
  */
 
 export type Point = { x: number; y: number; t: number };
@@ -78,6 +85,22 @@ function segmentsIntersect(p1: XY, p2: XY, p3: XY, p4: XY): boolean {
   return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
+/**
+ * 交差した 2 本の線分（p1-p2 と p3-p4）が交わる点。交わらない（平行など）ときは null。
+ * 「輪が左側にあるか」の比べで、輪の点の x の平均と比べる相手（交差した点の x）を取るのに使う。
+ */
+export function crossingPoint(p1: XY, p2: XY, p3: XY, p4: XY): XY | null {
+  const rx = p2.x - p1.x;
+  const ry = p2.y - p1.y;
+  const sx = p4.x - p3.x;
+  const sy = p4.y - p3.y;
+  const denominator = rx * sy - ry * sx;
+  if (denominator === 0 || !Number.isFinite(denominator)) return null;
+  const t = ((p3.x - p1.x) * sy - (p3.y - p1.y) * sx) / denominator;
+  if (!Number.isFinite(t)) return null;
+  return { x: p1.x + t * rx, y: p1.y + t * ry };
+}
+
 /** 自分自身との交差を、[前の線分の番号, 後の線分の番号] の組で返す。 */
 export function selfIntersections(points: readonly XY[]): Array<[number, number]> {
   const found: Array<[number, number]> = [];
@@ -125,7 +148,16 @@ export function isAlphaStroke(raw: readonly XY[], options: AlphaOptions = {}): b
   if (headFraction < MIN_TAIL_FRACTION || tailFraction < MIN_TAIL_FRACTION) return false;
 
   const loop = pts.slice(i + 1, j + 1);
-  if (visualSignedArea(loop) <= 0) return false;
+  const area = visualSignedArea(loop);
+  // 左回り（面積が正）は、輪がどこにあっても通す。面積が 0（や数でない）は通さない。
+  if (!(area > 0)) {
+    if (!(area < 0)) return false;
+    // 右回り：輪の点の x の平均が、交差した点の x より小さい（輪が左側）ときだけ通す。
+    const hit = crossingPoint(pts[i], pts[i + 1], pts[j], pts[j + 1]);
+    if (!hit) return false;
+    const loopMeanX = loop.reduce((sum, p) => sum + p.x, 0) / loop.length;
+    if (!(loopMeanX < hit.x)) return false;
+  }
 
   return distance(pts[0], pts[pts.length - 1]) >= MIN_END_SEPARATION * diagonal;
 }
