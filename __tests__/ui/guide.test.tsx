@@ -3,7 +3,8 @@
  * 案内あり（枠・10 秒）・なし（枠なし・5 秒）・4 つの押し方・戻る・2 度進まない・枠が描き直されない・端末の設定の文・iOS と Android の文・空の順番・読み込み中。
  * 名前の頭の `V4U4-BR<番号>:` は、どの決まりの試験かを示す。実機の許可の画面・読み上げは、ここでは確かめられない（Build and Test の実機）。
  */
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -15,6 +16,7 @@ import { makeHarness, renderWithApp, type Harness } from '../helpers/appHarness'
 import { mockRouter, resetRouter } from '../helpers/routerMock';
 import { TEST_CATALOG } from '../helpers/settingsHarness';
 import { flush } from '../helpers/u7/services';
+import { fontSize, MIN_TOUCH, spacing } from '../../src/ui/theme';
 
 jest.mock('expo-router', () => require('../helpers/routerMock'));
 
@@ -393,5 +395,71 @@ describe('V4U4-BR5.1: 設定を読み込み中の間は、何も決めない', (
     expect(screen.queryByTestId('loading')).toBeNull();
     expect(screen.getByTestId('invitation-card')).toBeOnTheScreen();
     expect(secondsText()).toBe('10 秒後に始まります');
+  });
+});
+
+// 0.4.0 の実機の直し：「○ 秒後に始まります」「すぐ始める」は、カメラの案内の枠より上。iPhone の横向きは、枠を出す回だけ 2 つの列に分ける
+describe('0.4.0 実機の直し：カウント・「すぐ始める」は、枠より上', () => {
+  const original = Dimensions.get('window');
+  const sized = async (width: number, height: number) => {
+    await act(async () => Dimensions.set({ window: { ...original, width, height } }));
+  };
+  afterEach(async () => {
+    await act(async () => Dimensions.set({ window: original }));
+  });
+  /** 画面の木の中での、その部品の位置（小さいほど、文書の上＝画面の上〔縦に積むとき〕・左〔横に分けるとき〕） */
+  const position = (id: string): number => {
+    const tree = JSON.stringify(screen.toJSON());
+    return tree.indexOf(`"testID":"${id}"`);
+  };
+
+  it('縦向き（393×852）：カウント → 「すぐ始める」 → 案内の枠の順（枠が下）', async () => {
+    await sized(393, 852);
+    await renderGuide(harnessWith({ count: 10 }));
+    expect(position('guide-countdown')).toBeGreaterThan(0);
+    expect(position('guide-countdown')).toBeLessThan(position('guide-start-button'));
+    expect(position('guide-start-button')).toBeLessThan(position('invitation-card'));
+    expect(screen.queryByTestId('guide-side-left')).toBeNull();
+  });
+
+  it('横向きの電話（852×393）で枠を出す回：左の列に見出し・「α」の文・絵、右の列に置き方・カウント・「すぐ始める」・枠（この順）', async () => {
+    await sized(852, 393);
+    await renderGuide(harnessWith({ count: 10 }));
+    const left = screen.getByTestId('guide-side-left');
+    const right = screen.getByTestId('guide-side-text');
+    for (const id of ['guide-heading', 'guide-alpha-text', 'guide-alpha-animation']) expect(within(left).getByTestId(id)).toBeTruthy();
+    for (const id of ['guide-placement', 'guide-countdown', 'guide-start-button', 'invitation-card-use', 'invitation-card-skip']) {
+      expect(within(right).getByTestId(id)).toBeTruthy();
+    }
+    expect(position('guide-placement')).toBeLessThan(position('guide-countdown'));
+    expect(position('guide-start-button')).toBeLessThan(position('invitation-card'));
+    const content = StyleSheet.flatten(screen.getByTestId('guide-scroll').props.contentContainerStyle);
+    expect(content.alignItems).toBe('flex-start'); // 右の列を上にそろえる（「すぐ始める」「カメラを使う」を、できるだけ上に）
+  });
+
+  it('横向きの電話でも、枠を出さない回は、今までの並べ方（右の列に見出しから「すぐ始める」まで）', async () => {
+    await sized(852, 393);
+    await renderGuide(harnessWith({ count: 0 }));
+    expect(screen.queryByTestId('guide-side-left')).toBeNull();
+    const right = screen.getByTestId('guide-side-text');
+    for (const id of ['guide-heading', 'guide-alpha-text', 'guide-placement', 'guide-countdown', 'guide-start-button']) {
+      expect(within(right).getByTestId(id)).toBeTruthy();
+    }
+  });
+
+  it('高さの見積もり（実機の値ではない）：iPhone 15 の横（852×393）で、枠を出す回の 2 つの列が、「すぐ始める」「カメラを使う」まで 1 画面に入る', () => {
+    const viewport = 393 - 21; // 下のホームの線
+    const topBar = spacing.sm + MIN_TOUCH;
+    const scrollH = viewport - topBar - 2 * spacing.md; // 中身の上下の余白 16 × 2
+    const line = Math.round(fontSize.body * 1.3);
+    const lines = (chars: number, width: number) => Math.ceil((chars * fontSize.body) / width) * line;
+    const width = 852 - 2 * 59;
+    const rightW = width - 2 * spacing.md - 170 - spacing.lg;
+    const cardInner = rightW - 2 * spacing.md - 3; // 枠の余白と線
+    const card = 2 * spacing.md + 3 + line + lines(56, cardInner) + MIN_TOUCH + 2 * spacing.sm; // 見出し・文（iOS 56 字）・ボタンの行
+    const right = lines(28, rightW) + MIN_TOUCH + card + 2 * spacing.sm; // 置き方・カウントと「すぐ始める」・枠。部品の間 8 × 2
+    const left = Math.round(fontSize.title * 1.3) + lines(28, 170) + 160 + 2 * spacing.sm; // 見出し・「α」の文（幅 170）・絵
+    expect(right).toBeLessThanOrEqual(scrollH);
+    expect(left).toBeLessThanOrEqual(scrollH + 16); // 左は、絵の下の余白ぶんだけ超えても、ボタンは隠れない
   });
 });

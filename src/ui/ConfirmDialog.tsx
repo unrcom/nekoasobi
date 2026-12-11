@@ -10,7 +10,7 @@ import { Modal, StyleSheet, Text, View } from 'react-native';
 
 import { Button, ErrorMessage } from './controls';
 import { useFocusOn } from './hooks';
-import { colors, fontSize, spacing } from './theme';
+import { colors, fontSize, MODAL_ORIENTATIONS, spacing } from './theme';
 
 /** ボタンの組（言葉は 1 か所）。`variant`：消す・Apple でサインインは赤い地に白、もう一度はふつう */
 export const CONFIRM_BUTTONS = {
@@ -59,6 +59,7 @@ export function ConfirmDialog({
       visible={visible}
       transparent
       animationType="fade"
+      supportedOrientations={[...MODAL_ORIENTATIONS]}
       // 待つ間は、戻るボタンでも閉じない。そうでなければ、「やめる」と同じ
       onRequestClose={() => {
         if (!busy) onCancel();

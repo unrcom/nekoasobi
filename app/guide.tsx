@@ -170,23 +170,34 @@ function GuideBody() {
       </Text>
     </>
   );
+  // FR8.1：床置き・立てかけのどちらでもよい。カメラの文は、この遊びでカメラを使うときだけ（1〜10 回目の、カメラを使わない遊びには出さない）
+  const placement = (
+    <Text style={[styles.body, side && styles.bodySide]} testID="guide-placement">
+      {verdict.useCamera ? `${GUIDE_TEXT.placement}${GUIDE_TEXT.placementCamera}` : GUIDE_TEXT.placement}
+    </Text>
+  );
+  // 0.4.0 の実機の直し：「○ 秒後に始まります」「すぐ始める」は、カメラの案内の枠より上に置く（枠が高くて、「すぐ始める」が下へ押し出されないように）
+  const countdownRow = (
+    <View style={[styles.row, side && styles.rowSide]}>
+      <Text style={[styles.body, side && styles.bodySide]} accessibilityLiveRegion="polite" testID="guide-countdown">
+        {secondsLeft} 秒後に始まります
+      </Text>
+      <Button label="すぐ始める" onPress={start} testID="guide-start-button" />
+    </View>
+  );
+  const card = verdict.invite ? (
+    <CameraInvitationCard variant={platform === 'android' ? 'android' : 'ios'} osHint={osHint} onUse={chooseCamera} onSkip={start} />
+  ) : null;
   const rest = (
     <>
-      {/* FR8.1：床置き・立てかけのどちらでもよい。カメラの文は、この遊びでカメラを使うときだけ（1〜10 回目の、カメラを使わない遊びには出さない） */}
-      <Text style={[styles.body, side && styles.bodySide]} testID="guide-placement">
-        {verdict.useCamera ? `${GUIDE_TEXT.placement}${GUIDE_TEXT.placementCamera}` : GUIDE_TEXT.placement}
-      </Text>
-      {verdict.invite ? (
-        <CameraInvitationCard variant={platform === 'android' ? 'android' : 'ios'} osHint={osHint} onUse={chooseCamera} onSkip={start} />
-      ) : null}
-      <View style={[styles.row, side && styles.rowSide]}>
-        <Text style={[styles.body, side && styles.bodySide]} accessibilityLiveRegion="polite" testID="guide-countdown">
-          {secondsLeft} 秒後に始まります
-        </Text>
-        <Button label="すぐ始める" onPress={start} testID="guide-start-button" />
-      </View>
+      {placement}
+      {countdownRow}
+      {card}
     </>
   );
+  // iPhone の横向きで案内の枠を出す回は、右の列に枠まで入れると高さが足りず、「すぐ始める」「カメラを使う」をずらさないと見えない。
+  // そこで、見出し・「α」の文・絵を左の列へ、置き方の文・カウント・「すぐ始める」・枠を右の列へ分ける（右の列は、上から詰める）
+  const sideInvite = side && verdict.invite;
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -196,7 +207,7 @@ function GuideBody() {
       {/* 高さが足りないとき（文字を大きくしたときなど）でも、ボタンが下の端で切れないよう、中身をスクロールできる形にする（Q-H） */}
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.content, side && !empty && styles.contentSide]}
+        contentContainerStyle={[styles.content, side && !empty && styles.contentSide, sideInvite && !empty && styles.contentSideTop]}
         showsVerticalScrollIndicator={false}
         testID="guide-scroll"
       >
@@ -205,6 +216,16 @@ function GuideBody() {
           <Text style={styles.body} testID="guide-empty-reason">
             {HOME_TEXT.playBlocked}
           </Text>
+        ) : sideInvite ? (
+          <>
+            <View style={styles.sideLeft} testID="guide-side-left">
+              {intro}
+              <AlphaDrawing />
+            </View>
+            <View style={[styles.sideText, styles.sideTextInvite]} testID="guide-side-text">
+              {rest}
+            </View>
+          </>
         ) : side ? (
           <>
             <AlphaDrawing />
@@ -232,8 +253,14 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.lg },
   /** 横向きの電話：絵を左・文を右。上下の余白と間を、縦をつめるため 24 → 16 にする */
   contentSide: { flexDirection: 'row', padding: spacing.md, gap: spacing.lg },
+  /** 案内の枠を出す横向き：2 つの列を上にそろえる（右の列の「すぐ始める」「カメラを使う」を、できるだけ上に置く） */
+  contentSideTop: { alignItems: 'flex-start' },
+  /** 案内の枠を出す横向きの左の列：見出し・「α」の文・絵（絵の幅 170 に合わせる） */
+  sideLeft: { width: 170, gap: spacing.sm, alignItems: 'flex-start' },
   /** 右の列：残りの幅を使い、文は左にそろえる */
   sideText: { flex: 1, gap: spacing.md, alignItems: 'flex-start' },
+  /** 案内の枠を出す横向きの右の列：部品の間をつめて、枠の下のボタンまで 1 画面に入れる */
+  sideTextInvite: { gap: spacing.sm },
   body: { fontSize: fontSize.body, color: colors.text, textAlign: 'center' },
   bodySide: { textAlign: 'left' },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', justifyContent: 'center' },

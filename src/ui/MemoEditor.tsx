@@ -10,7 +10,7 @@ import { MEMO_MAX_LENGTH } from '../domain/records';
 import { RECORDS_TEXT } from '../shell/recordsTexts';
 import { Button, ErrorMessage } from './controls';
 import { usePressOnce } from './hooks';
-import { colors, fontSize, MIN_TOUCH, spacing } from './theme';
+import { colors, fontSize, MIN_TOUCH, MODAL_ORIENTATIONS, spacing } from './theme';
 
 export type MemoEditorProps = {
   /** いまのメモ（なければ空） */
@@ -35,7 +35,7 @@ export function MemoEditor({ initial, onCancel, onSave }: MemoEditorProps) {
   });
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onCancel} testID="memo-editor">
+    <Modal visible transparent animationType="fade" supportedOrientations={[...MODAL_ORIENTATIONS]} onRequestClose={onCancel} testID="memo-editor">
       <View style={styles.scrim}>
         <View style={styles.dialog} accessibilityViewIsModal>
           <Text accessibilityRole="header" style={styles.title} nativeID="memo-label">

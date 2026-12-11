@@ -114,10 +114,22 @@ export function replay(slot: Slot, label: string) {
   }
 }
 
-/** 鳴り終わったら頭に戻しておく。次に鳴らすとき、戻すのを待たずにすぐ鳴るように。（止める頼み `pause()` は出さない。鳴り終わった再生器は止まっている） */
+/**
+ * 鳴り終わったら頭に戻しておく。次に鳴らすとき、戻すのを待たずにすぐ鳴るように。
+ * iOS：止める頼み `pause()` は出さない（鳴り終わった再生器は止まっている。B-18）。
+ * Android：頭に戻す前に `pause()` を出す。Android の再生器は、鳴り終わっても「鳴らす」状態を持ったままで、そのまま頭に戻すと、また鳴り出して、
+ * 鳴り終わるたびに繰り返す（0.4.0 の実機で、ボール 1 匹の「ぼよーん」が、はずみと関係なくたくさん鳴った）。止める頼みは、この「鳴らす」状態を外す
+ */
 function rewindOnFinish(player: AudioPlayer, label: string): { remove: () => void } {
   return player.addListener('playbackStatusUpdate', (status) => {
     if (!status.didJustFinish) return;
+    if (Platform.OS === 'android') {
+      try {
+        player.pause();
+      } catch (error) {
+        console.warn(`[sound] pause after finish failed (${label})`, error);
+      }
+    }
     player.seekTo(0).catch((error) => console.warn(`[sound] rewind failed (${label})`, error));
   });
 }

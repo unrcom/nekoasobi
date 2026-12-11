@@ -17,7 +17,7 @@ import type { Background } from '../settings';
 import { useAnnounceEach } from './announcer';
 import { Button } from './controls';
 import { PreyStill } from './PreyStill';
-import { CONTENT_MAX_WIDTH, colors, fontSize, MIN_TOUCH, spacing } from './theme';
+import { CONTENT_MAX_WIDTH, colors, fontSize, MIN_TOUCH, MODAL_ORIENTATIONS, spacing } from './theme';
 
 export type PreyKindPickerProps = {
   /** 開いているか */
@@ -53,7 +53,7 @@ export function PreyKindPicker({ visible, currentKindId, background, onSelect, o
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} testID={testID}>
+    <Modal visible={visible} transparent animationType="slide" supportedOrientations={[...MODAL_ORIENTATIONS]} onRequestClose={onClose} testID={testID}>
       <View style={styles.scrim}>
         <View style={styles.sheet} accessibilityViewIsModal>
           <Text accessible accessibilityRole="header" style={styles.title} testID={`${testID}-title`}>

@@ -470,3 +470,59 @@ describe('U10 再生器の作り直し・作れないとき（BR4.1・BR4.3）',
     expect(totalPlays()).toBe(3);
   });
 });
+
+describe('鳴り終わりの頭戻し（0.4.0 の実機の直し：Android は、頭に戻す前に止める）', () => {
+  const finishOf = (player: FakePlayer) => player.addListener.mock.calls[0][1] as (status: { didJustFinish: boolean }) => void;
+  const withPlatform = async (os: 'ios' | 'android', run: () => Promise<void>) => {
+    const { Platform } = jest.requireActual('react-native');
+    const before = Platform.OS;
+    Platform.OS = os;
+    try {
+      await run();
+    } finally {
+      Platform.OS = before;
+    }
+  };
+
+  it('Android：鳴り終わったら、`pause()` を出してから `seekTo(0)`（出さないと、再生器がまた鳴り出して、鳴り続ける）', async () => {
+    await withPlatform('android', async () => {
+      await withKinds(['ball']);
+      const player = made()[0].player;
+      const order: string[] = [];
+      player.pause.mockImplementation(() => order.push('pause'));
+      player.seekTo.mockImplementation(() => {
+        order.push('seekTo');
+        return Promise.resolve();
+      });
+      finishOf(player)({ didJustFinish: false });
+      expect(order).toEqual([]); // 鳴り終わっていない通知では、何もしない
+      finishOf(player)({ didJustFinish: true });
+      expect(order).toEqual(['pause', 'seekTo']);
+      expect(player.seekTo).toHaveBeenCalledWith(0);
+    });
+  });
+
+  it('Android：止める頼みが投げても、頭に戻す（遊びは止めない）', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await withPlatform('android', async () => {
+      await withKinds(['ball']);
+      const player = made()[0].player;
+      player.pause.mockImplementation(() => {
+        throw new Error('released');
+      });
+      expect(() => finishOf(player)({ didJustFinish: true })).not.toThrow();
+      expect(player.seekTo).toHaveBeenCalledWith(0);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('pause after finish failed'), expect.any(Error));
+    });
+  });
+
+  it('iOS：鳴り終わりに `pause()` を出さない（B-18 の直しを戻さない。音の仕組みを閉じる頼みを、鳴らすたびに出さない）', async () => {
+    await withPlatform('ios', async () => {
+      await withKinds(['ball']);
+      const player = made()[0].player;
+      finishOf(player)({ didJustFinish: true });
+      expect(player.seekTo).toHaveBeenCalledWith(0);
+      expect(made().every((m) => m.player.pause.mock.calls.length === 0)).toBe(true);
+    });
+  });
+});

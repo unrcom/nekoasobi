@@ -61,3 +61,8 @@ export const PROVIDER_BUTTON_RADIUS = 8;
 export const PLAY_BUTTON_HEIGHT = 96;
 /** タブレットとみなす短い辺の長さ（pt） */
 export const TABLET_MIN_SIDE = 600;
+/**
+ * `Modal` の `supportedOrientations`（iOS だけ。Android は無視する）。付けないと、iOS の `Modal` は縦だけを許すので、横向きで開くと、画面が縦に変わる
+ * （0.4.0 の実機の iPad。種類の一覧・確認の窓・メモの入力）。全部の向きを許せば、開く前の向きのまま開く。アプリ全体の許しの外へは回らない
+ */
+export const MODAL_ORIENTATIONS = ['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right'] as const;
