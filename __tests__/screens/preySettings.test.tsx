@@ -462,13 +462,14 @@ describe('U9 UT-07: 本物の AppState（保存だけを失敗させる）で、
 // 0.4.0 U10：「音」の行（BR5.1〜BR5.5・BR1.3・BR1.4・BR3.3・BR3.4）と、試し鳴らし（`useSoundPreview`。BR5.2）。
 // 偽の再生器の呼びを数える。本物の再生器・実機の聞こえ方・止め方（pause の使い方）・音の仕組みの設定は、自動テストでは見えない（実機で確かめる）。
 // ---------------------------------------------------------------------------------------------------------------
-type FakePlayer = { play: jest.Mock; pause: jest.Mock; seekTo: jest.Mock; remove: jest.Mock; currentTime: number };
+type FakePlayer = { play: jest.Mock; pause: jest.Mock; seekTo: jest.Mock; remove: jest.Mock; release: jest.Mock; currentTime: number };
 const audio = createAudioPlayer as jest.Mock;
 const fakePlayer = () => ({
   play: jest.fn(),
   pause: jest.fn(),
   seekTo: jest.fn(() => Promise.resolve()),
   remove: jest.fn(),
+  release: jest.fn(),
   addListener: jest.fn(() => ({ remove: jest.fn() })),
   currentTime: 0,
   volume: 1,
@@ -672,5 +673,25 @@ describe('U10 S8 の「音」の行（BR5.1〜BR5.5）', () => {
     created.forEach((p) => expect(p.remove).not.toHaveBeenCalled());
     await view.unmount();
     created.forEach((p) => expect(p.remove).toHaveBeenCalled());
+  });
+
+  it('S8 を閉じると、試し鳴らしの再生器を `release()` で放す（`remove()` だけでは残る。AudioTrack の上限 40 本）。Android も iOS も同じ', async () => {
+    const { Platform } = jest.requireActual('react-native');
+    const before = Platform.OS;
+    try {
+      for (const os of ['android', 'ios'] as const) {
+        Platform.OS = os;
+        audio.mockClear();
+        const { view } = await mount();
+        const created = previewPlayers();
+        expect(created.length).toBeGreaterThan(0);
+        created.forEach((p) => expect(p.release).not.toHaveBeenCalled());
+        await view.unmount();
+        created.forEach((p) => expect(p.remove).toHaveBeenCalled());
+        created.forEach((p) => expect(p.release).toHaveBeenCalledTimes(1));
+      }
+    } finally {
+      Platform.OS = before;
+    }
   });
 });

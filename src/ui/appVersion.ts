@@ -7,7 +7,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-import { orientationProbeOn } from '../play/probeFlag';
+import { orientationProbeOn, soundProbeOn } from '../play/probeFlag';
 
 type VersionConfig = {
   version?: string;
@@ -20,11 +20,11 @@ export function formatAppVersion(config: VersionConfig, os: string, probe = fals
   const version = config?.version ? `v${config.version}` : 'v?';
   const build = os === 'android' ? config?.android?.versionCode : os === 'ios' ? config?.ios?.buildNumber : undefined;
   const label = build === undefined || build === '' ? version : `${version} (${build})`;
-  // 向きの診断が入っているビルドは、入れた物がそうだと、見てすぐ分かるように「診断」と付ける（配る版には付かない）
+  // 診断（向き・音）が入っているビルドは、入れた物がそうだと、見てすぐ分かるように「診断」と付ける（配る版には付かない）
   return probe ? `${label} 診断` : label;
 }
 
 /** この端末で動いているアプリの版とビルド番号。 */
 export function appVersionLabel(): string {
-  return formatAppVersion(Constants.expoConfig as VersionConfig, Platform.OS, orientationProbeOn());
+  return formatAppVersion(Constants.expoConfig as VersionConfig, Platform.OS, orientationProbeOn() || soundProbeOn());
 }

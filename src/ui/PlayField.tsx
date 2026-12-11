@@ -21,14 +21,15 @@ import type { PlaySequence, PlaySoundChoices } from '../settings/types';
 import { boredMultiplierOf, INITIAL_BOREDOM_STATE, observeBoredom } from '../prey/boredom';
 import { FpsMeter } from '../prey/FpsMeter';
 import { drawWorld } from '../prey/engine/drawWorld';
-import { currentStepCount, stepFrame } from '../prey/engine/frame';
+import { currentStepCount, currentStepPosition, stepFrame } from '../prey/engine/frame';
 import { createSequenceWorld, createWorld, pointWorld, setBoredMultiplier, touchWorld } from '../prey/engine/world';
 import { PREY_KINDS } from '../prey/kinds';
 import type { Field, PreyKind, PreySpawnSpec, SoundCue, TouchResult, World } from '../prey/types';
 import { MEASURE_CONDITION, measureEntranceOf, measureLine } from '../prey/measureCondition';
 import { TABLET_MIN_SIDE } from './theme';
 import { TouchSurface } from './TouchSurface';
-import { kindsOfPlay, useToySounds } from './useToySounds';
+import { probeLine } from './soundProbe';
+import { kindsOfPlay, kindsToPrepare, useToySounds } from './useToySounds';
 
 type Props = {
   background: Background;
@@ -137,7 +138,22 @@ export const PlayField = React.memo(function PlayField({
       sequenceAtStart.current !== null ? sequenceAtStart.current.steps.map((step) => step.kindId) : (measureSpecsAtStart.current ?? []).map((spec) => spec.kindId);
     soundKindsAtStart.current = kindsOfPlay(kindIds);
   }
-  const sounds = useToySounds(soundOn, soundKindsAtStart.current, soundChoicesAtStart.current);
+  // 順番を持つ遊びは、再生器を、今の種類と次の種類の分だけ持つ（0.4.0 の REDMI の実機：全部を同時に持つと、AudioTrack が 40 本の上限に達した）。
+  // 次の種類は、先に用意する（切り替えの最初の音が落ちないように）。位置は UI スレッドの世界が持つので、変わるたびに JS へ知らせる
+  const stagedSounds = sequenceAtStart.current !== null;
+  const sounds = useToySounds(soundOn, soundKindsAtStart.current, soundChoicesAtStart.current, stagedSounds);
+  const sentStepPosition = useSharedValue(-1);
+  const prepareSoundsAt = useCallback(
+    function prepareSoundsAt(position: number) {
+      probeLine(`position-signal pos=${position}`);
+      const steps = sequenceAtStart.current?.steps;
+      if (steps !== undefined) sounds.prepare(kindsToPrepare(steps, position));
+    },
+    [sounds],
+  );
+  useEffect(() => {
+    prepareSoundsAt(0); // 最初の段が始まる前から、初めの段と次の段の分を用意する
+  }, [prepareSoundsAt]);
 
   const worldMade = useRef(false);
   useEffect(() => {
@@ -205,6 +221,11 @@ export const PlayField = React.memo(function PlayField({
     const cues = stepFrame(w, field.value, now);
     picture.value = drawWorld(w, backgroundValue.value, now, field.value);
     if (cues.length > 0) scheduleOnRN(playCues, cues);
+    const stepPosition = currentStepPosition(w);
+    if (stepPosition !== sentStepPosition.value) {
+      sentStepPosition.value = stepPosition;
+      if (stepPosition >= 0) scheduleOnRN(prepareSoundsAt, stepPosition);
+    }
     const stepCount = currentStepCount(w);
     if (stepCount !== sentStepCount.value) {
       sentStepCount.value = stepCount;

@@ -11,6 +11,7 @@ import * as path from 'path';
 
 const root = path.resolve(__dirname, '../..');
 const NAME = 'EXPO_PUBLIC_ORIENTATION_PROBE';
+const SOUND_NAME = 'EXPO_PUBLIC_SOUND_PROBE';
 const SECRET = 'VALUE-THAT-MUST-NOT-APPEAR-123';
 
 let tree: string;
@@ -186,5 +187,31 @@ describe('ios-build.sh：配る物を作る手順が、検査を呼ぶ（DRY_RUN
     const text = fs.readFileSync(path.join(root, 'scripts', 'ios-build.sh'), 'utf8');
     expect(text.match(/node scripts\/check-no-probe\.mjs/g)).toHaveLength(1);
     expect(text.match(/export EXPO_PUBLIC_ORIENTATION_PROBE=1/g)).toHaveLength(1);
+  });
+});
+
+describe('音の診断（EXPO_PUBLIC_SOUND_PROBE。0.4.0 の REDMI の実機）も、配る物に入れない', () => {
+  test('環境変数に立っていたら、止まる（名前は書く。値は書かない）', () => {
+    const r = check({ [SOUND_NAME]: SECRET });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(SOUND_NAME);
+    expect(r.out).not.toContain(SECRET);
+  });
+
+  test('`.env.local` に書いてあっても止まる。ファイルの名前は書くが、値は書かない', () => {
+    fs.writeFileSync(path.join(tree, '.env.local'), `${SOUND_NAME}=${SECRET}\n`);
+    const r = check();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('.env.local');
+    expect(r.out).not.toContain(SECRET);
+  });
+
+  test('配る物を作る手順（archive・診断なしの device）は、立っていたら止まる。診断なしの device も同じ', () => {
+    expect(build(['archive'], { [SOUND_NAME]: '1' }).code).toBe(1);
+    expect(build(['device'], { ...DEVICE, [SOUND_NAME]: '1' }).code).toBe(1);
+  });
+
+  test('立っていなければ通る', () => {
+    expect(check().code).toBe(0);
   });
 });

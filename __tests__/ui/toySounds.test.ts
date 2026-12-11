@@ -6,14 +6,14 @@
  * 音のファイルだけを、`<音の id>#<番号>` の文字に置きかえる（種類の定義も、同じ置きかえた一覧から引く。小鳥の flap と「捕まえた」は、置きかえない）。
  * 0.3.1 の B-18 の試験（`stories/us1-tanaka.test.tsx`）は、ここを置きかえない本物のままで見る。
  */
-import { renderHook } from '@testing-library/react-native';
+import { act, renderHook } from '@testing-library/react-native';
 import { createAudioPlayer } from 'expo-audio';
 
 import { PREY_KINDS } from '../../src/prey/kinds';
 import type { PreyKind } from '../../src/prey/types';
 import { NO_SOUND } from '../../src/settings/soundIds';
 import type { PlaySoundChoices } from '../../src/settings/types';
-import { FREQUENT_GAP_LIMIT_MS, kindsOfPlay, SOUND_BUDGET_PER_SEC, SOUND_WINDOW_MS, useToySounds, VOICES_PER_KIND } from '../../src/ui/useToySounds';
+import { FREQUENT_GAP_LIMIT_MS, kindsOfPlay, kindsToPrepare, SOUND_BUDGET_PER_SEC, SOUND_WINDOW_MS, useToySounds, VOICES_PER_KIND } from '../../src/ui/useToySounds';
 
 jest.mock('../../src/prey/sounds', () => {
   const actual = jest.requireActual('../../src/prey/sounds');
@@ -34,7 +34,7 @@ jest.mock('../../src/prey/sounds', () => {
   };
 });
 
-type FakePlayer = { play: jest.Mock; pause: jest.Mock; seekTo: jest.Mock; remove: jest.Mock; addListener: jest.Mock; currentTime: number };
+type FakePlayer = { play: jest.Mock; pause: jest.Mock; seekTo: jest.Mock; remove: jest.Mock; release: jest.Mock; addListener: jest.Mock; currentTime: number };
 type Made = { source: unknown; player: FakePlayer };
 
 const T0 = 1_700_000_000_000;
@@ -45,6 +45,7 @@ const makeFake = () => ({
   pause: jest.fn(),
   seekTo: jest.fn(() => Promise.resolve()),
   remove: jest.fn(),
+  release: jest.fn(),
   addListener: jest.fn(() => ({ remove: jest.fn() })),
   currentTime: 0,
   volume: 1,
@@ -125,6 +126,59 @@ describe('useToySounds：今までの振る舞い（FR2.6・FR4.4）', () => {
     expect(created.length).toBeGreaterThan(0);
     await unmount();
     created.forEach((m) => expect(m.player.remove).toHaveBeenCalled());
+  });
+});
+
+describe('再生器を放す（0.4.0 の REDMI の実機：AudioTrack が 40 本の上限に達して、遊びの画面が鳴らなくなった）', () => {
+  const withPlatform = async (os: 'ios' | 'android', run: () => Promise<void>) => {
+    const { Platform } = jest.requireActual('react-native');
+    const before = Platform.OS;
+    Platform.OS = os;
+    try {
+      await run();
+    } finally {
+      Platform.OS = before;
+    }
+  };
+
+  it('Android：遊びの画面を離れたら、全部の再生器を `remove()` と `release()` で放す（`remove()` だけでは ExoPlayer が残る）', async () => {
+    await withPlatform('android', async () => {
+      const { unmount } = await withKinds(['ball', 'mouse']);
+      const created = made();
+      expect(created.length).toBeGreaterThan(0);
+      created.forEach((m) => expect(m.player.release).not.toHaveBeenCalled());
+      await unmount();
+      created.forEach((m) => {
+        expect(m.player.remove).toHaveBeenCalledTimes(1);
+        expect(m.player.release).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
+  it('Android：`release()` が投げても、残りの再生器は放し続ける', async () => {
+    await withPlatform('android', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { unmount } = await withKinds(['ball']);
+      const created = made();
+      created[0].player.release.mockImplementation(() => {
+        throw new Error('gone');
+      });
+      await unmount();
+      created.forEach((m) => expect(m.player.release).toHaveBeenCalledTimes(1));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not release player'), expect.any(Error));
+    });
+  });
+
+  it('iOS も同じ：`remove()` と `release()` で放す（本人の指示。`remove()` だけではすぐに放されない）', async () => {
+    await withPlatform('ios', async () => {
+      const { unmount } = await withKinds(['ball', 'mouse']);
+      const created = made();
+      await unmount();
+      created.forEach((m) => {
+        expect(m.player.remove).toHaveBeenCalledTimes(1);
+        expect(m.player.release).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });
 
@@ -471,8 +525,149 @@ describe('U10 再生器の作り直し・作れないとき（BR4.1・BR4.3）',
   });
 });
 
-describe('鳴り終わりの頭戻し（0.4.0 の実機の直し：Android は、頭に戻す前に止める）', () => {
-  const finishOf = (player: FakePlayer) => player.addListener.mock.calls[0][1] as (status: { didJustFinish: boolean }) => void;
+// ---------------------------------------------------------------------------------------------------------------
+// 0.4.0 の REDMI の実機：全部の種類の再生器を同時に持つと、AudioTrack が 40 本の上限に達して、遊びの画面が鳴らなくなった。
+// 本人の決め：今の種類の分だけ持ち（5 つの声のまま）、次の種類の分を先に用意する。Android も iOS も同じ作り。
+// 偽の再生器で、「いつ作られ、いつ放されたか」を見る。本物の読み込みの時間・AudioTrack の本数は、自動テストでは見えない（実機で確かめる）。
+// ---------------------------------------------------------------------------------------------------------------
+describe('段階ごとの読み込み（`staged`。今の種類と次の種類の分だけ持つ）', () => {
+  const staged = (ids: string[], picked?: PlaySoundChoices) => {
+    const kinds = ids.map(kind);
+    return renderHook(() => useToySounds(true, kinds, picked, true));
+  };
+  const alive = () => made().filter((m) => m.player.release.mock.calls.length === 0);
+  const mainCount = (id: string) => (id === 'mouse' ? 2 : 1) * VOICES_PER_KIND; // 主な音の再生器の数（ネズミは「テ」「ケ」の 2 ファイル）
+  const extra = (id: string) => (id === 'bird' ? 1 : 0); // 小鳥の flap
+
+  it('初めは「捕まえた」の分（1 個）だけ作る。種類の分は、`prepare` で頼まれてから', async () => {
+    await staged(['ball', 'mouse', 'bird']);
+    expect(made()).toHaveLength(1);
+  });
+
+  it('`prepare` した 2 種類の分（5 つの声のまま）だけ作る。ほかの種類は作らない', async () => {
+    const { result } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    expect(made()).toHaveLength(1 + mainCount('ball') + mainCount('mouse'));
+    expect(alive()).toHaveLength(made().length);
+  });
+
+  it('同じ頼みを何度出しても、作り直さない', async () => {
+    const { result } = await staged(['ball', 'mouse']);
+    result.current.prepare(['ball', 'mouse']);
+    const before = made().length;
+    result.current.prepare(['ball', 'mouse']);
+    result.current.prepare(['mouse', 'ball']);
+    expect(made()).toHaveLength(before);
+  });
+
+  it('次の位置へ進むと、要らなくなった種類を放し（remove と release）、新しい次の種類を作る。続けて使う種類は、そのまま', async () => {
+    const { result } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    const ball = madeFrom('ball-bounce#');
+    const mouse = madeFrom('mouse-step#');
+    expect(ball.length).toBe(mainCount('ball'));
+    const before = made().length;
+    result.current.prepare(['mouse', 'bird']);
+    ball.forEach((m) => {
+      expect(m.player.remove).toHaveBeenCalledTimes(1);
+      expect(m.player.release).toHaveBeenCalledTimes(1);
+    });
+    mouse.forEach((m) => expect(m.player.release).not.toHaveBeenCalled());
+    expect(made().length - before).toBe(mainCount('bird') + extra('bird')); // 小鳥の分だけ、新しく作った
+  });
+
+  it('切り替えの最初の音：次の種類の再生器は、その種類の合図が来る前に、作り終えている（合図で作らない）', async () => {
+    const { result } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    result.current.play('ball', 'bounce');
+    result.current.prepare(['mouse', 'bird']); // ボールの段が終わって、ネズミの段が始まった（次は小鳥）
+    const created = made().length;
+    const playedBefore = totalPlays();
+    result.current.play('mouse', 'step'); // ネズミの最初の合図
+    expect(made()).toHaveLength(created); // 合図で作っていない（先に用意してあった）
+    expect(totalPlays()).toBe(playedBefore + 1);
+    result.current.prepare(['bird', 'ball']); // ネズミの段が終わって、小鳥の段が始まった
+    const created2 = made().length;
+    result.current.play('bird', 'hop');
+    expect(made()).toHaveLength(created2);
+  });
+
+  it('全部の種類を 1 周しても、同時に持つ再生器は 40 より十分少ない（ネズミ → 小鳥 → … の、どの隣り合わせでも）', async () => {
+    const ids = PREY_KINDS.map((k) => k.id);
+    const { result } = await staged(ids);
+    let most = 0;
+    for (let lap = 0; lap < 2; lap += 1) {
+      for (let i = 0; i < ids.length; i += 1) {
+        result.current.prepare(kindsToPrepare(ids.map((kindId) => ({ kindId })), i));
+        most = Math.max(most, alive().length);
+      }
+    }
+    expect(most).toBeLessThanOrEqual(1 + 11 + 7); // 「捕まえた」＋ いちばん多い 2 種類（ネズミ・小鳥）
+    expect(most).toBeLessThan(25);
+  });
+
+  it('用意の知らせより先に、持っていない種類の合図が来たときは、その場で作って鳴らす（鳴らさないままにしない）', async () => {
+    const { result } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    const before = made().length;
+    result.current.play('bird', 'hop');
+    expect(made().length - before).toBe(mainCount('bird') + extra('bird'));
+    expect(totalPlays()).toBe(1);
+  });
+
+  it('`kinds` にない種類の合図は、作らず、「定義がない」と 1 回だけ知らせる。`prepare` に `kinds` にない id が入っていても作らない', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { result } = await staged(['ball']);
+    result.current.prepare(['ball', 'mouse']);
+    expect(made()).toHaveLength(1 + mainCount('ball'));
+    result.current.play('mouse', 'step');
+    result.current.play('mouse', 'step');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(totalPlays()).toBe(0);
+  });
+
+  it('画面を離れたら、持っている再生器を全部放す（「捕まえた」の分も）。Android も iOS も', async () => {
+    for (const os of ['android', 'ios'] as const) {
+      const { Platform } = jest.requireActual('react-native');
+      const before = Platform.OS;
+      Platform.OS = os;
+      try {
+        mock.mockClear();
+        const { result, unmount } = await staged(['ball', 'mouse']);
+        result.current.prepare(['ball', 'mouse']);
+        result.current.prepare(['mouse', 'ball']);
+        const all = made();
+        await unmount();
+        all.forEach((m) => expect(m.player.release).toHaveBeenCalledTimes(1));
+      } finally {
+        Platform.OS = before;
+      }
+    }
+  });
+
+  it('`staged` でないとき（順番を持たない遊び・測り）は、今までどおり初めに全部作る。`prepare` は何もしない', async () => {
+    const kinds = ['ball', 'mouse'].map(kind);
+    const { result } = await renderHook(() => useToySounds(true, kinds));
+    const created = made().length;
+    expect(created).toBe(1 + mainCount('ball') + mainCount('mouse'));
+    result.current.prepare(['ball']);
+    expect(made()).toHaveLength(created);
+    expect(alive()).toHaveLength(created);
+  });
+
+  it('`kindsToPrepare`：今の位置の種類と次の種類（最後のあとは初め）。同じ種類は 1 つ。範囲の外の位置は初めの位置', () => {
+    const steps = [{ kindId: 'ball' }, { kindId: 'mouse' }, { kindId: 'bird' }];
+    expect(kindsToPrepare(steps, 0)).toEqual(['ball', 'mouse']);
+    expect(kindsToPrepare(steps, 1)).toEqual(['mouse', 'bird']);
+    expect(kindsToPrepare(steps, 2)).toEqual(['bird', 'ball']);
+    expect(kindsToPrepare([{ kindId: 'ball' }], 0)).toEqual(['ball']);
+    expect(kindsToPrepare(steps, -1)).toEqual(['ball', 'mouse']);
+    expect(kindsToPrepare(steps, 9)).toEqual(['ball', 'mouse']);
+    expect(kindsToPrepare([], 0)).toEqual([]);
+  });
+});
+
+describe('鳴り終わりの頭戻し（0.4.0 の実機の直し：Android は、鳴り終わりに触れない）', () => {
   const withPlatform = async (os: 'ios' | 'android', run: () => Promise<void>) => {
     const { Platform } = jest.requireActual('react-native');
     const before = Platform.OS;
@@ -484,43 +679,47 @@ describe('鳴り終わりの頭戻し（0.4.0 の実機の直し：Android は�
     }
   };
 
-  it('Android：鳴り終わったら、`pause()` を出してから `seekTo(0)`（出さないと、再生器がまた鳴り出して、鳴り続ける）', async () => {
+  it('Android：鳴り終わりの聞き耳をつけない（鳴り終わりに頭へ戻すと、また鳴り出して、鳴り続ける。`pause()` を足すと、REDMI で鳴らなくなった）', async () => {
     await withPlatform('android', async () => {
-      await withKinds(['ball']);
-      const player = made()[0].player;
-      const order: string[] = [];
-      player.pause.mockImplementation(() => order.push('pause'));
-      player.seekTo.mockImplementation(() => {
-        order.push('seekTo');
-        return Promise.resolve();
-      });
-      finishOf(player)({ didJustFinish: false });
-      expect(order).toEqual([]); // 鳴り終わっていない通知では、何もしない
-      finishOf(player)({ didJustFinish: true });
-      expect(order).toEqual(['pause', 'seekTo']);
-      expect(player.seekTo).toHaveBeenCalledWith(0);
+      await withKinds(['ball', 'mouse']);
+      expect(made().length).toBeGreaterThan(0);
+      for (const { player } of made()) {
+        expect(player.addListener).not.toHaveBeenCalled();
+        expect(player.pause).not.toHaveBeenCalled();
+        expect(player.seekTo).not.toHaveBeenCalled();
+      }
     });
   });
 
-  it('Android：止める頼みが投げても、頭に戻す（遊びは止めない）', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  it('Android：鳴り終わった再生器へ次の呼び出しが来たら、頭に戻して（`seekTo(0)`）から鳴らす。戻す前には鳴らさない（試し鳴らしと同じ道）', async () => {
     await withPlatform('android', async () => {
-      await withKinds(['ball']);
-      const player = made()[0].player;
-      player.pause.mockImplementation(() => {
-        throw new Error('released');
-      });
-      expect(() => finishOf(player)({ didJustFinish: true })).not.toThrow();
-      expect(player.seekTo).toHaveBeenCalledWith(0);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('pause after finish failed'), expect.any(Error));
+      const { result } = await withKinds(['ball']);
+      result.current.play('ball', 'bounce');
+      const first = made().find((m) => m.player.play.mock.calls.length === 1) as Made;
+      first.player.play.mockClear();
+      first.player.currentTime = 0.4; // 鳴り終わって、終わりの位置にいる
+      let resolveSeek: () => void = () => undefined;
+      first.player.seekTo.mockImplementation(() => new Promise<void>((resolve) => (resolveSeek = resolve)));
+      for (let i = 0; i < VOICES_PER_KIND; i += 1) at(T0 + 1000 + i * 1000); // 間隔は過ぎている
+      at(T0 + 10_000);
+      for (let i = 0; i < VOICES_PER_KIND; i += 1) result.current.play('ball', 'bounce');
+      expect(first.player.seekTo).toHaveBeenCalledWith(0);
+      expect(first.player.play).not.toHaveBeenCalled(); // 戻し終えるまで、鳴らさない
+      await act(async () => resolveSeek());
+      expect(first.player.play).toHaveBeenCalledTimes(1);
     });
   });
 
-  it('iOS：鳴り終わりに `pause()` を出さない（B-18 の直しを戻さない。音の仕組みを閉じる頼みを、鳴らすたびに出さない）', async () => {
+  it('iOS：鳴り終わりは、頭に戻すだけ（`seekTo(0)`）。`pause()` を出さない（B-18 の直しを戻さない）', async () => {
     await withPlatform('ios', async () => {
       await withKinds(['ball']);
       const player = made()[0].player;
-      finishOf(player)({ didJustFinish: true });
+      const listener = player.addListener.mock.calls[0][1] as (status: {
+        didJustFinish: boolean;
+      }) => void;
+      listener({ didJustFinish: false });
+      expect(player.seekTo).not.toHaveBeenCalled();
+      listener({ didJustFinish: true });
       expect(player.seekTo).toHaveBeenCalledWith(0);
       expect(made().every((m) => m.player.pause.mock.calls.length === 0)).toBe(true);
     });

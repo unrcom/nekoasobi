@@ -5,6 +5,7 @@
  * `playFieldRenders.test.tsx`（U8-PT-02。PlayField を包んで描き直しを数える）とは、reanimated の置き換えが違うので、別のファイルにした。
  */
 import { act, render, screen } from '@testing-library/react-native';
+import { createAudioPlayer } from 'expo-audio';
 import React from 'react';
 
 import type { PlayStep } from '../../src/settings/types';
@@ -21,7 +22,7 @@ jest.mock('react-native-worklets', () => {
   return {
     ...base,
     scheduleOnRN: (fn: (...a: unknown[]) => void, ...args: unknown[]) => {
-      mockRnCalls.push(args);
+      if (fn.name !== 'prepareSoundsAt') mockRnCalls.push(args); // 音の用意の知らせ（位置 1 つ）は、匹数の知らせと同じ形なので、数えない
       base.scheduleOnRN(fn, ...args);
     },
   };
@@ -223,5 +224,41 @@ describe('V4-NFR3.1: 測りの画面の匹数は、順番のときは、いま�
     function sentCountsHas2() {
       return mockRnCalls.some((a) => a.length === 1 && a[0] === 2);
     }
+  });
+});
+
+describe('音の用意：順番の位置が変わると、今の種類と次の種類の再生器だけを持つ（0.4.0 の REDMI の実機：全部を同時に持つと AudioTrack が上限に達した）', () => {
+  const audio = createAudioPlayer as jest.Mock;
+  const players = () => audio.mock.results.filter((r) => r.type === 'return').map((r) => r.value as { release: jest.Mock });
+  const released = () => players().filter((p) => p.release.mock.calls.length > 0).length;
+  // 主な音の再生器の数：ボール 5・ネズミ 10（「テ」「ケ」× 5）・小鳥 5 + 羽ばたき 1。「捕まえた」1 個
+  const STARTLE = 1;
+  const BALL = 5;
+  const MOUSE = 10;
+  const BIRD = 6;
+
+  it('始めに、初めの段と次の段の分だけ作る（3 つ目の段の小鳥は、まだ）。次の段へ進むと、終わった段を放し、その次の段を作る', async () => {
+    audio.mockClear();
+    await render(<PlayField {...BASE} soundOn sequence={{ steps: [quick(0, 'ball', 1, 1), quick(1, 'mouse', 1, 1), quick(2, 'bird', 1, 1)] }} />);
+    grabPlayFrame();
+    expect(players()).toHaveLength(STARTLE + BALL + MOUSE);
+    expect(released()).toBe(0);
+    frames(3); // 位置 0 を始めた。用意は同じ（作り直さない）
+    expect(players()).toHaveLength(STARTLE + BALL + MOUSE);
+    const w = worldOf();
+    for (let i = 0; i < 6000 && !(w.sequenceCursor?.position === 1 && w.sequenceCursor.phase !== 'starting'); i += 1) frame();
+    expect(w.sequenceCursor?.position).toBe(1);
+    // ボールの段が終わった → ボールを放し、小鳥（次の段）を作った。ネズミは、そのまま
+    expect(released()).toBe(BALL);
+    expect(players()).toHaveLength(STARTLE + BALL + MOUSE + BIRD);
+  });
+
+  it('段が 1 つだけのときは、その種類の分だけ。何周しても、作り直さない', async () => {
+    audio.mockClear();
+    await render(<PlayField {...BASE} soundOn sequence={{ steps: [quick(0, 'ball', 2, 1)] }} />);
+    grabPlayFrame();
+    frames(600);
+    expect(players()).toHaveLength(STARTLE + BALL);
+    expect(released()).toBe(0);
   });
 });

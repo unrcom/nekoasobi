@@ -9,13 +9,18 @@ import { join } from 'path';
 const ROOT = join(__dirname, '../..');
 const SOUNDS_DIR = join(ROOT, 'assets/sounds');
 
-type Wav = { riff: string; wave: string; fmt: string; format: number; channels: number; sampleRate: number; bits: number; dataTag: string; dataSize: number; fileSize: number; riffSize: number; peak: number; ms: number };
+type Wav = { riff: string; wave: string; fmt: string; format: number; channels: number; sampleRate: number; bits: number; dataTag: string; dataSize: number; fileSize: number; riffSize: number; peak: number; ms: number; audibleMs: number };
 
 function readWav(file: string): Wav {
   const b = readFileSync(join(SOUNDS_DIR, file));
   const dataSize = b.readUInt32LE(40);
   let peak = 0;
-  for (let i = 0; i < dataSize / 2; i += 1) peak = Math.max(peak, Math.abs(b.readInt16LE(44 + i * 2)) / 32767);
+  let lastSound = 0; // 最後に 0 でない値がある所（音が入っている長さ。後ろの無音は数えない）
+  for (let i = 0; i < dataSize / 2; i += 1) {
+    const v = b.readInt16LE(44 + i * 2);
+    peak = Math.max(peak, Math.abs(v) / 32767);
+    if (v !== 0) lastSound = i + 1;
+  }
   const sampleRate = b.readUInt32LE(24);
   return {
     riff: b.toString('ascii', 0, 4),
@@ -31,6 +36,7 @@ function readWav(file: string): Wav {
     riffSize: b.readUInt32LE(4),
     peak,
     ms: Math.floor(((dataSize / 2) * 1000) / sampleRate),
+    audibleMs: Math.floor((lastSound * 1000) / sampleRate),
   };
 }
 
@@ -59,10 +65,26 @@ describe('U10 音のファイルの作り（make-sounds.mjs と assets/sounds）
   it('BR6.2: ボールの音は 0.3 秒以下、けだまの音は 0.5 秒以下（ともに、短すぎない：0.1 秒より長い）', () => {
     const ball = readWav('ball-bounce.wav');
     const kedama = readWav('kedama.wav');
-    expect(ball.ms).toBeGreaterThan(100);
-    expect(ball.ms).toBeLessThanOrEqual(300);
-    expect(kedama.ms).toBeGreaterThan(100);
-    expect(kedama.ms).toBeLessThanOrEqual(500);
+    expect(ball.audibleMs).toBeGreaterThan(100);
+    expect(ball.audibleMs).toBeLessThanOrEqual(300);
+    expect(kedama.audibleMs).toBeGreaterThan(100);
+    expect(kedama.audibleMs).toBeLessThanOrEqual(500);
+  });
+
+  it('0.4.0 の REDMI の実機：どの音も、後ろに無音を足して、全体を 1.2 秒にそろえてある（Android の AudioTrack のバッファの上限 0.75 秒より十分長い）。音は、その手前で終わる', () => {
+    const files = readdirSync(SOUNDS_DIR).filter((n) => n.endsWith('.wav'));
+    expect(files.sort()).toEqual([...NEW_FILES, ...OLD_FILES].sort()); // 余分な音のファイルを置かない（使わない物は、配る版に入る）
+    for (const name of files) {
+      const wav = readWav(name);
+      expect({ name, ms: wav.ms }).toEqual({ name, ms: 1200 });
+      expect({ name, audibleBelowBuffer: wav.audibleMs < 750 }).toEqual({ name, audibleBelowBuffer: true }); // 音は、無音の手前で終わる
+    }
+  });
+
+  it('`make-sounds.mjs` は、書き出す前に無音を足す（足さない作りに戻すと、この試験が落ちる）', () => {
+    const script = readFileSync(join(ROOT, 'scripts/make-sounds.mjs'), 'utf8');
+    expect(script).toContain('const PADDED_SEC = 1.2;');
+    expect(script).toMatch(/PADDED_SEC\)/);
   });
 
   it('BR6.1: 新しい 2 つは、無音でなく、はみ出さない（いちばん大きい値が 0.1 より大きく、1 以下）', () => {

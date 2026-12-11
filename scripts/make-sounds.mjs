@@ -17,9 +17,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SAMPLE_RATE = 22050;
+/**
+ * どの音も、後ろに無音を足して、この長さ（秒）にそろえる。0.4.0 の REDMI の実機：Android の再生器（ExoPlayer）の AudioTrack のバッファ（PCM は 0.25〜0.75 秒）より
+ * 短い音は、準備のときに全部書き終わり、`play()` の前に終わりの扱いになって、最初の 1 回が音にならない（61 回中 45 回）。バッファの上限（0.75 秒）より十分長くすると、
+ * 準備のときに書き終わらず、`play()` を待つ（build 34 の実機で、確かめた）。音の中身は変えない。Android も iOS も、同じ音のファイルを使う。
+ */
+const PADDED_SEC = 1.2;
 const outDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'sounds');
 
-function toWav(samples) {
+function toWav(sound) {
+  const total = Math.round(SAMPLE_RATE * PADDED_SEC);
+  if (sound.length > total) throw new Error(`音が ${PADDED_SEC} 秒より長い`);
+  const samples = sound.concat(new Array(total - sound.length).fill(0));
   const dataSize = samples.length * 2;
   const buf = Buffer.alloc(44 + dataSize);
   buf.write('RIFF', 0);

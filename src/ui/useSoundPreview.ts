@@ -18,7 +18,8 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { SOUND_CATALOG } from '../prey/sounds';
 import { NO_SOUND } from '../settings/soundIds';
-import { makePlayer, replay, type Slot } from './useToySounds';
+import { probeLine, probeNow } from './soundProbe';
+import { makePlayer, releasePlayer, replay, type Slot } from './useToySounds';
 
 /** ファイルが 2 つ以上の音を、順に鳴らすときの間（ミリ秒。私の案。聞こえ方は実機で確かめる） */
 export const PREVIEW_GAP_MS = 110;
@@ -29,11 +30,14 @@ export function useSoundPreview(soundOn: boolean): (soundId: string) => void {
   const playing = useRef<Slot[]>([]);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const warnedMissing = useRef(new Set<string>());
+  const mountedAtRef = useRef(0);
   const soundOnRef = useRef(soundOn);
   soundOnRef.current = soundOn;
 
   // S8 が開いている間だけ、選べる音のファイルごとに再生器を作る
   useEffect(() => {
+    const mountedAt = probeNow();
+    mountedAtRef.current = mountedAt;
     const created = new Map<string, Slot[]>();
     for (const entry of SOUND_CATALOG) {
       const list: Slot[] = [];
@@ -44,19 +48,14 @@ export function useSoundPreview(soundOn: boolean): (soundId: string) => void {
       created.set(entry.id, list);
     }
     slots.current = created;
+    probeLine(`preview-mounted players=${Array.from(created.values()).reduce((n, l) => n + l.length, 0)} took=${Date.now() - mountedAt}ms`);
     return () => {
       timers.current.forEach((timer) => clearTimeout(timer));
       timers.current = [];
       playing.current = [];
       slots.current = new Map();
       created.forEach((list, id) =>
-        list.forEach(({ player }) => {
-          try {
-            player.remove();
-          } catch (error) {
-            console.warn(`[sound] could not release preview player (${id})`, error);
-          }
-        }),
+        list.forEach(({ player }) => releasePlayer(player, `preview:${id}`)),
       );
     };
   }, []);
@@ -70,6 +69,7 @@ export function useSoundPreview(soundOn: boolean): (soundId: string) => void {
   }, [soundOn]);
 
   return useCallback((soundId: string) => {
+    probeLine(`preview-press ${soundId} sinceMount=${Date.now() - mountedAtRef.current}ms`);
     // 前の試し鳴らしを止めて、頭に戻す（重ねない）
     timers.current.forEach((timer) => clearTimeout(timer));
     timers.current = [];

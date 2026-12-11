@@ -15,12 +15,22 @@ import { isListedSoundId, isSoundChoice, NO_SOUND, SOUND_IDS } from '../../src/s
 const ROOT = join(__dirname, '../..');
 const SOUNDS_DIR = join(ROOT, 'assets/sounds');
 
-/** WAV のヘッダから、長さ（切り捨てたミリ秒）を読む（16bit・モノラルの 22050 Hz を前提に、data の大きさから） */
+/**
+ * 音のファイルの、音が入っている長さ（ミリ秒）：最後に 0 でない値がある所まで。後ろの無音は数えない
+ * （どの音も、後ろに無音を足して、全体を 1.2 秒にそろえてある。0.4.0 の REDMI の実機。`make-sounds.mjs`）。16bit・モノラルの 22050 Hz を前提にする
+ */
 function wavMs(file: string): number {
   const bytes = readFileSync(join(SOUNDS_DIR, file));
   const sampleRate = bytes.readUInt32LE(24);
-  const dataSize = bytes.readUInt32LE(40);
-  return Math.floor(((dataSize / 2) * 1000) / sampleRate);
+  const samples = bytes.readUInt32LE(40) / 2;
+  let last = 0;
+  for (let i = samples - 1; i >= 0; i -= 1) {
+    if (bytes.readInt16LE(44 + i * 2) !== 0) {
+      last = i + 1;
+      break;
+    }
+  }
+  return Math.floor((last * 1000) / sampleRate);
 }
 
 /** `sounds.ts` の中身から、一覧の 1 行ごとの id と、その音のファイル名（require の道の最後）を読む */
@@ -72,13 +82,15 @@ describe('U10 用意した音の一覧（BR1.1・BR1.2）', () => {
     expect(isSoundChoice(NO_SOUND)).toBe(true);
   });
 
-  it('BR1.1: durationMs は、音のファイル（長い方）の実際の長さ（WAV のヘッダを切り捨てたミリ秒）と合う。ファイルは実在し、ファイルの数は sources と同じ', () => {
+  it('BR1.1: durationMs は、音のファイル（長い方）の、音が入っている長さ（後ろの無音は数えない）と合う（10 ミリ秒まで）。ファイルは実在し、ファイルの数は sources と同じ', () => {
     const files = filesPerEntry();
     expect(Object.keys(files).sort()).toEqual(SOUND_CATALOG.map((e) => e.id).sort());
     for (const entry of SOUND_CATALOG) {
       const names = files[entry.id];
       expect({ id: entry.id, files: names.length }).toEqual({ id: entry.id, files: entry.sources.length });
-      expect({ id: entry.id, ms: entry.durationMs }).toEqual({ id: entry.id, ms: Math.max(...names.map(wavMs)) });
+      // 音が入っている長さと合う。0 の値で終わる数コマ（音が消える所）の分、一覧の値が 10 ミリ秒までは長くてよい
+      const audible = Math.max(...names.map(wavMs));
+      expect({ id: entry.id, ok: entry.durationMs >= audible && entry.durationMs - audible <= 10 }).toEqual({ id: entry.id, ok: true });
     }
   });
 

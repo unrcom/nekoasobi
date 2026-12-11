@@ -17,7 +17,7 @@ import { AppStateProvider, useScreen } from '../../src/state/AppStateProvider';
 import { TEST_CATALOG } from './settingsHarness';
 import { createRig, flush, type TestRig } from './u7/services';
 
-export const VERSION_LABEL = 'v0.4.0 (30)';
+export const VERSION_LABEL = 'v0.4.0 (35)';
 
 /** 「✓」の獲物の id を決めた設定（それ以外は ✓ なし） */
 export function withSelected(ids: readonly string[]): DeviceSettings {

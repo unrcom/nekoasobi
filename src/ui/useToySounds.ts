@@ -29,6 +29,18 @@
  * - **全体の上限（1 秒に 16 回）と、音の名前ごとの分け前は、今のまま**。声を選ぶ前に当てる。間隔の短い音として数えるか（500 ミリ秒未満）は、声ごとの効く間隔で決める
  * - 声を作るのは、`kinds`（遊びの順番に入っている種類）の分だけ。遊びを始める時の写し（`kinds`・`soundChoices`）は、遊びの間、同じ物を渡す
  *   （渡す物が変わるたびに、全部の再生器を作り直すため）
+ *
+ * 0.4.0 の REDMI の実機（AudioTrack の上限）への直し：
+ * - Android は、1 つのアプリが持てる AudioTrack が 40 本まで。7 種類全部の再生器（42 個）を同時に持つと超えて、遊びの画面が鳴らなくなった
+ * - 順番を持つ遊びは、**今の種類と次の種類の分だけ**再生器を持つ（`staged`・`prepare`。5 つの声のまま。本人の決め）。獲物は 1 度に 1 種類で、
+ *   前の種類が全部いなくなってから次の種類が出る。次の種類の分は、順番の位置が変わった（今の種類が始まった）ときに、先に用意する（切り替えの最初の音が落ちないように）。
+ *   持っていない種類の合図が来たときは、その場で作る（最初の音は、読み込み分、遅れる）。同時に持つ数は、多くて 17 個（「捕まえた」1・ネズミ 10・小鳥 6）
+ * - 使い終わった再生器は、Android も iOS も `release()` で放す（`remove()` は一覧から外すだけ。本人の指示）
+ * - 音のファイルは、どれも後ろに無音を足して 1.2 秒にそろえてある（`scripts/make-sounds.mjs`。Android も iOS も同じファイル）。0.4.0 の REDMI の実機：
+ *   AudioTrack のバッファ（ExoPlayer の PCM は 0.25〜0.75 秒）より短い音は、準備のときに全部書き終わり、`play()` の前に終わりの扱いになって、
+ *   作ったばかりの再生器の最初の 1 回が音にならない（61 回中 45 回）。バッファの上限より長くすると、準備のときに書き終わらず、`play()` を待つ（build 34 の実機で確かめた。
+ *   先に `seekTo(0)` をする案は効かなかった）。音が鳴り終わる前に同じ再生器へ次の呼び出しが来ると、頭に戻してから鳴らす道を通る（`replay`）
+ * - Android は、鳴り終わりに触れない（鳴り終わりに頭へ戻すと、また鳴り出す）。次に鳴らすとき `replay` が頭に戻す
  */
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource } from 'expo-audio';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -39,6 +51,7 @@ import { soundEntryOf } from '../prey/sounds';
 import type { PreyKind, PreySound } from '../prey/types';
 import { NO_SOUND } from '../settings/soundIds';
 import type { PlaySoundChoices } from '../settings/types';
+import { PROBE_ON, probeCreated, probeCue, probeLine, probeNow, probePlay, probePrepared, probeReleased, probeStartHeartbeat } from './soundProbe';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const STARTLE_SOUND: AudioSource = require('../../assets/sounds/startle.wav');
@@ -92,22 +105,27 @@ export function replay(slot: Slot, label: string) {
   const { player } = slot;
   try {
     if (player.currentTime > 0) {
-      if (slot.seeking) return;
+      if (slot.seeking) {
+        probeLine(`replay-skipped ${label} (seeking)`);
+        return;
+      }
       slot.seeking = true;
+      const seekStartedAt = probeNow();
       player
         .seekTo(0)
         .catch(warnFailure(label))
         .then(() => {
           slot.seeking = false;
+          probeLine(`seek-done ${label} took=${Date.now() - seekStartedAt}ms`);
           try {
-            player.play();
+            probePlay(player, label, 'seek', () => player.play());
           } catch (error) {
             console.warn(`[sound] play failed (${label})`, error);
           }
         });
       return;
     }
-    player.play();
+    probePlay(player, label, 'direct', () => player.play());
   } catch (error) {
     slot.seeking = false;
     console.warn(`[sound] play failed (${label})`, error);
@@ -115,30 +133,30 @@ export function replay(slot: Slot, label: string) {
 }
 
 /**
- * 鳴り終わったら頭に戻しておく。次に鳴らすとき、戻すのを待たずにすぐ鳴るように。
- * iOS：止める頼み `pause()` は出さない（鳴り終わった再生器は止まっている。B-18）。
- * Android：頭に戻す前に `pause()` を出す。Android の再生器は、鳴り終わっても「鳴らす」状態を持ったままで、そのまま頭に戻すと、また鳴り出して、
- * 鳴り終わるたびに繰り返す（0.4.0 の実機で、ボール 1 匹の「ぼよーん」が、はずみと関係なくたくさん鳴った）。止める頼みは、この「鳴らす」状態を外す
+ * iOS：鳴り終わったら頭に戻しておく。次に鳴らすとき、戻すのを待たずにすぐ鳴るように。（止める頼み `pause()` は出さない。鳴り終わった再生器は止まっている。B-18）
+ *
+ * Android：何もしない（聞き耳をつけない）。Android の再生器は、鳴り終わっても「鳴らす」状態を持ったままで、鳴り終わりに頭へ戻すと、また鳴り出して、
+ * 鳴り終わるたびに繰り返す（0.4.0 の実機で、ボール 1 匹の「ぼよーん」が、はずみと関係なくたくさん鳴った）。これを止めるために、鳴り終わりに `pause()` を
+ * 足した版（build 30 のあと）は、REDMI の遊びの画面で、どの音も鳴らなくなった（原因は、コードを読んだだけでは確かめていない）。
+ * そこで Android は、鳴り終わりには触れず、次に鳴らすとき `replay` が、頭に戻して（`seekTo(0)`）から鳴らす。この「戻してから鳴らす」道は、
+ * S8 の試し鳴らし（`useSoundPreview`）が通る道と同じで、REDMI で鳴ることを確かめてある。
  */
 function rewindOnFinish(player: AudioPlayer, label: string): { remove: () => void } {
+  if (Platform.OS === 'android') return { remove: () => undefined };
   return player.addListener('playbackStatusUpdate', (status) => {
     if (!status.didJustFinish) return;
-    if (Platform.OS === 'android') {
-      try {
-        player.pause();
-      } catch (error) {
-        console.warn(`[sound] pause after finish failed (${label})`, error);
-      }
-    }
     player.seekTo(0).catch((error) => console.warn(`[sound] rewind failed (${label})`, error));
   });
 }
 
 /** 再生器を作る。作れないときは知らせて、その音は鳴らさない（遊びは止めない）。 */
 export function makePlayer(source: AudioSource, label: string): AudioPlayer | null {
+  const startedAt = probeNow();
   try {
     // iOS：短い音を何度も鳴らすので、遊び画面の間は音の仕組みを開けたままにする（閉じる・開けるを、鳴らすたびにしない）
-    return Platform.OS === 'ios' ? createAudioPlayer(source, { keepAudioSessionActive: true }) : createAudioPlayer(source);
+    const player = Platform.OS === 'ios' ? createAudioPlayer(source, { keepAudioSessionActive: true }) : createAudioPlayer(source);
+    probeCreated(player, label, startedAt);
+    return player;
   } catch (error) {
     console.warn(`[sound] could not create player (${label})`, error);
     return null;
@@ -175,41 +193,57 @@ function mainSoundOf(kind: PreyKind<unknown>, defined: PreySound, choice: string
   return entry ? { sources: entry.sources, durationMs: entry.durationMs } : { sources: defined.sources, durationMs: 0 };
 }
 
-/** 定義の音と、遊びを始める時の写しの選びから、音の名前ごとの声の並びを作る。`kinds` に入っている種類の分だけ作る。 */
-function createBanks(kinds: readonly PreyKind<unknown>[], soundChoices: PlaySoundChoices | undefined): Map<string, Bank> {
+/** 1 つの種類の、音の名前ごとの声の並びを作る（定義の音と、遊びを始める時の写しの選びから） */
+function createKindBanks(kind: PreyKind<unknown>, soundChoices: PlaySoundChoices | undefined): Map<string, Bank> {
   const banks = new Map<string, Bank>();
-  for (const kind of kinds) {
-    for (const [cue, sound] of Object.entries(kind.sounds)) {
-      const key = bankKey(kind.id, cue);
-      if (cue === kind.mainCue) {
-        const main = mainSoundOf(kind, sound, soundChoices?.get(kind.id));
-        if (main === null) {
-          banks.set(key, { voices: [], cursor: 0, file: 0, fileCount: 1, frequent: false }); // 「音なし」。鳴らさない（作りの誤りの知らせは出さない）
-          continue;
-        }
-        // 声ごとの効く間隔の下限は、種類の値と音の長さの大きい方。声を作る時に 1 回だけ決める（毎回の呼び出しで計算しない。TD10）
-        const minGapMs = Math.max(sound.minGapMs, main.durationMs);
-        banks.set(key, makeBank(main.sources, minGapMs, VOICES_PER_KIND, minGapMs < FREQUENT_GAP_LIMIT_MS, key));
-      } else {
-        banks.set(key, makeBank(sound.sources, sound.minGapMs, 1, sound.minGapMs < FREQUENT_GAP_LIMIT_MS, key)); // 選べない音は、1 つの声（今のまま）
+  for (const [cue, sound] of Object.entries(kind.sounds)) {
+    const key = bankKey(kind.id, cue);
+    if (cue === kind.mainCue) {
+      const main = mainSoundOf(kind, sound, soundChoices?.get(kind.id));
+      if (main === null) {
+        banks.set(key, { voices: [], cursor: 0, file: 0, fileCount: 1, frequent: false }); // 「音なし」。鳴らさない（作りの誤りの知らせは出さない）
+        continue;
       }
+      // 声ごとの効く間隔の下限は、種類の値と音の長さの大きい方。声を作る時に 1 回だけ決める（毎回の呼び出しで計算しない。TD10）
+      const minGapMs = Math.max(sound.minGapMs, main.durationMs);
+      banks.set(key, makeBank(main.sources, minGapMs, VOICES_PER_KIND, minGapMs < FREQUENT_GAP_LIMIT_MS, key));
+    } else {
+      banks.set(key, makeBank(sound.sources, sound.minGapMs, 1, sound.minGapMs < FREQUENT_GAP_LIMIT_MS, key)); // 選べない音は、1 つの声（今のまま）
     }
   }
-  banks.set(STARTLE_KEY, makeBank([STARTLE_SOUND], STARTLE_MIN_GAP_MS, 1, false, STARTLE_KEY)); // 「捕まえた」は、上限で止めない
   return banks;
+}
+
+/** 「捕まえた」の音の声の並び。上限で止めない。遊びの間、ずっと持つ */
+function createStartleBanks(): Map<string, Bank> {
+  return new Map([[STARTLE_KEY, makeBank([STARTLE_SOUND], STARTLE_MIN_GAP_MS, 1, false, STARTLE_KEY)]]);
+}
+
+/**
+ * 再生器を放す。`remove()` は、expo-audio の一覧から外すだけで、本物の再生器は、JS の物が回収されるまで残る。すぐ放すのは `release()`。
+ * Android：1 つのアプリが持てる AudioTrack は 40 本までで、超えると「AudioTrack init failed」になって、遊びの画面が鳴らなくなった（0.4.0 の REDMI の実機）。
+ * iOS も同じ作りにする（本人の指示：`remove()` だけではすぐに放されないため）。
+ */
+export function releasePlayer(player: AudioPlayer, label: string) {
+  const startedAt = probeNow();
+  try {
+    player.remove();
+  } catch (error) {
+    console.warn(`[sound] could not remove player (${label})`, error);
+  }
+  try {
+    player.release();
+  } catch (error) {
+    console.warn(`[sound] could not release player (${label})`, error);
+  }
+  probeReleased(label, startedAt);
 }
 
 function releaseBanks(banks: Map<string, Bank>, subscriptions: { remove: () => void }[]) {
   subscriptions.forEach((s) => s.remove());
   banks.forEach((bank, key) =>
     bank.voices.forEach((voice) =>
-      voice.slots.forEach(({ player }) => {
-        try {
-          player.remove();
-        } catch (error) {
-          console.warn(`[sound] could not release player (${key})`, error);
-        }
-      }),
+      voice.slots.forEach(({ player }) => releasePlayer(player, key)),
     ),
   );
 }
@@ -269,30 +303,113 @@ export function kindsOfPlay(kindIds: Iterable<string>): readonly PreyKind<unknow
   return PREY_KINDS.filter((kind) => wanted.has(kind.id));
 }
 
+/** 読み込んだ種類 1 つ分（声の並びと、鳴り終わりの聞き耳）。放すときは、まとめて放す */
+type Loaded = { banks: Map<string, Bank>; subscriptions: { remove: () => void }[] };
+
+/** 遊びの画面が持つ、読み込んだ声の全部。`banks` は、鳴らすときに引く（読み込んだ種類の分を、全部まとめた物） */
+type Store = {
+  banks: Map<string, Bank>;
+  loaded: Map<string, Loaded>;
+  kinds: readonly PreyKind<unknown>[];
+  soundChoices: PlaySoundChoices | undefined;
+};
+
+function subscribeRewind(banks: Map<string, Bank>): { remove: () => void }[] {
+  const subscriptions: { remove: () => void }[] = [];
+  banks.forEach((bank, key) =>
+    bank.voices.forEach((voice, v) => voice.slots.forEach((s, i) => subscriptions.push(rewindOnFinish(s.player, `${key}#${v}:${i}`)))),
+  );
+  return subscriptions;
+}
+
+function loadBanks(store: Store, id: string, created: Map<string, Bank>) {
+  created.forEach((bank, key) => store.banks.set(key, bank));
+  store.loaded.set(id, { banks: created, subscriptions: subscribeRewind(created) });
+}
+
+function loadKind(store: Store, kind: PreyKind<unknown>) {
+  if (store.loaded.has(kind.id)) return;
+  loadBanks(store, kind.id, createKindBanks(kind, store.soundChoices));
+}
+
+function unloadKind(store: Store, id: string) {
+  const loaded = store.loaded.get(id);
+  if (loaded === undefined) return;
+  store.loaded.delete(id);
+  loaded.banks.forEach((_, key) => store.banks.delete(key));
+  releaseBanks(loaded.banks, loaded.subscriptions);
+}
+
+/** 持っている声を、全部放す（遊びの画面を離れるとき） */
+function unloadAll(store: Store) {
+  Array.from(store.loaded.keys()).forEach((id) => unloadKind(store, id));
+  store.banks.clear();
+}
+
+/**
+ * 持っておく種類を、`ids` に合わせる（段階ごとの読み込み。本人の決め：今の種類の分だけ持ち、次の種類の分を先に用意する）。
+ * 要らなくなった種類を先に放し（Android の AudioTrack の上限 40 本に近づけない）、足りない種類を作る。`kinds` にない id は作らない。同じ頼みを何度出してもよい
+ */
+function applyPlan(store: Store, ids: ReadonlySet<string>): { made: number; dropped: number } {
+  let dropped = 0;
+  let made = 0;
+  Array.from(store.loaded.keys()).forEach((id) => {
+    if (id !== STARTLE_KEY && !ids.has(id)) {
+      unloadKind(store, id);
+      dropped += 1;
+    }
+  });
+  store.kinds.forEach((kind) => {
+    if (ids.has(kind.id) && !store.loaded.has(kind.id)) {
+      loadKind(store, kind);
+      made += 1;
+    }
+  });
+  return { made, dropped };
+}
+
+/**
+ * 順番の位置 `position` の種類と、その次の種類（最後のあとは初め）の id。この 2 つの分の再生器を持つ（今の種類の分と、次の種類の先の用意）。
+ * 位置が範囲の外・段がないときは、初めの位置とみなす。段の種類が使えない（入れ物がない）ときは、世界が飛ばす（次に始まる種類が、ここと違うことがある。
+ * そのときは、鳴らす時に足りない種類を作る＝最初の音が遅れる）
+ */
+export function kindsToPrepare(steps: readonly { kindId: string }[], position: number): string[] {
+  if (steps.length === 0) return [];
+  const here = Number.isInteger(position) && position >= 0 && position < steps.length ? position : 0;
+  return Array.from(new Set([steps[here].kindId, steps[(here + 1) % steps.length].kindId]));
+}
+
 /**
  * @param kinds 声を作る種類（遊びの順番に入っている種類。省略すると、全種類）。遊びの間、同じ物を渡す
  * @param soundChoices 遊びを始める時の、種類ごとの音の選びの写し（省略すると、どの種類も初めの音）。遊びの間、同じ物を渡す
+ * @param staged true のとき、`kinds` の全部を初めに作らず、`prepare` で頼まれた種類の分だけ持つ（遊びの順番を持つ遊び。0.4.0 の REDMI の実機：
+ *   全部を同時に持つと、AudioTrack が 40 本の上限に達した）。false（省略）のときは、今までどおり、初めに全部作る
  */
-export function useToySounds(soundOn: boolean, kinds: readonly PreyKind<unknown>[] = PREY_KINDS, soundChoices?: PlaySoundChoices) {
+export function useToySounds(soundOn: boolean, kinds: readonly PreyKind<unknown>[] = PREY_KINDS, soundChoices?: PlaySoundChoices, staged = false) {
   const banks = useRef<Map<string, Bank>>(new Map());
+  const store = useRef<Store | null>(null);
+  const wanted = useRef<Set<string> | null>(null);
   const budget = useRef<Budget>(freshBudget());
   const warnedMissing = useRef(new Set<string>());
   const soundOnRef = useRef(soundOn);
   soundOnRef.current = soundOn;
 
   useEffect(() => {
-    const created = createBanks(kinds, soundChoices);
-    const subscriptions: { remove: () => void }[] = [];
-    created.forEach((bank, key) =>
-      bank.voices.forEach((voice, v) => voice.slots.forEach((s, i) => subscriptions.push(rewindOnFinish(s.player, `${key}#${v}:${i}`)))),
-    );
-    banks.current = created;
+    const created: Store = { banks: new Map(), loaded: new Map(), kinds, soundChoices };
+    if (!staged) kinds.forEach((kind) => loadKind(created, kind));
+    else if (wanted.current !== null) applyPlan(created, wanted.current); // 先に `prepare` が呼ばれていたとき
+    loadBanks(created, STARTLE_KEY, createStartleBanks());
+    store.current = created;
+    banks.current = created.banks;
     budget.current = freshBudget();
+    const stopHeartbeat = probeStartHeartbeat();
     return () => {
+      stopHeartbeat();
+      store.current = null;
       banks.current = new Map();
-      releaseBanks(created, subscriptions);
+      unloadAll(created);
     };
-  }, [kinds, soundChoices]);
+  }, [kinds, soundChoices, staged]);
 
   useEffect(() => {
     if (!soundOn) return;
@@ -302,30 +419,63 @@ export function useToySounds(soundOn: boolean, kinds: readonly PreyKind<unknown>
     );
   }, [soundOn]);
 
+  /** 持っておく種類を決める（`staged` のとき）。順番の位置が変わるたびに呼ぶ。同じ頼みを何度出してもよい */
+  const prepare = useCallback((kindIds: readonly string[]) => {
+    wanted.current = new Set(kindIds);
+    const current = store.current;
+    if (current !== null && staged) {
+      const startedAt = probeNow();
+      const { made, dropped } = applyPlan(current, wanted.current);
+      probePrepared(kindIds, startedAt, made, dropped);
+    }
+  }, [staged]);
+
   const playKey = useCallback((key: string) => {
     if (!soundOnRef.current) return;
-    const bank = banks.current.get(key);
+    let bank = banks.current.get(key);
+    if (!bank && staged && store.current !== null) {
+      // まだ持っていない種類の合図が来た（次の種類の知らせより先に出た・用意が違う種類だった）。ここで作る（最初の音は、読み込み分、遅れる）
+      const kindId = key.slice(0, key.indexOf(':'));
+      const kind = store.current.kinds.find((k) => k.id === kindId);
+      if (kind !== undefined) {
+        const startedAt = probeNow();
+        loadKind(store.current, kind);
+        bank = banks.current.get(key);
+        probeCue(key, `on-demand-load took=${Date.now() - startedAt}ms`);
+      }
+    }
     if (!bank) {
+      if (PROBE_ON) probeCue(key, 'dropped=no-bank');
       // 定義にない音の名前、または声を作らなかった種類（作りの誤り）。毎フレーム出ないよう 1 回だけ知らせる
       if (!warnedMissing.current.has(key)) console.warn(`[sound] no sound is defined for ${key}`);
       warnedMissing.current.add(key);
       return;
     }
-    if (bank.voices.length === 0) return; // 「音なし」を選んだ種類・作れなかった再生器は、作るときに知らせている
+    if (bank.voices.length === 0) {
+      if (PROBE_ON) probeCue(key, 'dropped=no-voices');
+      return;
+    } // 「音なし」を選んだ種類・作れなかった再生器は、作るときに知らせている
     const now = Date.now();
     prune(budget.current, now); // 古い記録は、どの音が呼ばれても捨てる（長い遊びでもたまらない）
     if (bank.frequent) {
-      if (!withinBudget(budget.current, key, now)) return; // 全体の上限（分け前を使い切った）
+      if (!withinBudget(budget.current, key, now)) {
+        if (PROBE_ON) probeCue(key, `dropped=budget played=${budget.current.played.length}`);
+        return; // 全体の上限（分け前を使い切った）
+      }
     }
     const voice = pickVoice(bank, now);
-    if (voice === null) return; // 全部の声が、間隔の中
+    if (voice === null) {
+      if (PROBE_ON) probeCue(key, `dropped=all-voices-in-gap gaps=${bank.voices.map((v) => Math.round(elapsedSince(now, v.lastPlayed))).join('/')} minGap=${bank.voices[0].minGapMs}`);
+      return; // 全部の声が、間隔の中
+    }
+    if (PROBE_ON) probeCue(key, `voice=${bank.voices.indexOf(voice)}/${bank.voices.length} file=${bank.file} gapSinceVoiceLast=${Math.round(elapsedSince(now, voice.lastPlayed))}ms`);
     voice.lastPlayed = now;
     budget.current.played.push({ at: now, key });
     // ファイルが 2 つ以上の音は、呼び出しごとに交互に（声が違っても「テ」「ケ」の順）。作れなかった再生器で、声の再生器が少ないときは、あるものだけで回す
     const slot = voice.slots[bank.file % voice.slots.length];
     bank.file = (bank.file + 1) % bank.fileCount;
     replay(slot, key);
-  }, []);
+  }, [staged]);
 
   return useMemo(
     () => ({
@@ -333,7 +483,9 @@ export function useToySounds(soundOn: boolean, kinds: readonly PreyKind<unknown>
       play: (kind: string, cue: string) => playKey(bankKey(kind, cue)),
       /** 「捕まえた」の音 */
       playStartle: () => playKey(STARTLE_KEY),
+      /** 持っておく種類を決める（`staged` のときだけ働く）。今の種類と次の種類の id を渡す */
+      prepare,
     }),
-    [playKey],
+    [playKey, prepare],
   );
 }

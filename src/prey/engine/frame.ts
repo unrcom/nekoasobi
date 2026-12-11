@@ -35,6 +35,17 @@ export function currentStepCount(world: World): number {
   return Math.min(count, STEP_COUNT_MAX);
 }
 
+/**
+ * いま始めている段の位置（音の用意の知らせ用。遊びの画面が、位置が変わるたびに、今の種類と次の種類の再生器を用意する）。
+ * 順番を持たない世界・まだ段を始めていない（idle）ときは -1。毎コマ呼んでも、読むだけで何も作らない
+ */
+export function currentStepPosition(world: World): number {
+  'worklet';
+  const cursor = world.sequenceCursor;
+  if (cursor === undefined || world.sequenceSteps === undefined || cursor.phase === 'idle') return -1;
+  return cursor.position;
+}
+
 export function stepFrame(world: World, givenField: Field, now: number, rand: Rand = Math.random): SoundCue[] {
   'worklet';
   const cursor = world.sequenceCursor;
