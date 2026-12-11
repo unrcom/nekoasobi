@@ -14,10 +14,11 @@
  *     余白の分だけ、触れる範囲も広げる（`hitSlop`）。両端で、つまみの外側の半分にも触れて動かせる（戻り 3）。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, PanResponder, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+import { AppState, PanResponder, Platform, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 
 import { createDirectionGate, createSliderDrag } from './sliderDrag';
 import { fitSlider, stepCount, valueAt } from './sliderMath';
+import { createTouchX } from './sliderTouch';
 import { colors, fontSize, MIN_TOUCH, spacing } from './theme';
 import type { LogSink } from '../shell/logSink';
 
@@ -62,6 +63,8 @@ export function ValueSlider(props: ValueSliderProps) {
   const [layoutWidth, setLayoutWidth] = useState(0);
   /** 触れてからの最初の区間で、縦か横かを決める（B-33） */
   const gate = useMemo(() => createDirectionGate(), []);
+  /** 指の位置。Android は、触れ始めの位置 ＋ 動いた量で出す（`locationX` は、つまみの外へ出ると狂う。`sliderTouch.ts`） */
+  const touchX = useMemo(() => createTouchX(Platform.OS === 'android'), []);
 
   const drag = useMemo(
     () =>
@@ -91,8 +94,13 @@ export function ValueSlider(props: ValueSliderProps) {
   const handlers = useMemo(() => {
     const responder = PanResponder.create({
       // 新しく触れたとき、縦か横かの決めを消す（応答者にはならない）
-      onStartShouldSetPanResponderCapture: () => {
+      onStartShouldSetPanResponderCapture: (e) => {
         gate.reset();
+        // 触れ始めの位置を覚える（2 本目の指は、覚えを変えない）。覚える前に動かし始めたとき（指が速い・入力の形が違う）は、下の grant が覚える
+        if ((e.nativeEvent.touches?.length ?? 1) <= 1) {
+          touchX.reset();
+          touchX.start(e.nativeEvent);
+        }
         return false;
       },
       // 触れてからの最初の区間で、横の動きが縦以上と決まったときだけ、縦のスクロールより先に応答者になる
@@ -101,11 +109,18 @@ export function ValueSlider(props: ValueSliderProps) {
       onPanResponderTerminationRequest: () => !drag.isActive(),
       onPanResponderGrant: (e) => {
         if (gate.current() === 'vertical') return; // 縦と決まった触れ方は、つまみの動きにしない（動かさず、保存も頼まない）
-        drag.grant(e.nativeEvent.locationX);
+        touchX.start(e.nativeEvent);
+        drag.grant(touchX.at(e.nativeEvent));
       },
-      onPanResponderMove: (e) => drag.move(e.nativeEvent.locationX),
-      onPanResponderRelease: () => drag.finish('release'),
-      onPanResponderTerminate: () => drag.finish('terminate'),
+      onPanResponderMove: (e) => drag.move(touchX.at(e.nativeEvent)),
+      onPanResponderRelease: () => {
+        drag.finish('release');
+        touchX.reset();
+      },
+      onPanResponderTerminate: () => {
+        drag.finish('terminate');
+        touchX.reset();
+      },
     });
     // 触れただけ・動いたあとの「取る」受け口（bubble）は付けない：触れただけでは応答者にならず、縦のスクロールを邪魔しない（B-33）。
     // 取るのは、最初の区間で横と決まったときの先取り（capture）だけ。
@@ -113,7 +128,7 @@ export function ValueSlider(props: ValueSliderProps) {
     void _start;
     void _move;
     return rest;
-  }, [drag, gate]);
+  }, [drag, gate, touchX]);
 
   const fitted = fitSlider(value, spec);
   const shown = dragIndex !== undefined ? dragIndex : fitted.index;

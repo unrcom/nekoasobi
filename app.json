@@ -12,7 +12,7 @@
       "supportsTablet": true,
       "requireFullScreen": true,
       "bundleIdentifier": "dev.nekoui.app",
-      "buildNumber": "37",
+      "buildNumber": "38",
       "appleTeamId": "XAFS99C4CC",
       "usesAppleSignIn": true,
       "icon": {
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "com.llamune.nekoasobi",
-      "versionCode": 37,
+      "versionCode": 38,
       "permissions": [
         "android.permission.CAMERA"
       ],

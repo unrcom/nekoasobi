@@ -310,7 +310,7 @@ describe('横尾さん：文字を最大にして読み上げが入っていて�
     // ホーム（S2）：新しい要約「A・B ほか 5 種類」・版とビルド番号・ボタン
     expect(currentPath()).toBe('/');
     expectReadable('home-prey-summary', { visible: `獲物の順番：${nameOf(ALL[0])} → ${nameOf(ALL[1])} → ${nameOf(ALL[2])} ほか 4 段` });
-    expectReadable('home-version', { visible: 'v0.4.0 (37)' });
+    expectReadable('home-version', { visible: 'v0.4.0 (38)' });
     for (const id of ['home-play', 'home-prey', 'home-records', 'home-settings']) expectReadable(id, { button: true });
 
     // 遊ぶ前に
