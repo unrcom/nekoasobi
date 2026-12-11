@@ -629,7 +629,14 @@ export function sequenceViewOf(world: World): SequenceView {
 }
 
 /**
- * 段を始める（BR2.3。順番の決めの activate の頼みを受ける）。その種類の獲物のうち、先頭の「匹数」匹に、出る予定「いま ＋ 間 × 1000 × 乱数」を付け（BR1.3）、
+ * 段の始めに出る獲物を、同じコマに重ねない、ずらす幅（ミリ秒）。「間」が 0 だと、「匹数」匹が同じコマに出て、出たときの音の合図（`play()` は主スレッドを止める）と描きが
+ * 1 コマに重なり、REDMI の FPS が 45 を割った（build 36。本人の指示 2026-12-11）。i 番目（0 から）の出る時刻は、少なくとも「いま ＋ i × この幅」にする
+ */
+export const STEP_STAGGER_MS = 200;
+
+/**
+ * 段を始める（BR2.3。順番の決めの activate の頼みを受ける）。その種類の獲物のうち、先頭の「匹数」匹に、出る予定「いま ＋ 間 × 1000 × 乱数」を付け（BR1.3。
+ * i 番目は、少なくとも「いま ＋ i × `STEP_STAGGER_MS`」。「間」が小さいときだけ効く）、
  * 余りの獲物は予定を空にし、全部の獲物の去らせる印を外し、firstShownAt を空にする。ほかの種類の獲物は触らない。
  * 匹数は 5 までに収め、収めたときは警告を世界ごとに 1 回（NFR1.5）。入れ物のない種類は、何もせず警告を 1 回（BR2.3）。見本の世界・使えない時刻は、何もしない
  */
@@ -657,7 +664,7 @@ function activateCore(world: World, step: PlayStep, now: number, rand: Rand): vo
   for (const a of world.agents) {
     if (a.kind !== kindId) continue;
     a.leaveRequested = false;
-    a.nextAppearAt = index < shown ? now + a.intervalSec * 1000 * rand() : null;
+    a.nextAppearAt = index < shown ? Math.max(now + a.intervalSec * 1000 * rand(), now + index * STEP_STAGGER_MS) : null;
     index += 1;
   }
   world.firstShownAt = null;

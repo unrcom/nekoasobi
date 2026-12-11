@@ -31,7 +31,7 @@ import { createRig, flush, type TestRig } from './u7/services';
 
 export { flush };
 
-export const VERSION = 'v0.4.0 (35)';
+export const VERSION = 'v0.4.0 (37)';
 
 /* ---------- 画面の移り（expo-router の代わり。移りを覚え、画面を出し分ける） ---------- */
 

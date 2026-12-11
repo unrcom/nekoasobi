@@ -227,11 +227,13 @@ describe('V4-BR1.7: 時間切れのあと、獲物は戻ってこない', () => 
     let appearsAfterTimeout = 0;
     let timedOut = false;
     let mouseStarted = false;
+    let quietAfterTimeout = true; // 時間切れのあと（次にこの種類の段が始まるまで）、この種類の獲物に出る予定が付いていない
     simulate(w, 2_000, half, (f) => {
       // 次に、この種類の段がまた始まったら、そこから先は戻ってきてよいので、数えない
       if (timedOut && f.before.phase !== 'starting' && f.after.phase === 'starting' && f.after.position === 0) return true;
       for (const a of w.agents) {
         if (a.kind !== STRING) continue;
+        if (timedOut && a.nextAppearAt !== null) quietAfterTimeout = false;
         const isOut = a.phase === 'out';
         if (isOut && !prevOut.has(a.id)) {
           if (timedOut) appearsAfterTimeout += 1;
@@ -247,7 +249,7 @@ describe('V4-BR1.7: 時間切れのあと、獲物は戻ってこない', () => 
     expect(appearsWhileCounting).toBeGreaterThan(20);
     expect(appearsAfterTimeout).toBe(0);
     expect(mouseStarted).toBe(true);
-    expect(w.agents.filter((a) => a.kind === STRING).every((a) => a.nextAppearAt === null)).toBe(true);
+    expect(quietAfterTimeout).toBe(true);
   });
 });
 

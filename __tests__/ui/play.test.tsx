@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { createAudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -188,6 +188,8 @@ describe('S3 遊び画面', () => {
 describe('U10 遊び画面と音の選び', () => {
   const audio = createAudioPlayer as jest.Mock;
   beforeEach(() => audio.mockClear());
+  /** 次の種類の分は、少しずつ作る（1 回に声 1 つ・間は 100 ミリ秒）。本物のタイマーで待つ */
+  const SLOW_BUILD = { timeout: 5000 };
 
   /** 順番に [string, mouse] を入れ、ネズミの音だけ選んだ設定 */
   const settingsWith = (mouseSound?: string) => {
@@ -206,14 +208,14 @@ describe('U10 遊び画面と音の選び', () => {
     const harness = makeHarness();
     harness.settings.setRead({ status: 'ok', settings: settingsWith() });
     await renderWithApp(<PlayScreen />, harness);
-    expect(audio).toHaveBeenCalledTimes(5 + 10 + 1);
+    await waitFor(() => expect(audio).toHaveBeenCalledTimes(5 + 10 + 1), SLOW_BUILD); // 次の種類（ネズミ）の分は、少しずつ作る
   });
 
   it('BR4.1：設定で選んだ音が、遊びを始める時の写しとして、鳴らす部品に届く（ネズミに「ポワン」＝ファイル 1 つを選ぶと、ネズミの声は 5 個）', async () => {
     const harness = makeHarness();
     harness.settings.setRead({ status: 'ok', settings: settingsWith('tail') });
     await renderWithApp(<PlayScreen />, harness);
-    expect(audio).toHaveBeenCalledTimes(5 + 5 + 1);
+    await waitFor(() => expect(audio).toHaveBeenCalledTimes(5 + 5 + 1), SLOW_BUILD);
   });
 
   it('BR1.4・BR4.1：「音なし」を選んだ種類は、主な音の再生器を作らない（紐 5 ＋「捕まえた」 1）', async () => {
@@ -228,8 +230,8 @@ describe('U10 遊び画面と音の選び', () => {
     const sequence = toPlaySequence(settingsWith());
     const first = soundChoicesOf(settingsWith('teaser'));
     const view = await render(<PlayField background="light" soundOn sequence={sequence} soundChoices={first} onStrokeEnd={() => undefined} />);
+    await waitFor(() => expect(audio.mock.calls.length).toBe(5 + 5 + 1), SLOW_BUILD); // 紐 5 ＋ ネズミ（「ボヨーン」＝ファイル 1 つ）5 ＋「捕まえた」
     const created = audio.mock.calls.length;
-    expect(created).toBe(5 + 5 + 1); // 紐 5 ＋ ネズミ（「ボヨーン」＝ファイル 1 つ）5 ＋「捕まえた」
     await view.rerender(
       <PlayField background="light" soundOn sequence={toPlaySequence({ ...base, preyOrder: [] })} soundChoices={soundChoicesOf(settingsWith('none'))} onStrokeEnd={() => undefined} />,
     );

@@ -10,6 +10,7 @@ import {
   previewKindLabel,
   setBoredMultiplier,
   setPreviewScales,
+  STEP_STAGGER_MS,
   stepWorld,
   touchWorld,
 } from '../../src/prey/engine/world';
@@ -267,7 +268,7 @@ describe('V4-NFR5.2: 順番の新しい警告は、世界ごとに 1 回', () =>
     it('V4-NFR5.2: leaving it does not throw, only marks the prey, and warns once per world', () => {
       const w = sequenceWorld([step(0, 'string', { count: 2, intervalSec: 0, spreadSec: 0 })]);
       activateStep(w, step(0, 'string', { count: 2, intervalSec: 0, spreadSec: 0 }), 0, half);
-      stepWorld(w, tablet, 16, half); // 出る
+      stepWorld(w, tablet, 16 + STEP_STAGGER_MS, half); // 出る（2 匹目は、`STEP_STAGGER_MS` あと）
       expect(w.agents.filter((a) => a.phase === 'out')).toHaveLength(2);
       for (let i = 0; i < 4; i += 1) expect(() => leaveStep(w, 'string', tablet, 100 + i, half)).not.toThrow();
       expect(ofCause('去る動きのない種類')).toEqual(['[prey] 去る動きのない種類は、印だけを付けた: 種類=string']);

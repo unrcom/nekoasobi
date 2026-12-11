@@ -35,6 +35,9 @@
  * - 順番を持つ遊びは、**今の種類と次の種類の分だけ**再生器を持つ（`staged`・`prepare`。5 つの声のまま。本人の決め）。獲物は 1 度に 1 種類で、
  *   前の種類が全部いなくなってから次の種類が出る。次の種類の分は、順番の位置が変わった（今の種類が始まった）ときに、先に用意する（切り替えの最初の音が落ちないように）。
  *   持っていない種類の合図が来たときは、その場で作る（最初の音は、読み込み分、遅れる）。同時に持つ数は、多くて 17 個（「捕まえた」1・ネズミ 10・小鳥 6）
+ * - 作る・放すは、**少しずつ**（本人の指示。REDMI の実機：切り替えで、前の種類を放し次の種類を作るのを一度にして、FPS が 45 を割った。再生器 1 つを作るのは
+ *   30〜40 ミリ秒、主スレッドを止める）。今の種類は、頼まれたその場で作る（最初の音を落とさない）。次の種類は、1 回に声 1 つ、かかった時間の 6 倍あけて作る。
+ *   要らなくなった種類は、鳴らす道からはすぐ外し、再生器は 1 つずつ放す。持っている数が 30 を超えたら、作るより先に放す
  * - 使い終わった再生器は、Android も iOS も `release()` で放す（`remove()` は一覧から外すだけ。本人の指示）
  * - 音のファイルは、どれも後ろに無音を足して 1.2 秒にそろえてある（`scripts/make-sounds.mjs`。Android も iOS も同じファイル）。0.4.0 の REDMI の実機：
  *   AudioTrack のバッファ（ExoPlayer の PCM は 0.25〜0.75 秒）より短い音は、準備のときに全部書き終わり、`play()` の前に終わりの扱いになって、
@@ -172,14 +175,28 @@ function makeVoice(sources: AudioSource[], minGapMs: number, label: string): Voi
   return slots.length === 0 ? null : { slots, minGapMs, lastPlayed: Number.NEGATIVE_INFINITY };
 }
 
-/** 声を `count` 個作って、声の並び（Bank）にする。作れなかった声は並べない。frequent は、効く間隔の下限が 500 ミリ秒未満か（呼ぶ側が決めて渡す） */
-function makeBank(sources: AudioSource[], minGapMs: number, count: number, frequent: boolean, key: string): Bank {
-  const voices: Voice[] = [];
-  for (let v = 0; v < count; v += 1) {
-    const voice = makeVoice(sources, minGapMs, `${key}#${v}`);
-    if (voice !== null) voices.push(voice);
-  }
-  return { voices, cursor: 0, file: 0, fileCount: Math.max(1, sources.length), frequent };
+/** これから作る声 1 つ分の仕事（どの Bank に足すか・どのファイルか・効く間隔の下限）。作る時間が長いので、少しずつ（1 回に 1 つ）こなせるように分けてある */
+type VoiceJob = { bank: Bank; sources: AudioSource[]; minGapMs: number; label: string };
+/** 作る前の 1 種類分：声が空の Bank の並びと、これから作る声の仕事（作る順に） */
+type Planned = { banks: Map<string, Bank>; jobs: VoiceJob[] };
+
+/**
+ * 声が空の Bank と、声を `count` 個作る仕事の並びを用意する（まだ再生器は作らない）。frequent は、効く間隔の下限が 500 ミリ秒未満か（呼ぶ側が決めて渡す）。
+ * 作れなかった声は、Bank に並べない（`runJob`）
+ */
+function planBank(sources: AudioSource[], minGapMs: number, count: number, frequent: boolean, key: string): { bank: Bank; jobs: VoiceJob[] } {
+  const bank: Bank = { voices: [], cursor: 0, file: 0, fileCount: Math.max(1, sources.length), frequent };
+  const jobs: VoiceJob[] = [];
+  for (let v = 0; v < count; v += 1) jobs.push({ bank, sources, minGapMs, label: `${key}#${v}` });
+  return { bank, jobs };
+}
+
+/** 音の名前ごとの仕事の並びを、声の番号の順に 1 つずつ交ぜる（どの音の名前も、先に 1 つ目の声ができる。残りは、そのあと） */
+function interleave(perBank: VoiceJob[][]): VoiceJob[] {
+  const jobs: VoiceJob[] = [];
+  const most = perBank.reduce((n, list) => Math.max(n, list.length), 0);
+  for (let i = 0; i < most; i += 1) perBank.forEach((list) => i < list.length && jobs.push(list[i]));
+  return jobs;
 }
 
 /**
@@ -194,8 +211,13 @@ function mainSoundOf(kind: PreyKind<unknown>, defined: PreySound, choice: string
 }
 
 /** 1 つの種類の、音の名前ごとの声の並びを作る（定義の音と、遊びを始める時の写しの選びから） */
-function createKindBanks(kind: PreyKind<unknown>, soundChoices: PlaySoundChoices | undefined): Map<string, Bank> {
+function planKindBanks(kind: PreyKind<unknown>, soundChoices: PlaySoundChoices | undefined): Planned {
   const banks = new Map<string, Bank>();
+  const perBank: VoiceJob[][] = [];
+  const add = (key: string, planned: { bank: Bank; jobs: VoiceJob[] }) => {
+    banks.set(key, planned.bank);
+    perBank.push(planned.jobs);
+  };
   for (const [cue, sound] of Object.entries(kind.sounds)) {
     const key = bankKey(kind.id, cue);
     if (cue === kind.mainCue) {
@@ -206,17 +228,18 @@ function createKindBanks(kind: PreyKind<unknown>, soundChoices: PlaySoundChoices
       }
       // 声ごとの効く間隔の下限は、種類の値と音の長さの大きい方。声を作る時に 1 回だけ決める（毎回の呼び出しで計算しない。TD10）
       const minGapMs = Math.max(sound.minGapMs, main.durationMs);
-      banks.set(key, makeBank(main.sources, minGapMs, VOICES_PER_KIND, minGapMs < FREQUENT_GAP_LIMIT_MS, key));
+      add(key, planBank(main.sources, minGapMs, VOICES_PER_KIND, minGapMs < FREQUENT_GAP_LIMIT_MS, key));
     } else {
-      banks.set(key, makeBank(sound.sources, sound.minGapMs, 1, sound.minGapMs < FREQUENT_GAP_LIMIT_MS, key)); // 選べない音は、1 つの声（今のまま）
+      add(key, planBank(sound.sources, sound.minGapMs, 1, sound.minGapMs < FREQUENT_GAP_LIMIT_MS, key)); // 選べない音は、1 つの声（今のまま）
     }
   }
-  return banks;
+  return { banks, jobs: interleave(perBank) };
 }
 
 /** 「捕まえた」の音の声の並び。上限で止めない。遊びの間、ずっと持つ */
-function createStartleBanks(): Map<string, Bank> {
-  return new Map([[STARTLE_KEY, makeBank([STARTLE_SOUND], STARTLE_MIN_GAP_MS, 1, false, STARTLE_KEY)]]);
+function planStartleBanks(): Planned {
+  const { bank, jobs } = planBank([STARTLE_SOUND], STARTLE_MIN_GAP_MS, 1, false, STARTLE_KEY);
+  return { banks: new Map([[STARTLE_KEY, bank]]), jobs };
 }
 
 /**
@@ -237,15 +260,6 @@ export function releasePlayer(player: AudioPlayer, label: string) {
     console.warn(`[sound] could not release player (${label})`, error);
   }
   probeReleased(label, startedAt);
-}
-
-function releaseBanks(banks: Map<string, Bank>, subscriptions: { remove: () => void }[]) {
-  subscriptions.forEach((s) => s.remove());
-  banks.forEach((bank, key) =>
-    bank.voices.forEach((voice) =>
-      voice.slots.forEach(({ player }) => releasePlayer(player, key)),
-    ),
-  );
 }
 
 /**
@@ -303,8 +317,13 @@ export function kindsOfPlay(kindIds: Iterable<string>): readonly PreyKind<unknow
   return PREY_KINDS.filter((kind) => wanted.has(kind.id));
 }
 
-/** 読み込んだ種類 1 つ分（声の並びと、鳴り終わりの聞き耳）。放すときは、まとめて放す */
-type Loaded = { banks: Map<string, Bank>; subscriptions: { remove: () => void }[] };
+/**
+ * 読み込んだ種類 1 つ分（声の並びと、鳴り終わりの聞き耳）。`pending` は、まだ作っていない声の仕事（少しずつ作る間だけ残る）。
+ * 放すときは、まとめて放す
+ */
+type Loaded = { banks: Map<string, Bank>; subscriptions: { remove: () => void }[]; pending: VoiceJob[] };
+/** 放す順番を待っている再生器 */
+type Leaving = { player: AudioPlayer; label: string };
 
 /** 遊びの画面が持つ、読み込んだ声の全部。`banks` は、鳴らすときに引く（読み込んだ種類の分を、全部まとめた物） */
 type Store = {
@@ -312,59 +331,152 @@ type Store = {
   loaded: Map<string, Loaded>;
   kinds: readonly PreyKind<unknown>[];
   soundChoices: PlaySoundChoices | undefined;
+  /** 放す順番を待っている再生器 */
+  leaving: Leaving[];
+  /** 次の仕事を動かす約束（なければ null） */
+  timer: ReturnType<typeof setTimeout> | null;
 };
 
-function subscribeRewind(banks: Map<string, Bank>): { remove: () => void }[] {
-  const subscriptions: { remove: () => void }[] = [];
-  banks.forEach((bank, key) =>
-    bank.voices.forEach((voice, v) => voice.slots.forEach((s, i) => subscriptions.push(rewindOnFinish(s.player, `${key}#${v}:${i}`)))),
-  );
-  return subscriptions;
+/**
+ * 作る・放すを、少しずつに分ける（0.4.0 の REDMI の実機：切り替えで、前の種類を放し次の種類を作るのを一度にして、FPS が 45 を割った。
+ * 再生器 1 つを作るのは 30〜40 ミリ秒、アプリの主スレッドを止める）。1 回に 1 つの仕事だけして、かかった時間の `BUILD_GAP_FACTOR` 倍（最低 `BUILD_GAP_MIN_MS`）
+ * あけてから、次の仕事をする。止める時間は、全体の 1 割台に収まる。
+ */
+export const BUILD_GAP_MIN_MS = 100;
+export const BUILD_GAP_FACTOR = 6;
+/** 持っている再生器と放す順番待ちの合計がこれを超えたら、作るより先に放す（Android の AudioTrack の上限 40 本に近づけない） */
+export const LIVE_PLAYERS_SOFT_MAX = 30;
+
+function subscribeRewind(loaded: Loaded, voice: Voice, label: string) {
+  voice.slots.forEach((s, i) => loaded.subscriptions.push(rewindOnFinish(s.player, `${label}:${i}`)));
 }
 
-function loadBanks(store: Store, id: string, created: Map<string, Bank>) {
-  created.forEach((bank, key) => store.banks.set(key, bank));
-  store.loaded.set(id, { banks: created, subscriptions: subscribeRewind(created) });
+/** 声の仕事を 1 つこなす（作れなければ、声は並べない） */
+function runJob(loaded: Loaded, job: VoiceJob) {
+  const voice = makeVoice(job.sources, job.minGapMs, job.label);
+  if (voice === null) return;
+  job.bank.voices.push(voice);
+  subscribeRewind(loaded, voice, job.label);
 }
 
-function loadKind(store: Store, kind: PreyKind<unknown>) {
-  if (store.loaded.has(kind.id)) return;
-  loadBanks(store, kind.id, createKindBanks(kind, store.soundChoices));
+/** この種類の、残っている声の仕事を、今、全部こなす */
+function finishKind(loaded: Loaded) {
+  while (loaded.pending.length > 0) runJob(loaded, loaded.pending.shift() as VoiceJob);
 }
 
-function unloadKind(store: Store, id: string) {
+/** 読み込む。`paced` のとき、声は作らず、仕事として残す（`pump` が少しずつ作る）。そうでなければ今、全部作る */
+function loadPlanned(store: Store, id: string, planned: Planned, paced: boolean) {
+  planned.banks.forEach((bank, key) => store.banks.set(key, bank));
+  const loaded: Loaded = { banks: planned.banks, subscriptions: [], pending: [...planned.jobs] };
+  store.loaded.set(id, loaded);
+  if (!paced) finishKind(loaded);
+}
+
+function loadKind(store: Store, kind: PreyKind<unknown>, paced = false) {
+  const here = store.loaded.get(kind.id);
+  if (here !== undefined) {
+    if (!paced) finishKind(here);
+    return;
+  }
+  loadPlanned(store, kind.id, planKindBanks(kind, store.soundChoices), paced);
+}
+
+/** 持っている再生器の数（作った声の分＋放す順番待ち） */
+function livePlayers(store: Store): number {
+  let count = store.leaving.length;
+  store.loaded.forEach(({ banks }) => banks.forEach((bank) => bank.voices.forEach((voice) => (count += voice.slots.length))));
+  return count;
+}
+
+/**
+ * 種類を手放す。鳴らす道（`store.banks`）からは、すぐ外す。作りかけの仕事は捨てる。作った再生器は、`paced` なら放す順番待ちに回し（`pump` が少しずつ放す）、
+ * そうでなければ今、全部放す
+ */
+function unloadKind(store: Store, id: string, paced = false) {
   const loaded = store.loaded.get(id);
   if (loaded === undefined) return;
   store.loaded.delete(id);
+  loaded.pending.length = 0;
   loaded.banks.forEach((_, key) => store.banks.delete(key));
-  releaseBanks(loaded.banks, loaded.subscriptions);
+  loaded.subscriptions.forEach((s) => s.remove());
+  loaded.banks.forEach((bank, key) =>
+    bank.voices.forEach((voice) =>
+      voice.slots.forEach(({ player }) => {
+        if (paced) store.leaving.push({ player, label: key });
+        else releasePlayer(player, key);
+      }),
+    ),
+  );
 }
 
-/** 持っている声を、全部放す（遊びの画面を離れるとき） */
+/** 持っている声を、全部、今すぐ放す（遊びの画面を離れるとき）。放す順番待ちも、少しずつの約束も、ここで片づける */
 function unloadAll(store: Store) {
+  if (store.timer !== null) clearTimeout(store.timer);
+  store.timer = null;
   Array.from(store.loaded.keys()).forEach((id) => unloadKind(store, id));
   store.banks.clear();
+  store.leaving.splice(0).forEach(({ player, label }) => releasePlayer(player, label));
+}
+
+/** 次の仕事（作る・放す）を 1 つ動かす。動かしたら true */
+function runOneStep(store: Store): boolean {
+  const make = () => {
+    for (const loaded of store.loaded.values()) {
+      const job = loaded.pending.shift();
+      if (job !== undefined) {
+        runJob(loaded, job);
+        return true;
+      }
+    }
+    return false;
+  };
+  const leave = () => {
+    const next = store.leaving.shift();
+    if (next === undefined) return false;
+    releasePlayer(next.player, next.label);
+    return true;
+  };
+  return livePlayers(store) > LIVE_PLAYERS_SOFT_MAX ? leave() || make() : make() || leave();
+}
+
+/** 仕事が残っていれば、`delayMs` あとに 1 つ動かす約束をする（約束があるときは足さない）。動かしたあとは、かかった時間に合わせて、また約束する */
+function schedule(store: Store, delayMs: number) {
+  if (store.timer !== null) return;
+  const hasWork = store.leaving.length > 0 || Array.from(store.loaded.values()).some(({ pending }) => pending.length > 0);
+  if (!hasWork) return;
+  store.timer = setTimeout(() => {
+    store.timer = null;
+    const startedAt = Date.now();
+    if (!runOneStep(store)) return;
+    const took = Date.now() - startedAt;
+    if (PROBE_ON) probeLine(`paced step took=${took}ms left=${store.leaving.length}+${Array.from(store.loaded.values()).reduce((n, l) => n + l.pending.length, 0)}`);
+    schedule(store, Math.max(BUILD_GAP_MIN_MS, took * BUILD_GAP_FACTOR));
+  }, delayMs);
 }
 
 /**
  * 持っておく種類を、`ids` に合わせる（段階ごとの読み込み。本人の決め：今の種類の分だけ持ち、次の種類の分を先に用意する）。
- * 要らなくなった種類を先に放し（Android の AudioTrack の上限 40 本に近づけない）、足りない種類を作る。`kinds` にない id は作らない。同じ頼みを何度出してもよい
+ * `ids` の初めが今の種類、残りが次の種類。要らなくなった種類は、鳴らす道からすぐ外し、再生器は少しずつ放す。今の種類の足りない分は、今すぐ作る
+ * （最初の音を落とさない。始めた直後の 1 回だけ。切り替えのときは、前の段の間に作り終えている）。次の種類は、少しずつ作る。`kinds` にない id は作らない。
+ * 同じ頼みを何度出してもよい。答えは、新しく作り始めた種類の数と、手放した種類の数
  */
-function applyPlan(store: Store, ids: ReadonlySet<string>): { made: number; dropped: number } {
+function applyPlan(store: Store, ids: readonly string[]): { made: number; dropped: number } {
   let dropped = 0;
   let made = 0;
+  const wanted = new Set(ids);
   Array.from(store.loaded.keys()).forEach((id) => {
-    if (id !== STARTLE_KEY && !ids.has(id)) {
-      unloadKind(store, id);
+    if (id !== STARTLE_KEY && !wanted.has(id)) {
+      unloadKind(store, id, true);
       dropped += 1;
     }
   });
-  store.kinds.forEach((kind) => {
-    if (ids.has(kind.id) && !store.loaded.has(kind.id)) {
-      loadKind(store, kind);
-      made += 1;
-    }
+  ids.forEach((id, i) => {
+    const kind = store.kinds.find((k) => k.id === id);
+    if (kind === undefined) return;
+    if (!store.loaded.has(id)) made += 1;
+    loadKind(store, kind, i > 0);
   });
+  schedule(store, BUILD_GAP_MIN_MS);
   return { made, dropped };
 }
 
@@ -388,17 +500,17 @@ export function kindsToPrepare(steps: readonly { kindId: string }[], position: n
 export function useToySounds(soundOn: boolean, kinds: readonly PreyKind<unknown>[] = PREY_KINDS, soundChoices?: PlaySoundChoices, staged = false) {
   const banks = useRef<Map<string, Bank>>(new Map());
   const store = useRef<Store | null>(null);
-  const wanted = useRef<Set<string> | null>(null);
+  const wanted = useRef<readonly string[] | null>(null);
   const budget = useRef<Budget>(freshBudget());
   const warnedMissing = useRef(new Set<string>());
   const soundOnRef = useRef(soundOn);
   soundOnRef.current = soundOn;
 
   useEffect(() => {
-    const created: Store = { banks: new Map(), loaded: new Map(), kinds, soundChoices };
+    const created: Store = { banks: new Map(), loaded: new Map(), kinds, soundChoices, leaving: [], timer: null };
     if (!staged) kinds.forEach((kind) => loadKind(created, kind));
     else if (wanted.current !== null) applyPlan(created, wanted.current); // 先に `prepare` が呼ばれていたとき
-    loadBanks(created, STARTLE_KEY, createStartleBanks());
+    loadPlanned(created, STARTLE_KEY, planStartleBanks(), false);
     store.current = created;
     banks.current = created.banks;
     budget.current = freshBudget();
@@ -421,7 +533,7 @@ export function useToySounds(soundOn: boolean, kinds: readonly PreyKind<unknown>
 
   /** 持っておく種類を決める（`staged` のとき）。順番の位置が変わるたびに呼ぶ。同じ頼みを何度出してもよい */
   const prepare = useCallback((kindIds: readonly string[]) => {
-    wanted.current = new Set(kindIds);
+    wanted.current = kindIds;
     const current = store.current;
     if (current !== null && staged) {
       const startedAt = probeNow();
@@ -433,11 +545,12 @@ export function useToySounds(soundOn: boolean, kinds: readonly PreyKind<unknown>
   const playKey = useCallback((key: string) => {
     if (!soundOnRef.current) return;
     let bank = banks.current.get(key);
-    if (!bank && staged && store.current !== null) {
-      // まだ持っていない種類の合図が来た（次の種類の知らせより先に出た・用意が違う種類だった）。ここで作る（最初の音は、読み込み分、遅れる）
+    // まだ持っていない種類の合図が来た（次の種類の知らせより先に出た・用意が違う種類だった）か、少しずつ作っている途中でまだ声がない音の名前の合図が来た。
+    // ここで作る（最初の音は、読み込み分、遅れる）
+    if ((!bank || bank.voices.length === 0) && staged && store.current !== null) {
       const kindId = key.slice(0, key.indexOf(':'));
       const kind = store.current.kinds.find((k) => k.id === kindId);
-      if (kind !== undefined) {
+      if (kind !== undefined && (!bank || (store.current.loaded.get(kindId)?.pending.length ?? 0) > 0)) {
         const startedAt = probeNow();
         loadKind(store.current, kind);
         bank = banks.current.get(key);

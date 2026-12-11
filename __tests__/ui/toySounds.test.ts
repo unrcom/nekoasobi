@@ -13,7 +13,18 @@ import { PREY_KINDS } from '../../src/prey/kinds';
 import type { PreyKind } from '../../src/prey/types';
 import { NO_SOUND } from '../../src/settings/soundIds';
 import type { PlaySoundChoices } from '../../src/settings/types';
-import { FREQUENT_GAP_LIMIT_MS, kindsOfPlay, kindsToPrepare, SOUND_BUDGET_PER_SEC, SOUND_WINDOW_MS, useToySounds, VOICES_PER_KIND } from '../../src/ui/useToySounds';
+import {
+  BUILD_GAP_FACTOR,
+  BUILD_GAP_MIN_MS,
+  FREQUENT_GAP_LIMIT_MS,
+  kindsOfPlay,
+  kindsToPrepare,
+  LIVE_PLAYERS_SOFT_MAX,
+  SOUND_BUDGET_PER_SEC,
+  SOUND_WINDOW_MS,
+  useToySounds,
+  VOICES_PER_KIND,
+} from '../../src/ui/useToySounds';
 
 jest.mock('../../src/prey/sounds', () => {
   const actual = jest.requireActual('../../src/prey/sounds');
@@ -538,6 +549,12 @@ describe('段階ごとの読み込み（`staged`。今の種類と次の種類�
   const alive = () => made().filter((m) => m.player.release.mock.calls.length === 0);
   const mainCount = (id: string) => (id === 'mouse' ? 2 : 1) * VOICES_PER_KIND; // 主な音の再生器の数（ネズミは「テ」「ケ」の 2 ファイル）
   const extra = (id: string) => (id === 'bird' ? 1 : 0); // 小鳥の flap
+  const total = (id: string) => mainCount(id) + extra(id);
+  // 作る・放すは少しずつ（タイマーで 1 つずつ）。時計（Date）は本物のまま（外の `beforeEach` が固定している）にして、タイマーだけ偽にする
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ['Date'] }));
+  afterEach(() => jest.useRealTimers());
+  const settle = () => jest.advanceTimersByTime(60_000);
+  const step = () => jest.advanceTimersByTime(BUILD_GAP_MIN_MS);
 
   it('初めは「捕まえた」の分（1 個）だけ作る。種類の分は、`prepare` で頼まれてから', async () => {
     await staged(['ball', 'mouse', 'bird']);
@@ -547,27 +564,81 @@ describe('段階ごとの読み込み（`staged`。今の種類と次の種類�
   it('`prepare` した 2 種類の分（5 つの声のまま）だけ作る。ほかの種類は作らない', async () => {
     const { result } = await staged(['ball', 'mouse', 'bird']);
     result.current.prepare(['ball', 'mouse']);
+    settle();
     expect(made()).toHaveLength(1 + mainCount('ball') + mainCount('mouse'));
     expect(alive()).toHaveLength(made().length);
+  });
+
+  it('今の種類（初めの id）は、頼まれたその場で作る（始めの最初の音を落とさない）。次の種類は、まだ作らない', async () => {
+    const { result } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    expect(made()).toHaveLength(1 + mainCount('ball'));
+    expect(madeFrom('mouse-step#')).toHaveLength(0);
+  });
+
+  it('次の種類は、1 回に声 1 つずつ作る。間は、最低 `BUILD_GAP_MIN_MS`（作る・放すを、一度にしない）', async () => {
+    const { result } = await staged(['ball', 'mouse']);
+    result.current.prepare(['ball', 'mouse']);
+    const base = made().length;
+    jest.advanceTimersByTime(BUILD_GAP_MIN_MS - 1);
+    expect(made()).toHaveLength(base); // まだ最初の 1 つも作らない
+    jest.advanceTimersByTime(1);
+    expect(made()).toHaveLength(base + 2); // ネズミの声 1 つ（「テ」「ケ」の 2 個）
+    jest.advanceTimersByTime(BUILD_GAP_MIN_MS);
+    expect(made()).toHaveLength(base + 4);
+    settle();
+    expect(made()).toHaveLength(base + mainCount('mouse'));
+  });
+
+  it('次の仕事までの間は、かかった時間の `BUILD_GAP_FACTOR` 倍（遅い端末ほど、あける）', async () => {
+    const { result } = await staged(['ball', 'bird']);
+    result.current.prepare(['ball', 'bird']);
+    mock.mockImplementation(() => {
+      nowSpy.mockReturnValue(Date.now() + 40); // 再生器 1 つを作るのに 40 ミリ秒かかる
+      return makeFake();
+    });
+    const base = made().length;
+    jest.advanceTimersByTime(BUILD_GAP_MIN_MS);
+    expect(made()).toHaveLength(base + 1); // 小鳥の声 1 つ（40 ミリ秒）
+    jest.advanceTimersByTime(40 * BUILD_GAP_FACTOR - 1);
+    expect(made()).toHaveLength(base + 1);
+    jest.advanceTimersByTime(1);
+    expect(made()).toHaveLength(base + 2);
+  });
+
+  it('次の種類は、どの音の名前も、先に 1 つ目の声を作る（小鳥の hop と flap。残りの hop の声は、そのあと）', async () => {
+    const { result } = await staged(['ball', 'bird']);
+    result.current.prepare(['ball', 'bird']);
+    const base = made().length;
+    step();
+    step(); // hop の 1 つ目・flap の 1 つ目
+    expect(made()).toHaveLength(base + 2);
+    result.current.play('bird', 'flap');
+    expect(made()).toHaveLength(base + 2); // 合図で作っていない
+    expect(totalPlays()).toBe(1);
   });
 
   it('同じ頼みを何度出しても、作り直さない', async () => {
     const { result } = await staged(['ball', 'mouse']);
     result.current.prepare(['ball', 'mouse']);
+    settle();
     const before = made().length;
     result.current.prepare(['ball', 'mouse']);
     result.current.prepare(['mouse', 'ball']);
+    settle();
     expect(made()).toHaveLength(before);
   });
 
   it('次の位置へ進むと、要らなくなった種類を放し（remove と release）、新しい次の種類を作る。続けて使う種類は、そのまま', async () => {
     const { result } = await staged(['ball', 'mouse', 'bird']);
     result.current.prepare(['ball', 'mouse']);
+    settle();
     const ball = madeFrom('ball-bounce#');
     const mouse = madeFrom('mouse-step#');
     expect(ball.length).toBe(mainCount('ball'));
     const before = made().length;
     result.current.prepare(['mouse', 'bird']);
+    settle();
     ball.forEach((m) => {
       expect(m.player.remove).toHaveBeenCalledTimes(1);
       expect(m.player.release).toHaveBeenCalledTimes(1);
@@ -580,12 +651,14 @@ describe('段階ごとの読み込み（`staged`。今の種類と次の種類�
     const { result } = await staged(['ball', 'mouse', 'bird']);
     result.current.prepare(['ball', 'mouse']);
     result.current.play('ball', 'bounce');
+    settle(); // ボールの段の間に、次（ネズミ）の分を作り終える
     result.current.prepare(['mouse', 'bird']); // ボールの段が終わって、ネズミの段が始まった（次は小鳥）
     const created = made().length;
     const playedBefore = totalPlays();
     result.current.play('mouse', 'step'); // ネズミの最初の合図
     expect(made()).toHaveLength(created); // 合図で作っていない（先に用意してあった）
     expect(totalPlays()).toBe(playedBefore + 1);
+    settle();
     result.current.prepare(['bird', 'ball']); // ネズミの段が終わって、小鳥の段が始まった
     const created2 = made().length;
     result.current.play('bird', 'hop');
@@ -600,10 +673,14 @@ describe('段階ごとの読み込み（`staged`。今の種類と次の種類�
       for (let i = 0; i < ids.length; i += 1) {
         result.current.prepare(kindsToPrepare(ids.map((kindId) => ({ kindId })), i));
         most = Math.max(most, alive().length);
+        jest.advanceTimersByTime(6_000); // 段の間（いちばん短くて 5 秒）に、作る・放すを終える
+        most = Math.max(most, alive().length);
       }
     }
-    expect(most).toBeLessThanOrEqual(1 + 11 + 7); // 「捕まえた」＋ いちばん多い 2 種類（ネズミ・小鳥）
-    expect(most).toBeLessThan(25);
+    expect(most).toBeLessThanOrEqual(1 + 11 + 7 + 11); // 「捕まえた」＋ いちばん多い 2 種類（ネズミ・小鳥）＋ 放す順番待ちの 1 種類
+    expect(most).toBeLessThan(40);
+    settle();
+    expect(alive().length).toBeLessThanOrEqual(1 + 11 + 7); // 落ち着いたあとは、今と次の種類の分だけ
   });
 
   it('用意の知らせより先に、持っていない種類の合図が来たときは、その場で作って鳴らす（鳴らさないままにしない）', async () => {
@@ -613,6 +690,71 @@ describe('段階ごとの読み込み（`staged`。今の種類と次の種類�
     result.current.play('bird', 'hop');
     expect(made().length - before).toBe(mainCount('bird') + extra('bird'));
     expect(totalPlays()).toBe(1);
+  });
+
+  it('少しずつ作っている途中で、まだ声がない種類の合図が来たときは、その場で残りを作って鳴らす（最初の音を落とさない）', async () => {
+    const { result } = await staged(['ball', 'mouse']);
+    result.current.prepare(['ball', 'mouse']);
+    const base = made().length;
+    result.current.play('mouse', 'step'); // ネズミの声は、まだ 1 つもない
+    expect(made().length - base).toBe(mainCount('mouse'));
+    expect(totalPlays()).toBe(1);
+  });
+
+  it('要らなくなった種類は、鳴らす道からはすぐ外し、再生器は少しずつ放す（1 回に 1 つ）', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { result } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    settle();
+    const ball = madeFrom('ball-bounce#');
+    result.current.prepare(['mouse', 'bird']);
+    const releasedNow = () => ball.filter((m) => m.player.release.mock.calls.length > 0).length;
+    expect(releasedNow()).toBe(0); // 頼んだその場では、放さない
+    jest.advanceTimersByTime(BUILD_GAP_MIN_MS * 20); // 小鳥を作るのが先（作る → 放す）
+    settle();
+    expect(releasedNow()).toBe(ball.length);
+    warn.mockRestore();
+  });
+
+  it('作りかけの種類を手放すときは、残りの仕事を捨て、作った分だけ放す', async () => {
+    const { result } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    step(); // ネズミの声を 1 つ（2 個）だけ作った
+    const mouse = madeFrom('mouse-step#');
+    expect(mouse).toHaveLength(2);
+    result.current.prepare(['ball', 'bird']); // ネズミの前に小鳥が来る頼みに変わった
+    settle();
+    expect(madeFrom('mouse-step#')).toHaveLength(2); // 残りは作らない
+    mouse.forEach((m) => expect(m.player.release).toHaveBeenCalledTimes(1));
+    expect(alive()).toHaveLength(1 + mainCount('ball') + total('bird'));
+  });
+
+  it('持っている再生器が `LIVE_PLAYERS_SOFT_MAX` を超えたら、作るより先に放す（AudioTrack の上限 40 本に近づけない）', async () => {
+    const ids = PREY_KINDS.map((k) => k.id);
+    const { result } = await staged(ids);
+    // 時間をあけずに、種類を次々に進める（今の種類だけ、その場で作る。放す分がたまる）
+    const steps = ids.map((kindId) => ({ kindId }));
+    for (let i = 0; i < ids.length; i += 1) result.current.prepare(kindsToPrepare(steps, i)); // 次の種類の「作る仕事」も残っている
+    const live = () => alive().length;
+    expect(live()).toBeGreaterThan(LIVE_PLAYERS_SOFT_MAX);
+    const before = live();
+    const createdBefore = made().length;
+    step();
+    expect(made()).toHaveLength(createdBefore); // 作らない
+    expect(live()).toBe(before - 1); // 放した
+  });
+
+  it('画面を離れたら、少しずつの約束も止める（離れたあとに、再生器を作らない・放し残さない）', async () => {
+    const { result, unmount } = await staged(['ball', 'mouse', 'bird']);
+    result.current.prepare(['ball', 'mouse']);
+    step();
+    result.current.prepare(['mouse', 'bird']);
+    const all = made();
+    await unmount();
+    const created = made().length;
+    settle();
+    expect(made()).toHaveLength(created);
+    all.forEach((m) => expect(m.player.release).toHaveBeenCalledTimes(1));
   });
 
   it('`kinds` にない種類の合図は、作らず、「定義がない」と 1 回だけ知らせる。`prepare` に `kinds` にない id が入っていても作らない', async () => {

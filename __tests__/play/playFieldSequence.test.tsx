@@ -84,6 +84,8 @@ describe('V4-BR4.1: sequence を渡すと、順番で動く', () => {
     frames(3);
     expect(w.sequenceCursor?.phase).toBe('counting');
     expect(w.sequenceCursor?.position).toBe(0);
+    expect(outOf(w).map((a) => a.kind)).toEqual(['ball']); // 同じコマには 1 匹だけ。2 匹目からは、200 ミリ秒ずつあとに出る
+    frames(40); // 約 640 ミリ秒
     expect(outOf(w).map((a) => a.kind)).toEqual(['ball', 'ball', 'ball']);
   });
 
@@ -173,7 +175,7 @@ describe('V4-BR4.2: 世界は 1 回だけ作る', () => {
     steps[0].count = 5;
     steps[0].kindId = 'mouse';
     expect(worldOf().sequenceSteps?.[0]).toMatchObject({ kindId: 'ball', count: 2 });
-    frames(3);
+    frames(40); // 2 匹目は、1 匹目の 200 ミリ秒あとに出る
     expect(outOf(worldOf()).map((a) => a.kind)).toEqual(['ball', 'ball']);
   });
 });
@@ -241,14 +243,20 @@ describe('音の用意：順番の位置が変わると、今の種類と次の�
     audio.mockClear();
     await render(<PlayField {...BASE} soundOn sequence={{ steps: [quick(0, 'ball', 1, 1), quick(1, 'mouse', 1, 1), quick(2, 'bird', 1, 1)] }} />);
     grabPlayFrame();
+    // 今の段（ボール）の分は、その場で作る。次の段（ネズミ）の分は、少しずつ作る（切り替えの一度の重さを避ける）
+    expect(players()).toHaveLength(STARTLE + BALL);
+    jest.advanceTimersByTime(60_000);
     expect(players()).toHaveLength(STARTLE + BALL + MOUSE);
     expect(released()).toBe(0);
     frames(3); // 位置 0 を始めた。用意は同じ（作り直さない）
+    jest.advanceTimersByTime(60_000);
     expect(players()).toHaveLength(STARTLE + BALL + MOUSE);
     const w = worldOf();
     for (let i = 0; i < 6000 && !(w.sequenceCursor?.position === 1 && w.sequenceCursor.phase !== 'starting'); i += 1) frame();
     expect(w.sequenceCursor?.position).toBe(1);
-    // ボールの段が終わった → ボールを放し、小鳥（次の段）を作った。ネズミは、そのまま
+    // ボールの段が終わった → ボールを放し、小鳥（次の段）を作る。どちらも少しずつ（その場では、まだ）。ネズミは、そのまま
+    expect(released()).toBe(0);
+    jest.advanceTimersByTime(60_000);
     expect(released()).toBe(BALL);
     expect(players()).toHaveLength(STARTLE + BALL + MOUSE + BIRD);
   });

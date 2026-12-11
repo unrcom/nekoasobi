@@ -2,7 +2,7 @@
  * 順番の世界の入口（engine/world.ts の createSequenceWorld・activateStep・leaveStep・sequenceViewOf と、stepCore の 2 か所の変更。U2 の Step 6・7）。
  * 時刻と乱数は、すべて引数で渡す。去る動き（leave）は、7 種類にまだ無いので、試験が置く偽物で確かめる（あとで本物ができても、置いた物が使われる）。
  */
-import { activateStep, createSequenceWorld, createWorld, leaveStep, sequenceViewOf, stepWorld, touchWorld } from '../../src/prey/engine/world';
+import { activateStep, createSequenceWorld, createWorld, leaveStep, sequenceViewOf, STEP_STAGGER_MS, stepWorld, touchWorld } from '../../src/prey/engine/world';
 import { PREY_BEHAVIORS, PREY_KIND_IDS } from '../../src/prey/kinds';
 import type { Agent, World } from '../../src/prey/types';
 import { seq } from '../helpers/preyRig';
@@ -41,10 +41,10 @@ const removeLeave = (kind: string): void => {
   delete (PREY_BEHAVIORS[kind] as { leave?: unknown }).leave;
 };
 
-/** 間 0 の段を始めて、1 コマ進め、出る予定の獲物を全部出す（now で出る）。 */
+/** 間 0 の段を始めて、出る予定の獲物を全部出す（i 番目は、now ＋ i × `STEP_STAGGER_MS` に出る。同じコマに重ねない）。 */
 function bringOut(w: World, kind: string, count: number, now: number): void {
   activateStep(w, step(0, kind, { count }), now, half);
-  stepWorld(w, tablet, now, half);
+  for (let i = 0; i < count; i += 1) stepWorld(w, tablet, now + i * STEP_STAGGER_MS, half);
 }
 
 describe('V4-BR2.1: 入れ物の数は、種類ごとの最大の匹数', () => {
@@ -220,6 +220,66 @@ describe('V4-BR2.3: 段を始める（activateStep）', () => {
   });
 });
 
+describe('段の始めの出る時刻をずらす（build 37。本人の指示：「間」が 0 でも、5 匹を同じコマに出さない）', () => {
+  const times = (w: World) => ofKind(w, STRING).map((a) => a.nextAppearAt);
+
+  it('STEP_STAGGER_MS は 200 ミリ秒', () => {
+    expect(STEP_STAGGER_MS).toBe(200);
+  });
+
+  it('「間」0：i 番目は、いま ＋ i × 200 ミリ秒（乱数に関わらない）', () => {
+    for (const rand of [() => 0, half, () => 0.999]) {
+      const w = build([step(0, STRING, { count: 5, intervalSec: 0, spreadSec: 0 })]);
+      activateStep(w, step(0, STRING, { count: 5 }), 1000, rand);
+      expect(times(w)).toEqual([1000, 1200, 1400, 1600, 1800]);
+    }
+  });
+
+  it('「間」が大きいときは、今までと同じ（いま ＋ 間 × 1000 × 乱数）。1 匹目は、いつも今までと同じ', () => {
+    const w = build([step(0, STRING, { count: 5, intervalSec: 10, spreadSec: 0 })]);
+    activateStep(w, step(0, STRING, { count: 5 }), 1000, half);
+    expect(times(w)).toEqual([6000, 6000, 6000, 6000, 6000]);
+    activateStep(w, step(0, STRING, { count: 5 }), 1000, () => 0);
+    expect(times(w)).toEqual([1000, 1200, 1400, 1600, 1800]); // 乱数が小さくて重なるところだけ、ずれる
+  });
+
+  it('「間」が小さいとき（0.3 秒）：予定は、乱数の時刻と i × 200 ミリ秒の大きい方', () => {
+    const w = build([step(0, STRING, { count: 3, intervalSec: 0.3, spreadSec: 0 })]);
+    activateStep(w, step(0, STRING, { count: 3 }), 0, half); // 乱数の時刻は 150
+    expect(times(w)).toEqual([150, 200, 400]);
+  });
+
+  it('匹数が 5 未満・余りの獲物：予定を付けない獲物は、今までと同じく空のまま。匹数 1 は、ずらさない', () => {
+    const w = build([step(0, STRING, { count: 5, intervalSec: 0, spreadSec: 0 })]);
+    activateStep(w, step(0, STRING, { count: 2 }), 0, half);
+    expect(times(w)).toEqual([0, 200, null, null, null]);
+    activateStep(w, step(0, STRING, { count: 1 }), 0, half);
+    expect(times(w)).toEqual([0, null, null, null, null]);
+  });
+
+  it('1 コマに出る獲物は、1 匹まで（「間」0・5 匹。16 ミリ秒刻みで進めても）', () => {
+    const w = build([step(0, STRING, { count: 5, intervalSec: 0, spreadSec: 0 })]);
+    activateStep(w, step(0, STRING, { count: 5 }), 0, half);
+    let out = 0;
+    for (let now = 0; now <= 1000; now += 16) {
+      stepWorld(w, tablet, now, half);
+      const outNow = w.agents.filter((a) => a.phase === 'out').length;
+      expect(outNow - out).toBeLessThanOrEqual(1);
+      out = outNow;
+    }
+    expect(out).toBe(5);
+  });
+
+  it('出て行ったあとの出直しは、今までと同じ（間 ± ばらつき。「間」0 なら、すぐ）', () => {
+    jest.spyOn(PREY_BEHAVIORS[STRING], 'step').mockReturnValue({ cue: null, done: true });
+    const w = build([step(0, STRING, { count: 2, intervalSec: 0, spreadSec: 0 })]);
+    activateStep(w, step(0, STRING, { count: 2 }), 0, half);
+    stepWorld(w, tablet, 0, half); // 1 匹目が出て、すぐ出きる
+    stepWorld(w, tablet, 100, half);
+    expect(w.agents[0].nextAppearAt).toBe(100); // いま ＋ 0（ずらさない）
+  });
+});
+
 describe('V4-NFR1.5: 匹数は 5 に収める', () => {
   it('V4-NFR1.5: a count of 6, 9 or 20 makes 5 prey and schedules 5, and shows no more than 5 at once', () => {
     for (const count of [6, 9, 20]) {
@@ -228,6 +288,8 @@ describe('V4-NFR1.5: 匹数は 5 に収める', () => {
       activateStep(w, step(0, STRING, { count }), 0, half);
       expect(w.agents.filter((a) => a.nextAppearAt !== null)).toHaveLength(5);
       stepWorld(w, tablet, 16, half);
+      expect(w.agents.filter((a) => a.phase === 'out')).toHaveLength(1); // 同じコマには、1 匹だけ（i 番目は、i × `STEP_STAGGER_MS` あと）
+      stepWorld(w, tablet, 4 * STEP_STAGGER_MS, half);
       expect(w.agents.filter((a) => a.phase === 'out')).toHaveLength(5);
     }
   });
@@ -335,7 +397,7 @@ describe('V4-BR2.5: 去らせる印のある獲物は、出きっても戻らな
   it('V4-BR2.5: a prey with the leave mark that finishes goes back to waiting with no appearing time', () => {
     const w = build([step(0, STRING, { count: 2, intervalSec: 3, spreadSec: 1 })]);
     activateStep(w, step(0, STRING, { count: 2, intervalSec: 3 }), 0, () => 0);
-    stepWorld(w, tablet, 16, half); // 出る
+    stepWorld(w, tablet, STEP_STAGGER_MS, half); // 出る（2 匹目は、1 匹目のあと `STEP_STAGGER_MS`）
     expect(w.agents.every((a) => a.phase === 'out')).toBe(true);
     ofKind(w, STRING).forEach((a) => (a.leaveRequested = true));
     finishEvery();

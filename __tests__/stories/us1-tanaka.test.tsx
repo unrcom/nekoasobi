@@ -273,13 +273,13 @@ describe('田中さん：スクロールのバーを出さない（B-35。US2.5�
 // ======================================================================
 
 describe('田中さん：ホームの隅に版とビルド番号が出る（FR6.1。US5.2）', () => {
-  test('AC5.2.1 ホームの版の文字は、本物の app.json から作った文字（v0.4.0 (35)）と同じ', async () => {
+  test('AC5.2.1 ホームの版の文字は、本物の app.json から作った文字（v0.4.0 (37)）と同じ', async () => {
     const appJson = JSON.parse(readFileSync(join(__dirname, '..', '..', 'app.json'), 'utf8')) as { expo: Parameters<typeof formatAppVersion>[0] };
     const fromConfig = formatAppVersion(appJson.expo, 'ios');
-    expect(fromConfig).toBe('v0.4.0 (35)');
+    expect(fromConfig).toBe('v0.4.0 (37)');
     expect(VERSION_LABEL).toBe(fromConfig); // これまでの story の試しが使う文字が、本物の設定とずれていない
     await mountHome(createRig());
-    expect(screen.getByTestId('home-version')).toHaveTextContent('v0.4.0 (35)');
+    expect(screen.getByTestId('home-version')).toHaveTextContent('v0.4.0 (37)');
   });
 });
 
