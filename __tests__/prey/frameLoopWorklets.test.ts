@@ -187,7 +187,7 @@ describe('T-N13: U2 の毎コマの関数は worklet（持ち物を数え上げ�
         expect([kind.id, name, isWorklet(base[name] as Fn)]).toEqual([kind.id, name, true]);
       }
     }
-    expect(seen).toBe(2 + 4 + 6 + 2 + 6); // 紐 2・しっぽ 4・ネズミ 6・ボール 2・けだま 6
+    expect(seen).toBe(2 + 4 + 6 + 2); // 紐 2・しっぽ 4・ネズミ 6・ボール 2（けだまは部品を付けないので持たない）
   });
 
   it('T-N13: かぶせた動きの各操作（部品の中身）も worklet。部品をかぶせた種類すべてで見る', () => {
@@ -199,10 +199,10 @@ describe('T-N13: U2 の毎コマの関数は worklet（持ち物を数え上げ�
     }
   });
 
-  it('T-N13: けだまの毛の向きの表は、読み込んだときに 1 回だけ作った 12 組の数', () => {
-    expect(HAIR_COS).toHaveLength(12);
-    expect(HAIR_SIN).toHaveLength(12);
-    for (let i = 0; i < 12; i += 1) expect(Math.hypot(HAIR_COS[i], HAIR_SIN[i])).toBeCloseTo(1, 9);
+  it('T-N13: けだまの毛の向きの表は、読み込んだときに 1 回だけ作った 24 組の数', () => {
+    expect(HAIR_COS).toHaveLength(24);
+    expect(HAIR_SIN).toHaveLength(24);
+    for (let i = 0; i < 24; i += 1) expect(Math.hypot(HAIR_COS[i], HAIR_SIN[i])).toBeCloseTo(1, 9);
   });
 
   it('T-N13: 印のない関数を 1 つ入れると、見張りが見つける（偽の持ち物）', () => {

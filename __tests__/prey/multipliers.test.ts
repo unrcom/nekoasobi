@@ -230,6 +230,8 @@ describe('大きさと速さの倍率 (FR5.5, FR5.6)', () => {
           x?: number;
           y?: number;
         };
+        // けだまは、窓をのぞいている間は体の中心が画面の外なので、今触れる所の点を使う
+        if (kindId === 'kedama') return { ...preyKindOf(kindId)!.motion.touchArea(agent.state as never, bodySize).points[0] };
         if (s.toy) return { ...s.toy.points[0] };
         if (s.mouse) return { x: s.mouse.x, y: s.mouse.y };
         if (s.center) return { x: s.center.x, y: s.center.y };

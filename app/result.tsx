@@ -10,6 +10,7 @@
  *   120 分を過ぎてから見分けなしになったときは M21（D6）
  * - 保存の文が捨てた（discarded）になったら M31 だけ。端末に置けていない（unsaved）は M62（再試行の案内は、どちらも出さない）
  * - ボタンは置かない。「α」を描いたときだけホームに戻る。それ以外の触り方では何も起きない
+ * - 「α」の描き方を線が描かれていく動きで見せる（S2a と同じ絵）。iPhone の横向きは、絵を左・文を右に並べる
  */
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -24,6 +25,8 @@ import { SCREEN_TEXT } from '../src/shell/screenTexts';
 import { SETTINGS_TEXT } from '../src/shell/settingsTexts';
 import { usePlay, usePorts } from '../src/state/AppStateProvider';
 import { clearLatestResult, getLatestResult, subscribeResult } from '../src/state/resultStore';
+import { AlphaDrawing } from '../src/ui/AlphaDrawing';
+import { guideArrangement, useLayout } from '../src/ui/layout';
 import { SaveStatus, type SaveStatusKind } from '../src/ui/SaveStatus';
 import { colors, fontSize, spacing } from '../src/ui/theme';
 import { TouchSurface } from '../src/ui/TouchSurface';
@@ -71,6 +74,8 @@ export default function ResultScreen() {
   const kindRef = useRef<SaveKind>('none');
   const leaving = useRef(false);
   useHideNavigationBar();
+  // iPhone の横向きは高さが足りないので、「α」の絵を左・文を右に並べる（S2a の B-13 と同じ分け方）
+  const side = guideArrangement(useLayout()) === 'side';
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
@@ -132,79 +137,84 @@ export default function ResultScreen() {
   // 上限の行（FR2.3・D6）：ネコ・人間の時間（内訳）はそのまま、表示だけ加える
   const capLine = capLineOf(result);
   const status = statusOfKind(kind);
+  const drawing = <AlphaDrawing tone="result" testID="result-alpha-animation" />;
 
   return (
     <TouchSurface style={styles.root} onStrokeEnd={handleStroke} testID="result-screen">
       {/* ネコの画面なので、時刻・電波・バッテリーも出さない */}
       <StatusBar hidden />
-      <View style={styles.content} pointerEvents="none">
-        <Text accessibilityRole="header" style={styles.heading}>
-          遊びが終わりました
-        </Text>
-        {result && !result.recorded ? (
-          result.cameraPermissionDenied || result.cameraMode === 'denied' ? (
-            <>
-              {/* FR3.3：「誰もいなかった」（見分けなし）と区別できる文にする */}
-              <Text style={styles.message} testID="result-camera-denied">
-                カメラの許可がなかったので、今回は時間を記録しませんでした
-              </Text>
-              <Text style={styles.hint} testID="result-camera-denied-hint">
-                端末の設定からいつでも許可できます
-              </Text>
-            </>
-          ) : (
-            <Text style={styles.message} testID="result-not-played">
-              今回は遊びませんでした
-            </Text>
-          )
-        ) : null}
-        {played !== null ? (
-          <>
-            <Text style={styles.time} accessibilityLabel={`遊んだ時間 ${formatDurationSpoken(played)}`} testID="result-time">
-              {formatDuration(played)}
-            </Text>
-            {unsupported ? (
-              <Text style={styles.splitText} testID="result-camera-unsupported">
-                {SCREEN_TEXT.M28}
-              </Text>
-            ) : cameraUsed ? (
-              <View style={styles.splitRow} testID="result-split-duration">
-                <Text
-                  style={styles.splitText}
-                  accessibilityLabel={`ネコが見ていた時間 ${formatDurationSpoken(catDurationMs ?? 0)}`}
-                  testID="result-cat-duration"
-                >
-                  ネコ：{formatDuration(catDurationMs ?? 0)}
+      <View style={[styles.content, side && styles.contentSide]} pointerEvents="none">
+        {side ? drawing : null}
+        <View style={styles.column}>
+          <Text accessibilityRole="header" style={styles.heading}>
+            遊びが終わりました
+          </Text>
+          {result && !result.recorded ? (
+            result.cameraPermissionDenied || result.cameraMode === 'denied' ? (
+              <>
+                {/* FR3.3：「誰もいなかった」（見分けなし）と区別できる文にする */}
+                <Text style={styles.message} testID="result-camera-denied">
+                  カメラの許可がなかったので、今回は時間を記録しませんでした
                 </Text>
-                <Text
-                  style={styles.splitText}
-                  accessibilityLabel={`人間が見ていた時間 ${formatDurationSpoken(humanDurationMs ?? 0)}`}
-                  testID="result-human-duration"
-                >
-                  人間：{formatDuration(humanDurationMs ?? 0)}
+                <Text style={styles.hint} testID="result-camera-denied-hint">
+                  端末の設定からいつでも許可できます
                 </Text>
-              </View>
+              </>
             ) : (
-              <Text style={styles.splitText} testID="result-no-split">
-                カメラを使わなかったので、ネコと人間は分けていません
+              <Text style={styles.message} testID="result-not-played">
+                今回は遊びませんでした
               </Text>
-            )}
-            {capLine !== null ? (
-              <Text style={styles.hint} testID="result-capped">
-                {capLine}
+            )
+          ) : null}
+          {played !== null ? (
+            <>
+              <Text style={styles.time} accessibilityLabel={`遊んだ時間 ${formatDurationSpoken(played)}`} testID="result-time">
+                {formatDuration(played)}
               </Text>
-            ) : null}
-            {status ? (
-              <SaveStatus
-                status={status}
-                tone="result"
-                failedDetail="ホームの『再試行』で送り直せます"
-                testID="result-save-status"
-              />
-            ) : null}
-          </>
-        ) : null}
-        <Text style={styles.hint}>画面に指で「α」を描くとホームに戻ります</Text>
+              {unsupported ? (
+                <Text style={styles.splitText} testID="result-camera-unsupported">
+                  {SCREEN_TEXT.M28}
+                </Text>
+              ) : cameraUsed ? (
+                <View style={styles.splitRow} testID="result-split-duration">
+                  <Text
+                    style={styles.splitText}
+                    accessibilityLabel={`ネコが見ていた時間 ${formatDurationSpoken(catDurationMs ?? 0)}`}
+                    testID="result-cat-duration"
+                  >
+                    ネコ：{formatDuration(catDurationMs ?? 0)}
+                  </Text>
+                  <Text
+                    style={styles.splitText}
+                    accessibilityLabel={`人間が見ていた時間 ${formatDurationSpoken(humanDurationMs ?? 0)}`}
+                    testID="result-human-duration"
+                  >
+                    人間：{formatDuration(humanDurationMs ?? 0)}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.splitText} testID="result-no-split">
+                  カメラを使わなかったので、ネコと人間は分けていません
+                </Text>
+              )}
+              {capLine !== null ? (
+                <Text style={styles.hint} testID="result-capped">
+                  {capLine}
+                </Text>
+              ) : null}
+              {status ? (
+                <SaveStatus
+                  status={status}
+                  tone="result"
+                  failedDetail="ホームの『再試行』で送り直せます"
+                  testID="result-save-status"
+                />
+              ) : null}
+            </>
+          ) : null}
+          {side ? null : drawing}
+          <Text style={styles.alphaHint}>画面に指で「α」を描くとホームに戻ります</Text>
+        </View>
       </View>
     </TouchSurface>
   );
@@ -213,6 +223,9 @@ export default function ResultScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.resultDim },
   content: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg },
+  contentSide: { flexDirection: 'row', padding: spacing.md },
+  column: { alignItems: 'center', gap: spacing.lg, flexShrink: 1 },
+  alphaHint: { fontSize: fontSize.body, color: colors.resultText, textAlign: 'center' },
   heading: { fontSize: fontSize.title, color: colors.resultText, fontWeight: '600' },
   time: { fontSize: fontSize.resultTime, color: colors.resultText, fontWeight: '300' },
   splitRow: { flexDirection: 'row', gap: spacing.lg },

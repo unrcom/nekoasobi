@@ -1,4 +1,4 @@
-import { KEDAMA_NOTE_BASE, kedamaBehavior, type KedamaState } from '../../src/prey/behaviors/kedama';
+import { KEDAMA_NOTE_BASE, kedamaBehavior, type KedamaState } from '../helpers/roamingKedama';
 import { MOUSE_PEEK_DEPTH, mouseBehavior, type MouseAgentState } from '../../src/prey/behaviors/mouse';
 import { alongOf, outermostEdge } from '../../src/prey/behaviors/peekGeometry';
 import { peekModifier, readPeekParams, validatePeekParams, type PeekState } from '../../src/prey/behaviors/peek';

@@ -66,7 +66,7 @@ describe('U10 用意した音の一覧（BR1.1・BR1.2）', () => {
       tail: 'ポワン',
       teaser: 'ボヨーン',
       'ball-bounce': 'ぼよーん',
-      kedama: 'ふわっ',
+      kedama: 'ヒョコ',
     });
   });
 

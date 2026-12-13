@@ -58,7 +58,7 @@ describe('T-N9: 覚えの参照が、世界の warned.notes につながる', ()
   it('T-N9: 作った世界（JS のスレッドの形）で、ボール・けだまの鎖のすべての notes が、世界の warned.notes と同じ参照（===）', () => {
     const w = world({ ball: 2, kedama: 2 });
     const hs = allHolders(w);
-    expect(hs.length).toBe(2 * 2 + 2 * 3); // ボール：dash の own ＋ 中の状態。けだま：dash の own ＋ peek の own ＋ 中の状態
+    expect(hs.length).toBe(2 * 2 + 2 * 1); // ボール：dash の own ＋ 中の状態。けだま：部品を付けないので、状態だけ
     for (const h of hs) expect(h.notes).toBe(w.warned!.notes);
   });
 

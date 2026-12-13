@@ -7,7 +7,7 @@
  *   声ごとの効く間隔の下限（max（種類の値、この長さ））に使う。ファイルの実際の長さと合うことは、試験が見張る
  * - 一度配った id は変えない。id の並び（`SOUND_IDS`）は音のファイルを持たない定数で、`src/settings/soundIds.ts` にある（設定の部品が読む）。
  *   音を足すときは、その 2 か所を直す（食い違いは試験が見張る）
- * - 名前（聞こえ方）のうち、新しい 2 つ（ボール「ぼよーん」・けだま「ふわっ」）は私の案で、2026-12-13 の調整のあとで、ここの 1 か所を直せる
+ * - 名前（聞こえ方）のうち、新しい 2 つ（ボール「ぼよーん」は私の案、けだま「ヒョコ」は本人の指定）で、2026-12-13 の調整のあとで、ここの 1 か所を直せる
  * - 自分の音（端末のファイル・通信で入れる音）は、この版では入れない（BR1.5）。ここにあるのは、アプリに入れて配る音だけ
  */
 import type { AudioSource } from 'expo-audio';
@@ -35,7 +35,7 @@ export const SOUND_CATALOG: readonly SoundEntry[] = [
   { id: 'teaser', name: 'ボヨーン', sources: [require('../../assets/sounds/teaser.wav')], durationMs: 549 },
   // 0.4.0 U10 の新しい 2 つ（`scripts/make-sounds.mjs` が作る。名前・聞こえ方は私の案。2026-12-13 の調整で直せる）
   { id: 'ball-bounce', name: 'ぼよーん', sources: [require('../../assets/sounds/ball-bounce.wav')], durationMs: 280 },
-  { id: 'kedama', name: 'ふわっ', sources: [require('../../assets/sounds/kedama.wav')], durationMs: 449 },
+  { id: 'kedama', name: 'ヒョコ', sources: [require('../../assets/sounds/kedama.wav')], durationMs: 139 },
 ];
 /* eslint-enable @typescript-eslint/no-require-imports */
 

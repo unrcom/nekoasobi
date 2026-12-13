@@ -34,7 +34,7 @@ const isLeaving: Record<string, (inner: Inner, now: number) => boolean> = {
   [MOUSE]: (i) => (i as unknown as MouseAgentState).mouse.mode === 'leave',
   [BIRD]: (i) => (i as unknown as BirdJointState).mode === 'flee',
   [BALL]: (i) => (i as unknown as BallState).phase === 'leave',
-  [KEDAMA]: (i) => (i as unknown as KedamaState).phase === 'leave',
+  [KEDAMA]: (i) => (i as unknown as KedamaState).retreat === 'leave',
 };
 
 /** 種類ごとの、「捕まえた」で止まっている印（触られたあとの形） */
@@ -137,7 +137,8 @@ describe('V4-BR3.7: すでに去っている・捕まっているとき、何も
     expect(snapshot(innermostState(s))).toBe(before);
   });
 
-  it.each(PREY_KIND_IDS)('V4-BR3.7: %s that is caught (stopped by a touch) is not changed by leave, and gives no sound', (kind) => {
+  // けだまは、のぞいている間に触られると引っ込むだけで、去るように言われると戻ってこなくなる（下の別の試験）
+  it.each(PREY_KIND_IDS.filter((k) => k !== KEDAMA))('V4-BR3.7: %s that is caught (stopped by a touch) is not changed by leave, and gives no sound', (kind) => {
     const { b, s, size, now, rand } = bring(kind);
     b.startle(s, { x: 5, y: 5 }, field, now, rand, size);
     const caughtAfter = isCaught[kind](innermostState(s) as Inner, now);
@@ -148,6 +149,16 @@ describe('V4-BR3.7: すでに去っている・捕まっているとき、何も
     // 捕まったあと、今のとおり出きる（捕まえた → 逃げる → 出きった）。小鳥は、触られた形（捕まえた）のまま
     expect([kind, caughtAfter]).toEqual([kind, true]);
     expect(runToDone(b, s, size, now + 1, rand)).not.toBeNull();
+  });
+
+  it('V4-BR3.7: a kedama that goes back after a touch, asked to leave, gives no sound, finishes and does not peek again', () => {
+    const { b, s, size, now, rand } = bring(KEDAMA);
+    b.startle(s, { x: 5, y: 5 }, field, now, rand, size);
+    expect(b.leave!(s, field, now + 1, rand, size)).toBeNull();
+    const k = innermostState(s) as KedamaState;
+    const phases = new Set<string>([k.phase]);
+    expect(runToDone(b, s, size, now + 1, rand, 5, () => phases.add(k.phase))).not.toBeNull();
+    expect([...phases]).toEqual(['sink', 'offstage']);
   });
 
   it.each(PREY_KIND_IDS)('V4-BR3.7: %s that is not out (waiting off the screen) is not started by leave', (kind) => {
@@ -162,12 +173,21 @@ describe('V4-BR3.7: すでに去っている・捕まっているとき、何も
 });
 
 describe('V4-BR2.8: 去る途中で触られても、今のとおり', () => {
-  it.each(PREY_KIND_IDS.filter((k) => k !== BIRD))('V4-BR2.8: %s touched while leaving is caught for 0.4 seconds (the same as before), then goes out and finishes', (kind) => {
+  it.each(PREY_KIND_IDS.filter((k) => k !== BIRD && k !== KEDAMA))('V4-BR2.8: %s touched while leaving is caught for 0.4 seconds (the same as before), then goes out and finishes', (kind) => {
     const { b, s, size, now, rand } = bring(kind);
     b.leave!(s, field, now, rand, size);
     b.startle(s, { x: 5, y: 5 }, field, now + FRAME_MS, rand, size);
     expect([kind, isCaught[kind](innermostState(s) as Inner, now + FRAME_MS)]).toEqual([kind, true]);
     expect(runToDone(b, s, size, now + FRAME_MS, rand)).not.toBeNull();
+  });
+
+  it('V4-BR2.8: the kedama touched while it goes back to leave goes back faster, and finishes', () => {
+    const { b, s, size, now, rand } = bring(KEDAMA);
+    b.leave!(s, field, now, rand, size);
+    b.startle(s, { x: 5, y: 5 }, field, now + FRAME_MS, rand, size);
+    const k = innermostState(s) as KedamaState;
+    expect([k.phase, k.retreat, k.moveSec]).toEqual(['sink', 'leave', 0.15]);
+    expect(runToDone(b, s, size, now + FRAME_MS, rand, 5)).not.toBeNull();
   });
 
   it('V4-BR2.8: the bird that is already flying away is not stopped by a touch (it was so before), and finishes', () => {
@@ -351,17 +371,22 @@ describe('V4-BR3.7: 紐・しっぽ・ネズミ・ボール・けだま', () => 
     }
   });
 
-  it('V4-BR3.7: the kedama that enters or roams goes into the leave phase and gets a goal outside the screen; one that is caught, flying away, leaving, posed, or off is not changed', () => {
-    for (const phase of ['enter', 'roam'] as const) {
+  it('V4-BR3.7: the kedama that peeks goes back behind the edge (hidden one too); one that is passing, caught, flying away, or off is not changed', () => {
+    for (const phase of ['rise', 'look'] as const) {
       const { b, s, size, now, rand } = bring(KEDAMA);
       const k = innermostState(s) as KedamaState;
       k.phase = phase;
       b.leave!(s, field, now, rand, size);
-      expect([phase, k.phase]).toEqual([phase, 'leave']);
-      const outside = k.target.x < 0 || k.target.x > field.width || k.target.y < 0 || k.target.y > field.height;
-      expect([phase, outside]).toEqual([phase, true]);
+      expect([phase, k.phase, k.retreat]).toEqual([phase, 'sink', 'leave']);
     }
-    for (const phase of ['caught', 'flee', 'leave', 'posed', 'offstage'] as const) {
+    for (const phase of ['sink', 'hide'] as const) {
+      const { b, s, size, now, rand } = bring(KEDAMA);
+      const k = innermostState(s) as KedamaState;
+      k.phase = phase;
+      b.leave!(s, field, now, rand, size);
+      expect([phase, k.phase, k.retreat]).toEqual([phase, phase, 'leave']);
+    }
+    for (const phase of ['pass', 'caught', 'flee', 'offstage'] as const) {
       const { b, s, size, now, rand } = bring(KEDAMA);
       const k = innermostState(s) as KedamaState;
       k.phase = phase;
@@ -382,7 +407,7 @@ describe('V4-BR3.7: 紐・しっぽ・ネズミ・ボール・けだま', () => 
 });
 
 describe('V4-BR3.5: 去らせる印のあと、顔を出さずに去る（隠れる見込みに必ず入る乱数でも）', () => {
-  it.each([TAIL, MOUSE, KEDAMA])('V4-BR3.5: %s that was asked to leave never goes into hiding, even with the random number that always makes it hide, and finishes', (kind) => {
+  it.each([TAIL, MOUSE])('V4-BR3.5: %s that was asked to leave never goes into hiding, even with the random number that always makes it hide, and finishes', (kind) => {
     const rand = () => 0; // 隠れる見込み（0.6）に必ず入る
     const { b, s, size, now } = bring(kind, rand);
     b.leave!(s, field, now, rand, size);
@@ -393,7 +418,7 @@ describe('V4-BR3.5: 去らせる印のあと、顔を出さずに去る（隠れ
     expect([...phases]).toEqual(['off']);
   });
 
-  it.each([TAIL, MOUSE, KEDAMA])('V4-BR3.5: for contrast, %s that was not asked to leave does go into hiding with the same random number', (kind) => {
+  it.each([TAIL, MOUSE])('V4-BR3.5: for contrast, %s that was not asked to leave does go into hiding with the same random number', (kind) => {
     const rand = () => 0;
     const { b, s, size, now } = bring(kind, rand);
     const peek = ownsOf(s).peek;

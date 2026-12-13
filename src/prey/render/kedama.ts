@@ -1,8 +1,8 @@
 /**
  * けだまを Skia で描く（FR2.1〜FR2.4。BR2.1・BR2.6〜BR2.8・WF7・U2-LD2）。
- * 描く順：尻尾（16 点を 1 本の線）→ 毛（触られてから 1 秒の間だけ。12 本を 1 本の線）→ 玉 → 白目 2 → 黒目 2。
+ * 描く順：尻尾（16 点を 1 本の線）→ 毛（触られてから 1 秒の間だけ。24 本を 1 本の線）→ 玉 → 白目 2 → 黒目 2。
  * 体の色は U1 が渡す色（色の組の 2 番）、白目は反対の色（contrast）、黒目は体の色。色の文字は書かない（NFR9.2）。
- * 毛の向きの表（cos・sin の 12 組）と長さの掛け率は、読み込んだとき 1 回だけ作る。毎コマの毛の計算は、表の値と r の掛け算だけ。
+ * 毛の向きの表（cos・sin の 24 組）と長さの掛け率は、読み込んだとき 1 回だけ作る。毎コマの毛の計算は、表の値と r の掛け算だけ。
  */
 import { Skia } from '@shopify/react-native-skia';
 
@@ -12,8 +12,8 @@ import { fixScale, isFiniteNumber, touchedAtOk } from '../behaviors/safe';
 import type { Render } from '../types';
 import { setFill, setStroke } from './strand';
 
-/** 毛の本数（BR2.7）：12 本。向きは、全周を 12 に等しく分けた向きから 0.13 ラジアンずらす */
-export const HAIR_COUNT = 12;
+/** 毛の本数（BR2.7）：24 本。向きは、全周を 24 に等しく分けた向きから 0.13 ラジアンずらす */
+export const HAIR_COUNT = 24;
 /** 毛の向きの表。読み込んだときに 1 回だけ作る（U2-LD2） */
 export const HAIR_COS: number[] = [];
 export const HAIR_SIN: number[] = [];
@@ -22,8 +22,11 @@ for (let i = 0; i < HAIR_COUNT; i += 1) {
   HAIR_COS.push(Math.cos(a));
   HAIR_SIN.push(Math.sin(a));
 }
-/** 毛の長さ ＝ HAIR_LEN[i & 1] × r（交互。そろった放射の形にしない） */
-export const HAIR_LEN: readonly number[] = [0.3, 0.42];
+/**
+ * 毛の長さ ＝ HAIR_LEN[i & 3] × r。1 本おきに、短い組（0.30・0.42）と、その 1.5 倍の長い組（0.45・0.63）を混ぜる
+ * （そろった放射の形にしない）
+ */
+export const HAIR_LEN: readonly number[] = [0.3, 0.45, 0.42, 0.63];
 /** 毛は玉の縁（0.92 × r）から外へ出す。毛が出ている長さ（ミリ秒）。伸び縮み・揺れはさせない（BR2.7） */
 const HAIR_ROOT = 0.92;
 const HAIR_MS = 1000;
@@ -45,7 +48,7 @@ export const drawKedama: Render<KedamaState> = (canvas, state, ctx) => {
   setStroke(ctx.stroke, ctx.color, 5 * size);
   canvas.drawPath(tail.detach(), ctx.stroke);
 
-  // 2. 毛：触られた時刻から 1 秒の中なら、12 本を 1 本の線で描く（BR2.6）。まだ触られていない（null）は、範囲の外ではない
+  // 2. 毛：触られた時刻から 1 秒の中なら、24 本を 1 本の線で描く（BR2.6）。まだ触られていない（null）は、範囲の外ではない
   const touchedAt = ctx.touchedAt;
   if (touchedAt !== null && touchedAtOk(notes, KEDAMA_NOTE_BASE, touchedAt) && isFiniteNumber(ctx.now)) {
     const since = ctx.now - touchedAt;
@@ -55,7 +58,7 @@ export const drawKedama: Render<KedamaState> = (canvas, state, ctx) => {
         const c = HAIR_COS[i];
         const s = HAIR_SIN[i];
         hair.moveTo(cx + c * HAIR_ROOT * r, cy + s * HAIR_ROOT * r);
-        hair.lineTo(cx + c * (HAIR_ROOT + HAIR_LEN[i & 1]) * r, cy + s * (HAIR_ROOT + HAIR_LEN[i & 1]) * r);
+        hair.lineTo(cx + c * (HAIR_ROOT + HAIR_LEN[i & 3]) * r, cy + s * (HAIR_ROOT + HAIR_LEN[i & 3]) * r);
       }
       setStroke(ctx.stroke, ctx.color, 3 * size);
       canvas.drawPath(hair.detach(), ctx.stroke);

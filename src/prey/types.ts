@@ -163,7 +163,7 @@ export type Render<S> = (canvas: SkCanvas, state: S, ctx: DrawContext) => void;
 export type PreySound = { sources: AudioSource[]; minGapMs: number };
 
 /** 色の番号。数は遊び画面の色（kinds/palette.ts の toyPalette の toys）の何番目か、'mouse' はネズミの色。 */
-export type PreyColor = number | 'mouse';
+export type PreyColor = number | 'mouse' | 'bird';
 
 /** 止まった形を作る働き（D3・BR6.6）。体の大きさと広さを受け取り、ふだんの動きの状態を返す。体がまるごと世界の真ん中あたりに見え、右を向いた形。notes は持たない */
 export type PreyStillPose<S> = (args: { bodySize: number; field: Field }) => S;

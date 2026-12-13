@@ -26,6 +26,7 @@ import { enterOperation, leaveOperation } from './world';
 export function colorOf(color: PreyColor, palette: PlayPalette): string {
   'worklet';
   if (color === 'mouse') return palette.mouse;
+  if (color === 'bird') return palette.bird;
   return palette.toys[color % palette.toys.length];
 }
 

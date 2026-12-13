@@ -5,7 +5,7 @@
  */
 import { useWindowDimensions } from 'react-native';
 
-import { CONTENT_MAX_WIDTH, TABLET_MIN_SIDE } from './theme';
+import { CONTENT_MAX_WIDTH, TABLET_MIN_SIDE, spacing } from './theme';
 
 export type Layout = {
   tablet: boolean;
@@ -28,6 +28,16 @@ export function decideLayout(width: unknown, height: unknown): Layout {
     columns: tablet && landscape ? 2 : 1,
     contentWidth: tablet ? Math.min(w, CONTENT_MAX_WIDTH) : w,
   };
+}
+
+/**
+ * ホームの「ネコを遊ばせる」の幅（pt）。同じ大きさのボタンを別の画面に置くときに使う。
+ * ホームと同じ決まり：左右の余白は 16。タブレットの中身は 560 まで。タブレットの横向きは 2 列（列の間は 24）。
+ */
+export function homePlayButtonWidth(width: number, height: number): number {
+  const { columns, contentWidth } = decideLayout(width, height);
+  const inner = columns === 2 ? (width - spacing.md * 2 - spacing.lg) / 2 : contentWidth - spacing.md * 2;
+  return Math.max(0, inner);
 }
 
 /**
