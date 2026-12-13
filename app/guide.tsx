@@ -10,85 +10,20 @@
  */
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 
 import { decideInvitation, type CameraPermissionStatus } from '../src/play/cameraInvitation';
 import { canStartPlay } from '../src/settings';
 import { GUIDE_TEXT } from '../src/shell/screenTexts';
 import { HOME_TEXT } from '../src/shell/homeTexts';
 import { usePlay, usePorts, useScreen } from '../src/state/AppStateProvider';
+import { AlphaDrawing } from '../src/ui/AlphaDrawing';
 import { CameraInvitationCard } from '../src/ui/CameraInvitationCard';
 import { Button, Heading } from '../src/ui/controls';
-import { guideArrangement, useLayout } from '../src/ui/layout';
+import { guideArrangement, homePlayButtonWidth, useLayout } from '../src/ui/layout';
 import { LoadingView } from '../src/ui/LoadingView';
 import { colors, fontSize, spacing } from '../src/ui/theme';
-
-/**
- * 「α」の書き順の線。判定（src/domain/alphaGesture.ts）と同じ形：
- * 右下から書き始め、左側に左回り（反時計回り）の輪を描いて交差し、右上へ抜ける。
- * 結節点のある3次曲線 x = s²−1, y = −s(s²−1) を点に並べたもの。
- */
-const GUIDE_POINTS = Array.from({ length: 41 }, (_, k) => {
-  const s = -1.5 + (3 * k) / 40;
-  return { x: 90 + 40 * (s * s - 1), y: 80 - 40 * s * (s * s - 1) * 0.85 };
-});
-const ALPHA_GUIDE_PATH = GUIDE_POINTS.map((p, k) => `${k === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-const PATH_LENGTH = Math.ceil(
-  GUIDE_POINTS.reduce((sum, p, k) => (k === 0 ? 0 : sum + Math.hypot(p.x - GUIDE_POINTS[k - 1].x, p.y - GUIDE_POINTS[k - 1].y)), 0),
-);
-
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-
-function AlphaDrawing() {
-  const progress = useRef(new Animated.Value(0)).current;
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => active && setReduceMotion(enabled))
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (reduceMotion) {
-      progress.setValue(1);
-      return undefined;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(progress, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.quad), useNativeDriver: false }),
-        Animated.delay(600),
-        Animated.timing(progress, { toValue: 0, duration: 0, useNativeDriver: false }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [progress, reduceMotion]);
-
-  const dashOffset = progress.interpolate({ inputRange: [0, 1], outputRange: [PATH_LENGTH, 0] });
-  return (
-    <View accessible accessibilityLabel="右下から書き始め、左側に左回りの輪を描いて右上へ抜ける、一筆の「α」の描き方" testID="guide-alpha-animation">
-      <Svg width={170} height={160} viewBox="0 0 170 160">
-        <Path d={ALPHA_GUIDE_PATH} stroke={colors.surfaceAlt} strokeWidth={10} fill="none" strokeLinecap="round" />
-        <AnimatedPath
-          d={ALPHA_GUIDE_PATH}
-          stroke={colors.primary}
-          strokeWidth={10}
-          fill="none"
-          strokeLinecap="round"
-          strokeDasharray={`${PATH_LENGTH}`}
-          strokeDashoffset={dashOffset}
-        />
-      </Svg>
-    </View>
-  );
-}
 
 /** 端末（OS）が許可を聞けない状態（断った・制限）か。読めない・まだ聞いていない・許可ずみは、端末の設定の文を足さない（BR6.2） */
 function permissionBlocked(status: CameraPermissionStatus): boolean {
@@ -162,6 +97,9 @@ function GuideBody() {
   // B-13：iPhone の横向き（タブレットでない横向き）は、絵を左・文とボタンを右に並べて、ふつうの文字の大きさなら、ずらさずに 1 画面に入れる。
   // 縦向き・タブレット・文字を大きくしたときは、上から積む（高さが足りないときは、ずらせる。切れない）
   const side = guideArrangement(useLayout()) === 'side';
+  // 「すぐ始める」は、ホームの「ネコを遊ばせる」と同じ大きさ。2 つの列に分ける横向きは、列の幅いっぱい
+  const { width, height } = useWindowDimensions();
+  const startWidth = side ? undefined : homePlayButtonWidth(width, height);
   const intro = (
     <>
       <Heading testID="guide-heading">遊ぶ前に</Heading>
@@ -178,11 +116,11 @@ function GuideBody() {
   );
   // 0.4.0 の実機の直し：「○ 秒後に始まります」「すぐ始める」は、カメラの案内の枠より上に置く（枠が高くて、「すぐ始める」が下へ押し出されないように）
   const countdownRow = (
-    <View style={[styles.row, side && styles.rowSide]}>
+    <View style={[styles.startBlock, side ? styles.startBlockSide : { width: startWidth }]} testID="guide-start-block">
       <Text style={[styles.body, side && styles.bodySide]} accessibilityLiveRegion="polite" testID="guide-countdown">
         {secondsLeft} 秒後に始まります
       </Text>
-      <Button label="すぐ始める" onPress={start} testID="guide-start-button" />
+      <Button label="すぐ始める" size="large" onPress={start} testID="guide-start-button" />
     </View>
   );
   const card = verdict.invite ? (
@@ -263,6 +201,7 @@ const styles = StyleSheet.create({
   sideTextInvite: { gap: spacing.sm },
   body: { fontSize: fontSize.body, color: colors.text, textAlign: 'center' },
   bodySide: { textAlign: 'left' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', justifyContent: 'center' },
-  rowSide: { justifyContent: 'flex-start' },
+  /** 秒読みの文を上、「すぐ始める」を下に積む。ボタンは、この枠の幅いっぱい */
+  startBlock: { alignItems: 'stretch', gap: spacing.sm },
+  startBlockSide: { alignSelf: 'stretch' },
 });

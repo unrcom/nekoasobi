@@ -503,7 +503,7 @@ describe('U10 S8 の「音」の行（BR5.1〜BR5.5）', () => {
     const ids = [...SOUND_IDS, NO_SOUND];
     expect(ids).toHaveLength(9);
     const names = SOUND_CATALOG.map((e) => e.name);
-    expect(names).toEqual(['テケテケ', 'チッ', 'パタタッ', 'シュッ', 'ポワン', 'ボヨーン', 'ぼよーん', 'ふわっ']);
+    expect(names).toEqual(['テケテケ', 'チッ', 'パタタッ', 'シュッ', 'ポワン', 'ボヨーン', 'ぼよーん', 'ヒョコ']);
     ids.forEach((id, i) => {
       const label = id === NO_SOUND ? SETUP_TEXT.soundNone : names[i];
       expect(t(`prey-settings-sound-${id}`).props.accessibilityLabel).toBe(`${SETUP_TEXT.soundLabel} ${label}`);

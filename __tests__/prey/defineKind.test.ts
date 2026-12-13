@@ -3,7 +3,7 @@
  * 遊びの途中には確かめず、まちがいも起きない。
  */
 import { ballBehavior } from '../../src/prey/behaviors/ball';
-import { kedamaBehavior } from '../../src/prey/behaviors/kedama';
+import { kedamaBehavior } from '../helpers/roamingKedama';
 import { definePreyKind } from '../../src/prey/kinds/define';
 import { PREY_KINDS } from '../../src/prey/kinds';
 import { ballKind } from '../../src/prey/kinds/ball';

@@ -115,6 +115,61 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
     expect(bird.isOnScreen(state, tablet)).toBe(false);
   });
 
+  it('walks sideways mostly: without the climb chance it hops straight to the side it faces', () => {
+    for (const heading of [0, Math.PI, 0.6, Math.PI - 0.6]) {
+      const s = restingBird({ x: 512, y: 384 }, heading);
+      bird.step(s, tablet, 16, 0.016, middle);
+      expect(s.hopTo.y).toBeCloseTo(384);
+      expect(s.hopTo.x - 512).toBeCloseTo(Math.cos(heading) >= 0 ? 40 : -40);
+    }
+  });
+
+  it('now and then goes diagonally for 2 to 4 hops toward the side it faces, up or down at random', () => {
+    for (const [pick, sign] of [[0.1, -1], [0.9, 1]] as const) {
+      const s = restingBird({ x: 300, y: 384 }, 0);
+      const rises: number[] = [];
+      let now = 0;
+      // 斜めを始める見込みに入る値 → 回数（真ん中の 3 回）→ 上か下か
+      const first = [0, 0.5, pick];
+      let n = 0;
+      const rand = () => (n < first.length ? first[n++] : 0.5);
+      for (let i = 0; i < 4; i += 1) {
+        now = Math.max(now + STEP_MS, s.restUntil);
+        const from = { x: s.x, y: s.y };
+        bird.step(s, tablet, now, 0.016, rand);
+        rises.push(s.hopTo.y - from.y);
+        expect(s.hopTo.x).toBeGreaterThan(from.x);
+        now += BIRD_MOTION.hopMs;
+        bird.step(s, tablet, now, 0.016, middle);
+      }
+      for (const rise of rises.slice(0, 3)) expect(rise).toBeCloseTo(sign * 40 * Math.SQRT1_2);
+      expect(rises[3]).toBeCloseTo(0);
+    }
+  });
+
+  it('over a long walk, most hops are sideways; the diagonal ones are about one in ten, both up and down', () => {
+    let x = 7;
+    const rand = () => (x = (x * 16807) % 2147483647) / 2147483647;
+    const s = restingBird({ x: 512, y: 600 }, 0);
+    let now = 0;
+    let up = 0;
+    let down = 0;
+    const hops = 4000;
+    for (let i = 0; i < hops; i += 1) {
+      now = Math.max(now + STEP_MS, s.restUntil);
+      bird.step(s, tablet, now, 0.016, rand);
+      const rise = s.hopTo.y - s.hopFrom.y;
+      if (rise < -1e-6) up += 1;
+      else if (rise > 1e-6) down += 1;
+      now += BIRD_MOTION.hopMs;
+      bird.step(s, tablet, now, 0.016, rand);
+    }
+    expect((up + down) / hops).toBeGreaterThan(0.05);
+    expect((up + down) / hops).toBeLessThan(0.16);
+    expect(up).toBeGreaterThan(hops * 0.02);
+    expect(down).toBeGreaterThan(hops * 0.02);
+  });
+
   it('turns around at 40 pt from a screen edge while walking (FR2.4)', () => {
     // 左の端の近くで、左を向いて止まっている
     const left = restingBird({ x: 60, y: 384 }, Math.PI);
@@ -122,10 +177,12 @@ describe('小鳥 (FR2.1〜FR2.8)', () => {
     expect(left.hopTo.x).toBeCloseTo(100);
     expect(left.dir).toBe(1);
 
-    // 下の端の近くで、下を向いて止まっている（スマートフォンの画面）
-    const bottom = restingBird({ x: 200, y: phone.height - 50 }, Math.PI / 2);
+    // 下の端の近くで、斜め下へ跳ねている途中（スマートフォンの画面）：上へ折り返し、続きの斜めも上向きになる
+    const bottom = restingBird({ x: 200, y: phone.height - 50 });
+    Object.assign(bottom, { climbLeft: 3, climbDir: 1 });
     bird.step(bottom, phone, 16, 0.016, middle);
-    expect(bottom.hopTo.y).toBeCloseTo(phone.height - 90);
+    expect(bottom.hopTo.y).toBeCloseTo(phone.height - 50 - 40 * Math.sin(Math.PI / 4));
+    expect(bottom.climbDir).toBe(-1);
 
     // 1 分歩き回っても、端から 40 点より外へは出ない
     const walker = restingBird({ x: 100, y: 100 }, Math.PI * 1.25);

@@ -8,7 +8,7 @@
  *   startle.wav … 触られたときの、短い「チュッ」という高い音
  *   bird-hop.wav・bird-flap.wav … 小鳥が跳ねるときの小さな「チッ」と、逃げるときの羽ばたき「パタタッ」（v0.1。FR2.6）
  *   ball-bounce.wav … ボールが床にはずむ、低めで短い「ぼよーん」（0.4.0 U10。0.3 秒以下：はずむたびに毎回聞こえるように。私の案）
- *   kedama.wav … けだまの、やわらかく軽い「ふわっ」（0.4.0 U10。0.5 秒以下：種類の間隔の下限 1000 ミリ秒より短く。私の案）
+ *   kedama.wav … けだまが顔を出すときの「ヒョコッ」（0.5 秒以下：種類の間隔の下限 1000 ミリ秒より短く）
  *   聞こえ方（高さ・長さ・音色）は、2026-12-13 の調整で本人が聞いて決める。ここの値は、まず作った案
  * 使い方：node scripts/make-sounds.mjs
  */
@@ -174,20 +174,24 @@ function bounce(durationSec = 0.28) {
   });
 }
 
-/** けだまの「ふわっ」。やわらかい音程がゆっくり立ち上がって、軽い息のような雑音といっしょに、ふっと消える（0.5 秒以下。BR6.2。聞こえ方は 2026-12-13 に調整） */
-function puff(durationSec = 0.45) {
-  const rand = seeded(23);
-  const n = Math.floor(SAMPLE_RATE * durationSec);
-  let phase = 0;
-  let smooth = 0;
-  return Array.from({ length: n }, (_, i) => {
-    const t = i / n;
-    const freq = 640 + 260 * t; // ゆっくり上がる
-    phase += (2 * Math.PI * freq) / SAMPLE_RATE;
-    smooth += (rand() - smooth) * 0.12; // 高い成分を削って、息のようなやわらかい雑音にする
-    const envelope = Math.sin(Math.PI * t) ** 2; // ゆっくり立ち上がり、ゆっくり消える
-    return (Math.sin(phase) * 0.22 + smooth * 0.5) * envelope;
-  });
+/**
+ * けだまの「ヒョコッ」（本人が聞いて選んだ形）。くいっと上がる低い「ヒョ」と、ひと呼吸おいた高く短い「コッ」。
+ * 余韻を残さず、音の終わりは 4 ミリ秒で切る。
+ */
+function hyoko() {
+  const tone = (durationSec, from, to, gain, decay) => {
+    const n = Math.floor(SAMPLE_RATE * durationSec);
+    let phase = 0;
+    return Array.from({ length: n }, (_, i) => {
+      const t = i / n;
+      const sec = i / SAMPLE_RATE;
+      phase += (2 * Math.PI * (from + (to - from) * t)) / SAMPLE_RATE;
+      const envelope = Math.min(1, sec / 0.004) * Math.exp(-decay * sec) * Math.min(1, (n - i) / (SAMPLE_RATE * 0.004));
+      return (Math.sin(phase) + Math.sin(phase * 2) * 0.2) * envelope * gain;
+    });
+  };
+  const gap = new Array(Math.floor(SAMPLE_RATE * 0.035)).fill(0);
+  return [...tone(0.06, 600, 760, 0.4, 0), ...gap, ...tone(0.045, 960, 960, 0.45, 30)];
 }
 
 try {
@@ -202,7 +206,7 @@ try {
     'bird-hop.wav': tick(),
     'bird-flap.wav': flap(),
     'ball-bounce.wav': bounce(),
-    'kedama.wav': puff(),
+    'kedama.wav': hyoko(),
   };
   for (const [name, samples] of Object.entries(files)) writeFileSync(join(outDir, name), toWav(samples));
   console.log(`wrote ${Object.keys(files).join(', ')} to ${outDir}`);

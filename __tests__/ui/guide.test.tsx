@@ -463,3 +463,36 @@ describe('0.4.0 実機の直し：カウント・「すぐ始める」は、枠�
     expect(left).toBeLessThanOrEqual(scrollH + 16); // 左は、絵の下の余白ぶんだけ超えても、ボタンは隠れない
   });
 });
+
+describe('「すぐ始める」は、ホームの「ネコを遊ばせる」と同じ大きさで、秒読みの文の下', () => {
+  const original = Dimensions.get('window');
+  const sized = async (width: number, height: number) => {
+    await act(async () => Dimensions.set({ window: { ...original, width, height } }));
+  };
+  afterEach(async () => {
+    await act(async () => Dimensions.set({ window: original }));
+  });
+  const position = (id: string): number => JSON.stringify(screen.toJSON()).indexOf(`"testID":"${id}"`);
+
+  it.each([
+    ['iPhone の縦', 393, 852, 361],
+    ['iPad の縦', 820, 1180, 528],
+    ['iPad の横', 1180, 820, 562],
+  ])('%s（%d×%d）：高さ 96・幅 %d', async (_name, width, height, expected) => {
+    await sized(width, height);
+    await renderGuide(harnessWith({ count: 0 }));
+    expect(StyleSheet.flatten(screen.getByTestId('guide-start-button').props.style)).toMatchObject({ minHeight: 96 });
+    const block = StyleSheet.flatten(screen.getByTestId('guide-start-block').props.style);
+    expect(block).toMatchObject({ width: expected, alignItems: 'stretch' });
+    expect(block.flexDirection).toBeUndefined(); // 上から下へ積む
+    expect(position('guide-countdown')).toBeLessThan(position('guide-start-button'));
+  });
+
+  it('iPhone の横（2 つに分ける並べ方）：列の幅いっぱい', async () => {
+    await sized(852, 393);
+    await renderGuide(harnessWith({ count: 0 }));
+    const block = StyleSheet.flatten(screen.getByTestId('guide-start-block').props.style);
+    expect(block).toMatchObject({ alignSelf: 'stretch', alignItems: 'stretch' });
+    expect(block.width).toBeUndefined();
+  });
+});

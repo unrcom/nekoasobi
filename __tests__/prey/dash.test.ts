@@ -1,6 +1,6 @@
 import { BALL_NOTE_BASE, ballBehavior, type BallState } from '../../src/prey/behaviors/ball';
 import { dashModifier, readDashParams, validateDashParams, type DashState } from '../../src/prey/behaviors/dash';
-import { KEDAMA_NOTE_BASE, kedamaBehavior, type KedamaState } from '../../src/prey/behaviors/kedama';
+import { KEDAMA_NOTE_BASE, kedamaBehavior, type KedamaState } from '../helpers/roamingKedama';
 import type { ModifiedState } from '../../src/prey/types';
 import { DASH_USE, DT, FIELD, FULL, STEP_MS, ctxOf, makeNotes, seeded, seq, wrapped } from '../helpers/preyRig';
 

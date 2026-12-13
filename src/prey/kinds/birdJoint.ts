@@ -23,8 +23,10 @@ export const BIRD_MOTION: BirdMotion = {
   // FR2.4：画面の端から 40 点で向きを変える
   edgeTurn: 40,
   // FR2.5：画面の外へ出きったあとは、世界が決めた時刻（間 ± ばらつき）に、端から歩いて入ってくる
-  // 1 回跳ねるごとに、歩く向きを ±0.5 ラジアンの中で振る（まっすぐ歩き続けないように）
-  wander: 0.5,
+  // 歩くのは横が主。たまに（横の跳ね 1 回ごとに 4 %）、向いている側の斜め上か斜め下へ、2〜4 回続けて跳ねる
+  climbProb: 0.04,
+  climbHops: [2, 4],
+  climbRad: Math.PI / 4,
   bodyRadius: 24,
   hitRadius: 40,
 };
@@ -51,8 +53,8 @@ export const birdJointKind = definePreyKind<BirdJointState>({
   mainCue: 'hop',
   defaultSoundId: 'bird-hop',
   size: BIRD_SIZE,
-  // 遊び画面の色の 2 番目（暗い背景でも明るい背景でも黄色）
-  color: 1,
+  // 小鳥だけの色（暗い背景でも明るい背景でも赤）
+  color: 'bird',
   // BR8.1：初めの数と、間 ± ばらつき（出てくるまでの幅 2〜5 秒）
   defaultCount: 1,
   defaultIntervalSec: 3.5,

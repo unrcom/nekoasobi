@@ -55,7 +55,7 @@ describe('T-N1: 同じ値の名前の範囲の外が続いても、ログが 1 �
       for (const a of w.agents) {
         const json = JSON.stringify(a.state);
         expect(json).not.toContain('null,null'); // NaN は JSON で null になる
-        const s = (a.state as { inner: { inner: { center: { x: number; y: number }; size: number } } }).inner.inner;
+        const s = a.state as { center: { x: number; y: number }; size: number }; // けだまは部品を付けないので、状態がそのまま
         expect(Number.isFinite(s.center.x) && Number.isFinite(s.center.y) && s.size === 1).toBe(true);
       }
     });

@@ -11,6 +11,8 @@ export const PLAY_COLORS = {
   bgLight: '#D9DCE0',
   blue: '#3D7BFF',
   yellow: '#F2C230',
+  /** 小鳥の赤 */
+  red: '#E5302A',
   white: '#F5F5F5',
   black: '#111111',
 } as const;
@@ -18,12 +20,13 @@ export const PLAY_COLORS = {
 /** 遊びの背景の設定（settingsStore の Background と同じ値）。 */
 export type PlayBackground = 'dark' | 'light';
 
-export type PlayPalette = { background: string; toys: string[]; mouse: string; outline: string | null; contrast: string };
+export type PlayPalette = { background: string; toys: string[]; mouse: string; bird: string; outline: string | null; contrast: string };
 
 const DARK: PlayPalette = {
   background: PLAY_COLORS.bgDark,
   toys: [PLAY_COLORS.blue, PLAY_COLORS.yellow, PLAY_COLORS.white],
   mouse: PLAY_COLORS.white,
+  bird: PLAY_COLORS.red,
   outline: null,
   contrast: PLAY_COLORS.black,
 };
@@ -32,6 +35,7 @@ const LIGHT: PlayPalette = {
   background: PLAY_COLORS.bgLight,
   toys: [PLAY_COLORS.blue, PLAY_COLORS.yellow, PLAY_COLORS.black],
   mouse: PLAY_COLORS.black,
+  bird: PLAY_COLORS.red,
   // 青・黄色にも縁を付けない（動作確認のときの依頼）
   outline: null,
   contrast: PLAY_COLORS.white,

@@ -89,21 +89,21 @@ function kedama(): KedamaState {
 }
 
 describe('T-N12: けだまの毛（BR2.6・BR2.7）', () => {
-  it('T-N12: 毛の線の数が 0・12・0（触られていない・999 ミリ秒・1000 ミリ秒）', () => {
+  it('T-N12: 毛の線の数が 0・24・0（触られていない・999 ミリ秒・1000 ミリ秒）', () => {
     const counts: number[] = [];
     for (const touchedAt of [null, 5000 - 999, 5000 - 1000]) {
       const { builders, canvas, ctx } = rig();
       drawKedama(canvas as never, kedama(), ctx({ touchedAt }));
-      // 1 つ目は尻尾。2 つ目があれば毛（moveTo と lineTo の組が 12 本）
+      // 1 つ目は尻尾。2 つ目があれば毛（moveTo と lineTo の組が 24 本）
       const hair = builders[1];
       counts.push(hair ? hair.lines.length : 0);
       if (hair) expect(hair.moves).toHaveLength(HAIR_COUNT);
       jest.restoreAllMocks();
     }
-    expect(counts).toEqual([0, 12, 0]);
+    expect(counts).toEqual([0, 24, 0]);
   });
 
-  it('T-N12: 毛の長さが交互（0.30 × r と 0.42 × r）。同じ触られた時刻なら、毎コマ同じ（伸び縮み・揺れはない）', () => {
+  it('T-N12: 毛の長さは、短い組（0.30・0.42）と 1.5 倍の組（0.45・0.63）が 1 本おき（× r）。同じ触られた時刻なら、毎コマ同じ（伸び縮み・揺れはない）', () => {
     const run = (now: number) => {
       const { builders, canvas, ctx } = rig();
       drawKedama(canvas as never, kedama(), ctx({ touchedAt: 4900, now }));
@@ -114,7 +114,7 @@ describe('T-N12: けだまの毛（BR2.6・BR2.7）', () => {
     const r = 40;
     a.moves.forEach((m, i) => {
       const len = Math.hypot(a.lines[i][0] - m[0], a.lines[i][1] - m[1]);
-      expect(len).toBeCloseTo(HAIR_LEN[i & 1] * r, 9);
+      expect(len).toBeCloseTo(HAIR_LEN[i & 3] * r, 9);
     });
     const lens = a.moves.map((m, i) => Math.hypot(a.lines[i][0] - m[0], a.lines[i][1] - m[1]));
     expect(lens[0]).not.toBeCloseTo(lens[1], 3);

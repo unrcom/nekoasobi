@@ -29,8 +29,12 @@ export type BirdMotion = {
   fleeSpeed: number;
   /** 歩いていて、画面の端からこの距離に着いたら向きを変える */
   edgeTurn: number;
-  /** 1 回跳ねるごとに、歩く向きを左右に振る大きさ（ラジアン。この範囲で毎回選ぶ） */
-  wander: number;
+  /** 横に跳ねている小鳥が、1 回の跳ねごとに、斜めの跳ねを始める見込み（0〜1） */
+  climbProb: number;
+  /** 斜めに続けて跳ねる回数（毎回この範囲から選ぶ） */
+  climbHops: readonly [number, number];
+  /** 斜めの跳ねの、横からの角度（ラジアン） */
+  climbRad: number;
   /** 体の半分の大きさ（大きさ 1 のとき。画面に見えているかの判定に使う） */
   bodyRadius: number;
   /** 当たる範囲（大きさ 1 のとき） */
@@ -45,6 +49,9 @@ export type BirdState = {
   y: number;
   /** 歩く向き（ラジアン） */
   heading: number;
+  /** 斜めに跳ねる残りの回数と、その向き（-1 = 上、1 = 下） */
+  climbLeft: number;
+  climbDir: 1 | -1;
   /** 顔の向き（描画用。1 = 右） */
   dir: 1 | -1;
   /** 跳ねている間の、跳ね始めの位置・着地する位置・跳ね始めた時刻・着地する時刻 */
@@ -137,6 +144,7 @@ function enterFromEdge(state: BirdState, field: Field, now: number, rand: Rand, 
     state.heading = tilt;
   }
   faceToward(state, Math.cos(state.heading));
+  state.climbLeft = 0;
   state.entering = true;
   state.mode = 'rest';
   state.restUntil = now;
@@ -152,7 +160,18 @@ function beginHop(state: BirdState, field: Field, now: number, rand: Rand, m: Bi
     // 向いてしまっても、必ず中へ入れる（入りきらずに画面の外を歩き続け、二度と戻らなくなる誤りの直し。2026-11-28）
     state.heading = Math.atan2(field.height / 2 - state.y, field.width / 2 - state.x);
   } else {
-    state.heading += (rand() - 0.5) * 2 * m.wander;
+    // 横が主。たまに、向いている側の斜め上か斜め下（どちらかはランダム）へ、何回か続けて跳ねる
+    const side = Math.cos(state.heading) >= 0 ? 1 : -1;
+    if (state.climbLeft <= 0 && rand() < m.climbProb) {
+      state.climbLeft = Math.round(between(rand, m.climbHops));
+      state.climbDir = rand() < 0.5 ? -1 : 1;
+    }
+    let rise = 0;
+    if (state.climbLeft > 0) {
+      state.climbLeft -= 1;
+      rise = state.climbDir * m.climbRad;
+    }
+    state.heading = Math.atan2(Math.sin(rise), side * Math.cos(rise));
   }
   let dx = Math.cos(state.heading) * m.hopLength;
   let dy = Math.sin(state.heading) * m.hopLength;
@@ -163,6 +182,8 @@ function beginHop(state: BirdState, field: Field, now: number, rand: Rand, m: Bi
     if ((dx < 0 && state.x + dx < lo) || (dx > 0 && state.x + dx > right)) dx = -dx;
     if ((dy < 0 && state.y + dy < lo) || (dy > 0 && state.y + dy > bottom)) dy = -dy;
     state.heading = Math.atan2(dy, dx);
+    // 端で折り返したら、続きの斜めの跳ねも、折り返した向きにする
+    if (dy !== 0) state.climbDir = dy > 0 ? 1 : -1;
   }
   faceToward(state, dx);
   state.hopFrom = { x: state.x, y: state.y };
@@ -239,6 +260,8 @@ export function birdHopBehavior(m: BirdMotion): Behavior<BirdState> {
         x: -1000,
         y: -1000,
         heading: 0,
+        climbLeft: 0,
+        climbDir: -1,
         dir: 1,
         hopFrom: { x: 0, y: 0 },
         hopTo: { x: 0, y: 0 },

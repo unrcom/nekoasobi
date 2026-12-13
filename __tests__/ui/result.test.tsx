@@ -1,4 +1,5 @@
 import { act, screen } from '@testing-library/react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 import React from 'react';
 
 import ResultScreen from '../../app/result';
@@ -372,5 +373,49 @@ describe('S5 遊びの結果', () => {
 
     await drawStroke(surface, reversedStroke(alphaStroke()), 2);
     expect(mockRouter.replace).toHaveBeenCalledWith('/');
+  });
+});
+
+describe('S5：「α」の描き方の絵と案内', () => {
+  const original = Dimensions.get('window');
+  const sized = async (width: number, height: number) => {
+    await act(async () => Dimensions.set({ window: { ...original, width, height } }));
+  };
+  afterEach(async () => {
+    await act(async () => Dimensions.set({ window: original }));
+  });
+  const position = (id: string): number => JSON.stringify(screen.toJSON()).indexOf(`"testID":"${id}"`);
+  const contentDirection = () => {
+    let node = screen.getByTestId('result-alpha-animation').parent;
+    while (node) {
+      const style = StyleSheet.flatten(node.props.style) as { flex?: number; flexDirection?: string } | undefined;
+      if (style?.flex === 1) return style.flexDirection;
+      node = node.parent;
+    }
+    return undefined;
+  };
+
+  it.each([
+    ['記録にした遊び', { recorded: true as const, record, save: 'sent' as const }],
+    ['遊ばなかった回', { recorded: false as const }],
+  ])('%s：絵と「画面に指で「α」を描くとホームに戻ります」を出す', async (_name, result) => {
+    setLatestResult(result);
+    await renderWithApp(<ResultScreen />, makeHarness());
+    expect(screen.getByTestId('result-alpha-animation')).toBeTruthy();
+    expect(screen.getByText('画面に指で「α」を描くとホームに戻ります')).toBeTruthy();
+  });
+
+  it('縦向きは上から積み、iPhone の横向きは絵を左・文を右に並べる', async () => {
+    setLatestResult({ recorded: false });
+    await sized(393, 852);
+    const view = await renderWithApp(<ResultScreen />, makeHarness());
+    expect(position('result-not-played')).toBeLessThan(position('result-alpha-animation'));
+    expect(contentDirection()).toBeUndefined();
+    await view.unmount();
+
+    await sized(852, 393);
+    await renderWithApp(<ResultScreen />, makeHarness());
+    expect(position('result-alpha-animation')).toBeLessThan(position('result-not-played'));
+    expect(contentDirection()).toBe('row');
   });
 });

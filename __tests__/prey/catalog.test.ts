@@ -30,7 +30,7 @@ const MODIFIER_IDS: Record<string, string[]> = {
   mouse: ['peek', 'dash'],
   bird: [],
   ball: ['dash'],
-  kedama: ['peek', 'dash'],
+  kedama: [],
 };
 
 describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
@@ -100,21 +100,21 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
     }
   });
 
-  it('BR6.3: peek is on the mouse, the kedama and the tail; dash is on the mouse, the kedama, the ball and the string; some kinds have both', () => {
+  it('BR6.3: peek is on the mouse and the tail; dash is on the mouse, the ball and the string; the mouse has both (the kedama peeks by its own motion)', () => {
     const withPeek = PREY_KINDS.filter((k) => k.modifiers.some((m) => m.id === 'peek')).map((k) => k.id);
     const withDash = PREY_KINDS.filter((k) => k.modifiers.some((m) => m.id === 'dash')).map((k) => k.id);
-    expect(withPeek.sort()).toEqual(['kedama', 'mouse', 'tail']);
-    expect(withDash.sort()).toEqual(['ball', 'kedama', 'mouse', 'string']);
-    expect(withPeek.filter((id) => withDash.includes(id)).sort()).toEqual(['kedama', 'mouse']);
+    expect(withPeek.sort()).toEqual(['mouse', 'tail']);
+    expect(withDash.sort()).toEqual(['ball', 'mouse', 'string']);
+    expect(withPeek.filter((id) => withDash.includes(id))).toEqual(['mouse']);
   });
 
-  it('BR3.2: for the mouse and the kedama peek is inner and dash is outer; the parts carry the same numbers (BR6.3)', () => {
-    for (const id of ['mouse', 'kedama']) {
+  it('BR3.2: for the mouse peek is inner and dash is outer; the parts carry the same numbers (BR6.3)', () => {
+    for (const id of ['mouse']) {
       const kind = PREY_KINDS.find((k) => k.id === id)!;
       expect(kind.modifiers.map((m) => m.id)).toEqual(['peek', 'dash']);
     }
     const peekOf = (id: string) => PREY_KINDS.find((k) => k.id === id)!.modifiers.find((m) => m.id === 'peek')!.params;
-    for (const id of ['tail', 'mouse', 'kedama']) {
+    for (const id of ['tail', 'mouse']) {
       expect(peekOf(id)).toMatchObject({ hideProb: 0.6, hideSec: [1, 2.5], staySec: [0.8, 2], peeks: [1, 3], comeOutProb: 0.35 });
     }
     expect(peekOf('mouse')).toMatchObject({ lrOnly: true });
@@ -122,7 +122,6 @@ describe('種類の一覧 (BR8.1, BR8.2, BR7.4, BR7.7)', () => {
     expect(dashOf('string')).toMatchObject({ prob: 0.6, firstWaitSec: [0.2, 0.5], nextWaitSec: [3, 6], stopSec: [1, 3], dashFactor: 2.5, easeSec: 1 });
     expect(dashOf('mouse')).toMatchObject({ prob: 1, firstWaitSec: [2, 5], nextWaitSec: [4, 8] });
     expect(dashOf('ball')).toMatchObject({ prob: 1, firstWaitSec: [2, 5], nextWaitSec: [4, 8] });
-    expect(dashOf('kedama')).toMatchObject({ prob: 1, firstWaitSec: [1.5, 4], nextWaitSec: [3, 6] });
   });
 
   it('BR6.5・BR6.6: the ball is color 0 and the kedama is color 2; sizes and sounds are the table', () => {
