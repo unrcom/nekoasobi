@@ -66,7 +66,7 @@ export type FakeProviders = ProvidersPort & {
 };
 
 /**
- * 偽のタイマー（U5。ログアウト・切り替えの前の送りを待つ上限 `FLUSH_WAIT_LIMIT_MS` を、偽の時計で進める）。`after` は、頼まれた長さを `scheduled` に残し、
+ * 偽のタイマー（U5。ログアウトの前の送りを待つ上限 `FLUSH_WAIT_LIMIT_MS` を、偽の時計で進める）。`after` は、頼まれた長さを `scheduled` に残し、
  * `fireAll()` が、止められていない頼みを全部呼ぶ。止めた（`cancel`）頼みは呼ばれない
  */
 export type FakeTimer = TimerPort & {

@@ -38,7 +38,6 @@ type ControllerFns = Pick<
   | 'restoreIntoLinked'
   | 'deleteAccount'
   | 'logout'
-  | 'switchAccount'
   | 'retryPending'
   | 'leaveWelcome'
   | 'rereadAccountState'
@@ -56,7 +55,6 @@ export type AccountValue = AccountState &
     | 'restoreIntoLinked'
     | 'deleteAccount'
     | 'logout'
-    | 'switchAccount'
     | 'retryPending'
     | 'leaveWelcome'
     | 'rereadAccountState'
@@ -144,7 +142,6 @@ export function AppStateProvider({ services, children, appState, speak }: AppSta
       restoreIntoLinked: controller.restoreIntoLinked,
       deleteAccount: controller.deleteAccount,
       logout: controller.logout,
-      switchAccount: controller.switchAccount,
       retryPending: controller.retryPending,
       leaveWelcome: controller.leaveWelcome,
       rereadAccountState: controller.rereadAccountState,
@@ -178,7 +175,6 @@ export function AppStateProvider({ services, children, appState, speak }: AppSta
       restoreIntoLinked: fns.restoreIntoLinked,
       deleteAccount: fns.deleteAccount,
       logout: fns.logout,
-      switchAccount: fns.switchAccount,
       retryPending: fns.retryPending,
       leaveWelcome: fns.leaveWelcome,
       rereadAccountState: fns.rereadAccountState,

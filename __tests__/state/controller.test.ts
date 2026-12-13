@@ -1237,7 +1237,7 @@ describe('6 章の約束（U6 → U7）：聞き手は状態を読まない・�
   });
 });
 
-describe('U5（0.4.0）: logout・switchAccount（BR1.5・BR2.1・BR4.3・BR4.5・BR5.1・NFR6.6）', () => {
+describe('U5（0.4.0）: logout（BR1.5・BR4.3・BR4.5・BR5.1・NFR6.6）。アカウントの切り替えは、1.0.0（U1）でなくした', () => {
   it('U5-BR1.5: logout は、U6 の logout を 1 回だけ頼む。成功は文を出さず、道に任せる（effect は route）。読み上げもない', async () => {
     const rig = createRig();
     await rig.bootReady({ phase: 'linked', linkedProvider: 'google' });
@@ -1263,57 +1263,28 @@ describe('U5（0.4.0）: logout・switchAccount（BR1.5・BR2.1・BR4.3・BR4.5�
     expect(rig.spoken).toEqual([MESSAGES.M69]); // 増えない
   });
 
-  it('U5-BR2.1: switchAccount は、U6 の switchAccount に、選んだ相手（Apple・Google）をそのまま渡して、1 回だけ頼む', async () => {
+  it('U5-BR1.1: 操作の入り口（controller）に、切り替えの口がない。ログアウトの口は 1 つある', async () => {
     const rig = createRig({ platform: 'ios' });
     await rig.bootReady({ phase: 'linked', linkedProvider: 'google' });
-    await rig.controller.switchAccount('apple');
-    expect(rig.account.counts.switchAccount).toBe(1);
-    expect(rig.account.lastSwitchProvider).toBe('apple');
-    await rig.controller.switchAccount('google');
-    expect(rig.account.counts.switchAccount).toBe(2);
-    expect(rig.account.lastSwitchProvider).toBe('google');
+    const names = Object.keys(rig.controller);
+    expect(names).toContain('logout');
+    expect(names.filter((name) => /switch/i.test(name))).toEqual([]);
+    expect(Object.keys(rig.account.core).filter((name) => /switch/i.test(name))).toEqual([]);
   });
 
-  it.each([
-    ['成功', { kind: 'switch', status: 'succeeded' }, 'M65', 'info'],
-    ['同じアカウント', { kind: 'switch', status: 'succeeded', notice: 'same_account' }, 'M66', 'info'],
-    ['つながっていない ID', { kind: 'switch', status: 'failed', error: { kind: 'not_linked' } }, 'M67', 'error'],
-    ['通信がない', { kind: 'switch', status: 'failed', error: { kind: 'network' } }, 'M8', 'error'],
-    ['数の上限', { kind: 'switch', status: 'failed', error: { kind: 'rate_limited' } }, 'M42', 'error'],
-    ['同じメールのアカウント', { kind: 'switch', status: 'failed', error: { kind: 'email_exists' } }, 'M63', 'error'],
-    ['そのほかの失敗', { kind: 'switch', status: 'failed', error: { kind: 'server_error' } }, 'M68', 'error'],
-  ] as const)('U5-BR4.3: switchAccount の結果（%s）の文は %s。表の文を、1 回読み上げる。S9 に残る', async (_name, result, message, tone) => {
-    const rig = createRig();
-    await rig.bootReady({ phase: 'linked' });
-    rig.account.nextResult('switch', result as never);
-    await rig.controller.switchAccount('google');
-    expect(rig.controller.getSlice('account').result).toMatchObject({ kind: 'switch', message, tone, effect: 'stay' });
-    expect(rig.spoken).toEqual([MESSAGES[message]]);
-  });
-
-  it('U5-BR2.4: switchAccount をやめた（cancelled）：文を出さず、出している文を変えない（keep）。読み上げもない', async () => {
-    const rig = createRig();
-    await rig.bootReady({ phase: 'linked' });
-    rig.account.nextResult('switch', { kind: 'switch', status: 'failed', error: { kind: 'cancelled' } });
-    await rig.controller.switchAccount('google');
-    expect(rig.controller.getSlice('account').result).toMatchObject({ kind: 'switch', tone: 'none', effect: 'keep' });
-    expect(rig.spoken).toEqual([]);
-  });
-
-  it('U5-BR5.1: logout・switchAccount は、設定・回数・印に触れない（設定の保存の頼みが 0 回。「この端末で消した」の知らせも出さない）', async () => {
+  it('U5-BR5.1: logout は、設定・回数・印に触れない（設定の保存の頼みが 0 回。「この端末で消した」の知らせも出さない）', async () => {
     const rig = createRig();
     await rig.bootReady({ phase: 'linked' });
     const saved = rig.settings.counts.save;
     const reset = rig.settings.counts.reset;
     const settings = rig.controller.getSlice('play').settings;
-    await rig.controller.switchAccount('google');
     await rig.controller.logout();
     expect(rig.settings.counts.save).toBe(saved);
     expect(rig.settings.counts.reset).toBe(reset);
     expect(rig.controller.getSlice('play').settings).toBe(settings);
   });
 
-  it('U5-NFR6.6: 走っている間の 2 つ目（logout・switchAccount・ほかの操作）は、U6 を呼ばず、警告 request_dropped。終わるとまた動く', async () => {
+  it('U5-NFR6.6: 走っている間の 2 つ目（logout・ほかの操作）は、U6 を呼ばず、警告 request_dropped。終わるとまた動く', async () => {
     const rig = createRig();
     await rig.bootReady({ phase: 'linked' });
     const hold = rig.account.holdNextOperation('logout');
@@ -1321,26 +1292,22 @@ describe('U5（0.4.0）: logout・switchAccount（BR1.5・BR2.1・BR4.3・BR4.5�
     await flush();
     expect(rig.controller.getSlice('account').operation).toMatchObject({ kind: 'logout', status: 'running' });
     await rig.controller.logout();
-    await rig.controller.switchAccount('google');
     await rig.controller.deleteAccount();
     expect(rig.account.counts.logout).toBe(1);
-    expect(rig.account.counts.switchAccount).toBeUndefined();
     expect(rig.account.counts.deleteAccount).toBeUndefined();
-    expect(rig.log.count('request_dropped')).toBe(3);
+    expect(rig.log.count('request_dropped')).toBe(2);
     hold.finish();
     await flush();
-    await rig.controller.switchAccount('google');
-    expect(rig.account.counts.switchAccount).toBe(1);
+    await rig.controller.logout();
+    expect(rig.account.counts.logout).toBe(2);
   });
 
-  it('U5-UT-07: 読めなかった間は、logout・switchAccount も U6 を呼ばず、警告を残す', async () => {
+  it('U5-UT-07: 読めなかった間は、logout も U6 を呼ばず、警告を残す', async () => {
     const rig = createRig();
     await rig.bootReady({ readStatus: 'unreadable' });
     await rig.controller.logout();
-    await rig.controller.switchAccount('google');
     expect(rig.account.counts.logout).toBeUndefined();
-    expect(rig.account.counts.switchAccount).toBeUndefined();
-    expect(rig.log.count('request_dropped')).toBe(2);
+    expect(rig.log.count('request_dropped')).toBe(1);
   });
 
   it('U5-BR4.5: U6 が投げても、logout は server_error 相当の失敗（M69）として終わる。画面は壊れず、操作は終わったものになる', async () => {

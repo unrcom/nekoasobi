@@ -64,7 +64,7 @@ export type AccountServiceDeps = {
   providers: ProvidersPort;
   records: RecordSyncOwnerPort;
   clock: ClockPort;
-  /** ログアウト・切り替えの前の送りを待つ上限（`FLUSH_WAIT_LIMIT_MS`）を作る。テストは、偽のタイマーで進める（U5。TD3） */
+  /** ログアウトの前の送りを待つ上限（`FLUSH_WAIT_LIMIT_MS`）を作る。テストは、偽のタイマーで進める（U5。TD3） */
   timer: TimerPort;
   ids: IdPort;
   log: AccountLogPort;
@@ -86,7 +86,6 @@ export type AccountCore = Pick<
   | 'restoreIntoLinked'
   | 'deleteAccount'
   | 'logout'
-  | 'switchAccount'
   | 'onDeviceDeleted'
   | 'checkOnOpen'
   | 'checkOnForeground'
@@ -779,7 +778,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   // 記録を送って「アカウントがない」と言われた（BR3.8）：BR8.3 の道（RecordSync は、自分では捨てない）
   records.onAccountGone((ownerUserId) => {
     // 知らせの持ち主（送った記録の持ち主）が、今のアカウントと違えば、何もしない（U5。承認の場の点 2・NFR6.3）：
-    // 10 秒の上限に着いたあとも続く元のアカウントの送りが、切り替えた先（や、ログアウトのあと入り直した先）を「消えていた」にしない
+    // 10 秒の上限に着いたあとも続く元のアカウントの送りが、ログアウトのあと入り直した先を「消えていた」にしない
     if (ownerUserId !== undefined && ownerUserId !== st().userId) return;
     if (isHeld()) return; // 片付けを止めている間は、何もしない。次の reread が、メモで決める（R-06）
     if (running?.kind === 'delete') {
@@ -845,12 +844,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
   };
 
   /**
-   * ログアウト・切り替えの前の「送れるだけ送る」（U5。BR1.2・BR2.2）。待つのは `FLUSH_WAIT_LIMIT_MS`（10 秒）まで（NFR6.2。渡されたタイマーで作る）。
-   * 着いたら、送れなかった分は元のアカウントの持ち物のまま端末に残して先に進む。送りは取り消さない（TD3）。その結果では、状態を書き換えない・ログアウト・切り替えを取り消さない
+   * ログアウトの前の「送れるだけ送る」（U5。BR1.2）。待つのは `FLUSH_WAIT_LIMIT_MS`（10 秒）まで（NFR6.2。渡されたタイマーで作る）。
+   * 着いたら、送れなかった分は元のアカウントの持ち物のまま端末に残して先に進む。送りは取り消さない（TD3）。その結果では、状態を書き換えない・ログアウトを取り消さない
    * （NFR6.3。続いた送りが「アカウントがない」を受けても、知らせの持ち主が今のアカウントと違えば、何もしない。`onAccountGone`）。ログに残すのは、上限に着いたことだけ（失敗ではない。NFR8.7）。
    * 戻り値：続けてよいとき true。送る間に「アカウントがない」と分かった・状態が変わった（頼んだ時のアカウントでなくなった）ときは false（呼び手は `account_gone`。NFR6.11）
    */
-  const sendBeforeLeaving = async (kind: 'logout' | 'switch', base: DeviceAccount): Promise<boolean> => {
+  const sendBeforeLeaving = async (kind: 'logout', base: DeviceAccount): Promise<boolean> => {
     let cancel: () => void = () => undefined;
     const limit = new Promise<'limit'>((resolve) => {
       cancel = timer.after(FLUSH_WAIT_LIMIT_MS, () => resolve('limit'));
@@ -1412,57 +1411,6 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
         email = undefined;
         await clearLogin('logout'); // BR1.4 の (2)。ほかの 4 つの道（merged・login_lost・gone・deleted）と同じ、端末の値を消すだけ（BR1.7）
         return succeed('logout');
-      });
-    },
-
-    /**
-     * S9 の「アカウントを切り替える」（U5。BR2.1〜BR2.9）。linked のときだけ。確認の画面は挟まない。前の確かめ → 送れるだけ送る → 使えるセッション → Apple・Google のサインイン →
-     * つながっているアカウントかの確かめ（`check_linked`。S0 の「前に使っていたアカウントで入る」と同じ）→ 認証にサインイン → 同じアカウントなら何も替えず `same_account`、違えば状態を書き換える。
-     * やめた・失敗は、状態・記録の持ち主・今のログインを変えない（BR2.4・BR2.6）。記録の持ち主は書き換えない・空にしない（BR2.7。持ち主なしの記録にも触れない）。
-     * サインインは成功したが端末に保存できなかった形は、失敗（`server_error`。状態は書かない）：次の確かめ（`readLinks`）が、状態をログインのアカウントに合わせる（NFR6.9・BR2.9）
-     */
-    switchAccount(provider) {
-      return beginOp('switch', async () => {
-        const early = await prelude('switch', ['linked']); // linked でなければ `invalid_request`（BR2.1）
-        if (early) return early;
-        const base = st();
-        if (!(await sendBeforeLeaving('switch', base))) return fail('switch', 'account_gone'); // BR2.2・NFR6.11
-        const ready = await requireFresh(); // 使えるセッションがなければ、サインインの画面を開く前に止める
-        if (!ready.ok) return fail('switch', ready.error);
-        return withCredential('switch', provider, async (credential) => {
-          const checked = await opsClient.checkLinked(provider, credential.idToken, credential.nonce);
-          if (checked.type !== 'ok') return fail('switch', await errorOf(checked)); // rate_limited・network など。Auth には進まない
-          if (!isLinked(checked)) return fail('switch', 'not_linked'); // 新しいアカウントは作らない。状態は前のまま（BR2.6）
-          let signed: Awaited<ReturnType<AuthPort['signInWithIdToken']>>;
-          try {
-            signed = await auth.signInWithIdToken(provider, credential.idToken, credential.nonce);
-          } catch {
-            return fail('switch', 'network');
-          }
-          const mapped = mapAuth('id_token_sign_in', signed.reply);
-          if (mapped.type !== 'ok') return fail('switch', await errorOf(mapped)); // not_linked（確かめたあとに消された、など）も同じ
-          if (!signed.userId || signed.sessionSaved === false) {
-            log.emit('operation_failed', { kind: 'switch', reason: 'session_not_saved' });
-            return fail('switch', 'server_error'); // 端末が持てない形：替えない（NFR6.9）。次の確かめが合わせる
-          }
-          const userId = signed.userId;
-          const now = st();
-          if (cleanup !== undefined || now.phase !== 'linked' || now.userId !== base.userId) return fail('switch', 'account_gone'); // 頼んだ時のアカウントでなくなった（NFR6.13）
-          if (userId === base.userId) return succeed('switch', 'same_account'); // 何も替えない・持ち主も変えない（BR2.5）。得たセッションは、いまのアカウントの新しいセッション
-          // 画面に出すアドレスは、状態を書く前に空にする（R-03・NFR6.17）：`writeState` は、書き込みを頼んだ直後に必ず知らせる（`publish`）ので、書いたあとで空にすると、
-          // 新しい userId と元のアカウントのアドレスの組が 1 回出る。読み直し（`readLinks`）が通信で失敗しても、元のアカウントのアドレスは出ない
-          email = undefined;
-          const committed = await commit(
-            (cur) => ({ ...cur, phase: 'linked', userId, linkedProvider: provider, goneReason: undefined, retryAfter: undefined, lastServerContactAt: clock.now() }),
-            { phase: 'linked', userId: base.userId },
-          );
-          if (committed === 'stale') return fail('switch', 'account_gone');
-          // 記録の持ち主は書き換えない（BR2.7）。入った先のアカウントの記録を送る（BR2.8）。アドレスを読み直し、Apple のときは Apple の情報を 1 回渡す（失敗しても止めない）
-          void records.flushOwned();
-          await readLinks();
-          await registerAppleBestEffort(credential);
-          return succeed('switch');
-        });
       });
     },
 

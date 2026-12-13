@@ -217,7 +217,7 @@ describe('U6 UT-35 どの流れのあとも、保存にあるキーが決めた�
     expectOnlyDecided(held);
   });
 
-  it('U5-NFR4.1: ログアウト・切り替え・入り直し：どの時点でも、キーは決めたものだけ（新しい保存のキーを足さない）。状態にアドレス・しるしが入らない', async () => {
+  it('U5-NFR4.1: ログアウト・入り直し：どの時点でも、キーは決めたものだけ（新しい保存のキーを足さない）。状態にアドレス・しるしが入らない', async () => {
     const h = createAccountHarness({ time: NOW });
     h.auth.linkedProvider = 'google';
     h.auth.linkedEmail = EMAIL;
@@ -228,10 +228,7 @@ describe('U6 UT-35 どの流れのあとも、保存にあるキーが決めた�
     await open(h);
     await keep(h, 'r1');
     expectOnlyDecided(h);
-    // 切り替え（B へ）→ ログアウト → 同じアカウント（B）で入り直す
-    expect((await h.account.switchAccount('google')).status).toBe('succeeded');
-    await h.account.settled();
-    expectOnlyDecided(h);
+    // ログアウト → 入り直す
     expect((await h.account.logout()).status).toBe('succeeded');
     await h.account.settled();
     expectOnlyDecided(h);

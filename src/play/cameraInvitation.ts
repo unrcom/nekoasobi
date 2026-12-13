@@ -8,7 +8,7 @@
  *   decideLegacyMark(input)         「0.3.1 でカメラを使っていた人」の印を付けるか（起動で 1 回。`AppController` が呼ぶ。画面は呼ばない）
  *   shouldCountPlay(settings)       S3 が開いた時に回数を 1 足すか
  *   INVITE_FROM_PLAY_COUNT・INVITE_COUNTDOWN_SECONDS・NO_INVITE_COUNTDOWN_SECONDS   数は、ここ 1 か所（画面・決めの中に直に書かない）
- * 回数・印はアカウントの操作で変わらない（U1 BR5.5）。U5（ログアウト・切り替え）・U6（記録の画面）は、ここを呼ばず、回数・印に触れない。
+ * 回数・印はアカウントの操作で変わらない（U1 BR5.5）。U5（ログアウト）・U6（記録の画面）は、ここを呼ばず、回数・印に触れない。
  */
 import { PLAY_COUNT_MAX } from '../settings/constants';
 import type { DeviceSettings } from '../settings/types';

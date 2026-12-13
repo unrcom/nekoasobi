@@ -74,7 +74,7 @@ describe('UT-02: 外から開いた住所（loading・unreadable の間は、ど
     await act(async () => rig.account.setView({ readStatus: 'unreadable', phase: 'anonymous' }));
     await waitFor(() => expect(screen.getByRole('header', { name: SCREEN_TEXT.M44 })).toBeTruthy());
     expect(screen.queryByText(/^screen:/)).toBeNull();
-    for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount', 'logout', 'switchAccount']) expect(rig.account.counts[op]).toBeUndefined();
+    for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount', 'logout']) expect(rig.account.counts[op]).toBeUndefined();
   });
 
   it.each(urls)('読み込み中の間、住所 %s を開いても、読み込み中。道の画面は出ない', async (url) => {
@@ -108,7 +108,7 @@ describe('UT-02: 外から開いた住所（loading・unreadable の間は、ど
       await waitFor(() => expect({ url, found: screen.queryByText(`screen:${shows}`) !== null }).toMatchObject({ found: true }));
       const outside = (route === 'welcome' ? ROUTE_NAMES.home : ROUTE_NAMES.welcome) as readonly string[];
       for (const name of [...outside, 'camera-probe']) expect({ url, name, hit: screen.queryByText(`screen:${name}`) !== null }).toMatchObject({ hit: false });
-      for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount', 'logout', 'switchAccount']) expect(rig.account.counts[op]).toBeUndefined();
+      for (const op of ['start', 'link', 'restoreFromWelcome', 'restoreIntoLinked', 'deleteAccount', 'logout']) expect(rig.account.counts[op]).toBeUndefined();
     }
   });
 

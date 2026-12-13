@@ -280,53 +280,6 @@ describe('U5 通し：ログアウト → 「はじめる」（新しい匿名 C
   });
 });
 
-describe('U5 通し：切り替え（AC2.2.2）', () => {
-  it('A → B に切り替える：A の記録は、A の持ち物のまま端末に残り、B の数・一覧に出ない。B のとき送られない。A に切り替え直すと、見える・送られる。持っていくか置いていくかは聞かない', async () => {
-    const h = await deviceOfA();
-    h.auth.idTokenUserId = USER_B;
-    expect(await h.account.switchAccount('google')).toEqual({ kind: 'switch', status: 'succeeded' }); // 切り替えの前の送りは、送れない（A の記録が残る）
-    await h.account.settled();
-    const sentBefore = sentIds(h).length; // 切り替えの前の送り（送れなかった試し）のあと
-    expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_B });
-    expect(owners(h)).toEqual({ r1: USER_A, r2: USER_A });
-    expect(h.records.status().count).toBe(0);
-    const listed = await h.records.listRecords();
-    expect(listed.ok && listed.records).toEqual([]);
-    h.table.onInsert = () => SENT; // B のとき、送れる形にしても…
-    await h.records.retry();
-    expect(sentIds(h).slice(sentBefore).filter((id) => A_IDS.includes(id))).toEqual([]); // …A の記録は送られない
-
-    h.auth.idTokenUserId = USER_A; // A に切り替え直す
-    expect((await h.account.switchAccount('google')).status).toBe('succeeded');
-    await h.account.settled();
-    expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_A });
-    await waitFor(() => A_IDS.every((id) => sentIds(h).slice(sentBefore).includes(id))); // 入った先（A）の記録を送る（BR2.8）
-    expect(h.records.pendingRecords()).toHaveLength(0);
-  });
-
-  it('A → B に切り替えて、そのまま B の数・一覧を見たあと、A に切り替え直すと、見える（送れない形のとき）', async () => {
-    const h = await deviceOfA();
-    h.auth.idTokenUserId = USER_B;
-    await h.account.switchAccount('google');
-    h.auth.idTokenUserId = USER_A;
-    await h.account.switchAccount('google');
-    await h.account.settled();
-    expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_A });
-    expect(h.records.status().count).toBe(2);
-    const listed = await h.records.listRecords();
-    expect(listed.ok && listed.records.filter((r) => r.pendingOnDevice).map((r) => r.record.clientId).sort()).toEqual(A_IDS);
-  });
-
-  it('切り替えの途中の失敗・やめた：A の記録も状態も、そのまま。A のまま見える', async () => {
-    const h = await deviceOfA();
-    h.providers.result = () => ({ type: 'cancelled' });
-    expect((await h.account.switchAccount('google')).status).toBe('failed');
-    expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_A });
-    expect(h.records.status().count).toBe(2);
-    expect(owners(h)).toEqual({ r1: USER_A, r2: USER_A });
-  });
-});
-
 describe('U5 通し：ほかの道（BR3.6・BR3.7）で、A の記録が動かない', () => {
   it('つないだ人 A のログインが使えなくなった（session_lost）あと、B で入る：A の記録は持ち主 A のまま。B に渡らない。A で入り直すと見える', async () => {
     const seed = createAccountHarness();

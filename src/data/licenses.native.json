@@ -1,0 +1,806 @@
+{
+  "list": "native",
+  "source": "ios/Podfile.lock",
+  "sourceSha256": "a80dc8c5fde3fe8da97a88ee57c25b1818181078c42238908dfb29a956dac458",
+  "count": 133,
+  "entries": [
+    {
+      "name": "AppAuth",
+      "version": "3.0.0",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "AppCheckCore",
+      "version": "11.3.2",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "DoubleConversion",
+      "version": "1.1.6",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "EXConstants",
+      "version": "58.0.14",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "Expo",
+      "version": "58.0.22",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoAdapterGoogleSignIn",
+      "version": "17.0.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoAppleAuthentication",
+      "version": "58.0.3",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoAsset",
+      "version": "58.0.19",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoAudio",
+      "version": "58.0.11",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoCrypto",
+      "version": "58.0.9",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoDomWebView",
+      "version": "58.0.2",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoFileSystem",
+      "version": "58.0.13",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoFont",
+      "version": "58.0.11",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoGlassEffect",
+      "version": "58.0.5",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoKeepAwake",
+      "version": "58.0.3",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoLinking",
+      "version": "58.0.15",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoLogBox",
+      "version": "58.0.14",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoModulesCore",
+      "version": "58.0.29",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoModulesJSI",
+      "version": "58.0.21",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoModulesWorklets",
+      "version": "58.0.29",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoModulesWorkletsAdapter",
+      "version": "58.0.29",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoRouter",
+      "version": "58.0.29",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoScreenOrientation",
+      "version": "58.0.3",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoSecureStore",
+      "version": "58.0.3",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoStatusBar",
+      "version": "58.0.4",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ExpoWebBrowser",
+      "version": "58.1.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "FBLazyVector",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "GTMAppAuth",
+      "version": "6.0.0",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "GTMSessionFetcher",
+      "version": "5.3.1",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "GoogleSignIn",
+      "version": "10.1.0",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "GoogleUtilities",
+      "version": "8.1.5",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "NitroImage",
+      "version": "0.15.2",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "NitroModules",
+      "version": "0.37.2",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "PromisesObjC",
+      "version": "2.4.1",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "PromisesSwift",
+      "version": "2.4.1",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "RCT-Folly",
+      "version": "2024.11.18.00",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RCTDeprecation",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RCTRequired",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RCTSwiftUI",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RCTSwiftUIWrapper",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RCTTypeSafety",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNCAsyncStorage",
+      "version": "2.2.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNCMaskedView",
+      "version": "0.3.2",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNGestureHandler",
+      "version": "3.4.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNGoogleSignin",
+      "version": "17.0.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNReanimated",
+      "version": "4.7.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNSVG",
+      "version": "15.16.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNScreens",
+      "version": "4.30.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RNWorklets",
+      "version": "0.13.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-Core",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-Core-prebuilt",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-CoreModules",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-Fabric",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-FabricComponents",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-FabricImage",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-ImageManager",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-Mapbuffer",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-NativeModulesApple",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTActionSheet",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTAnimatedModuleProvider",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTAnimation",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTAppDelegate",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTBlob",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTFBReactNativeSpec",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTFabric",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTImage",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTLinking",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTNetwork",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTRuntime",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTSettings",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTText",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RCTVibration",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RuntimeApple",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RuntimeCore",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-RuntimeHermes",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-bridging",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-callinvoker",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-cxxreact",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-cxxstableapi",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-debug",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-defaultsnativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-domnativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-featureflags",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-featureflagsnativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-graphics",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-hermes",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-idlecallbacksnativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-intersectionobservernativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jserrorhandler",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsi",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsiexecutor",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsinspector",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsinspectorcdp",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsinspectornetwork",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsinspectortracing",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsitooling",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-jsitracing",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-logger",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-microtasksnativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-mutationobservernativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-networking",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-oscompat",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-perflogger",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-performancecdpmetrics",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-performancetimeline",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-rendererconsistency",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-renderercss",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-rendererdebug",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-resizeobservernativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-runtimeexecutor",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-runtimescheduler",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-timing",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-utils",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-viewtransitionnativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "React-webperformancenativemodule",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ReactAppDependencyProvider",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ReactCodegen",
+      "version": "0.88.1",
+      "license": "Unlicense",
+      "list": "native"
+    },
+    {
+      "name": "ReactCommon",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "ReactNativeDependencies",
+      "version": "0.88.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "RecaptchaInterop",
+      "version": "101.0.0",
+      "license": "Apache-2.0",
+      "list": "native"
+    },
+    {
+      "name": "SocketRocket",
+      "version": "0.7.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "VisionCamera",
+      "version": "5.2.4",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "VisionCameraWorklets",
+      "version": "5.2.4",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "Yoga",
+      "version": "0.0.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "boost",
+      "version": "1.84.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "fast_float",
+      "version": "8.0.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "fmt",
+      "version": "12.1.0",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "glog",
+      "version": "0.3.5",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "hermes-engine",
+      "version": "260318099.0.5",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "react-native-netinfo",
+      "version": "12.0.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "react-native-safe-area-context",
+      "version": "5.10.1",
+      "license": "MIT",
+      "list": "native"
+    },
+    {
+      "name": "react-native-skia",
+      "version": "2.14.0",
+      "license": "MIT",
+      "list": "native"
+    }
+  ]
+}

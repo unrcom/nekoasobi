@@ -19,7 +19,7 @@ import { UnreadableScreen } from './UnreadableScreen';
 
 export const ROUTE_NAMES = {
   welcome: ['welcome'],
-  home: ['index', 'guide', 'play', 'result', 'records', 'settings', 'logout', 'prey/index', 'prey/[kind]'],
+  home: ['index', 'guide', 'play', 'result', 'records', 'settings', 'logout', 'license', 'prey/index', 'prey/[kind]'],
   probe: ['camera-probe', 'temp-check'],
 } as const;
 
@@ -41,6 +41,8 @@ export function RootNavigator() {
         <Stack.Screen name="settings" />
         {/* S9b ログアウトの確認（U5。BR4.2）：S0 を終えた人だけの組の中。走っている間のスワイプの止めは、画面が `gestureEnabled` を切る */}
         <Stack.Screen name="logout" />
+        {/* ライセンスの画面（1.0.0 の U1。FR3.1）：S9 の「このアプリについて」から開く。S0 を終えた人だけの組の中 */}
+        <Stack.Screen name="license" />
         <Stack.Screen name="prey/index" />
         {/* S8：つまみを右へ引いて右の縁まで動かしても、前の画面へ戻らない（AC2.4.1・戻り 3）。戻るのは、画面の中の戻るボタン（AC2.4.2） */}
         <Stack.Screen name="prey/[kind]" options={{ gestureEnabled: false }} />

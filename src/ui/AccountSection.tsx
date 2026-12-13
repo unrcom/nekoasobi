@@ -4,9 +4,9 @@
  *   S9  pending                  ボタンをすべて押せなくし、M11
  *   S9  anonymous                「記録を守る」（見出し・説明・サインインのボタン）と「記録とアカウントを消す」だけ。結果の文があれば、まとまりの下に。
  *                                サインインのボタンは `onRestore`（まとめる道。`restore_merge`）だけに結ぶ（0.3.1。OQ9。つなぐ道は S9 からは通らない）
- *   S9  linked                   「○○ のアカウントにつないでいます」とアドレス・「アカウントを切り替える」（見出しの下に Apple・Google のボタン）・「ログアウト」・
- *                                「記録とアカウントを消す」の順（U5。BR4.1。切り替えとログアウトは、linked のときだけ描く・読み上げにも入れない）
- *   S9  サインインしている間      ボタンをすべて押せなくし、M3（待つ間の文）。切り替えの間は「サインインしています」（U5。BR4.5）
+ *   S9  linked                   「○○ のアカウントにつないでいます」とアドレス・「ログアウト」・「記録とアカウントを消す」の順
+ *                                （U5。BR4.1。ログアウトは、linked のときだけ描く・読み上げにも入れない。アカウントの切り替えは、1.0.0 の U1 でなくした）
+ *   S9  サインインしている間      ボタンをすべて押せなくし、M3（待つ間の文）
  *   S0                           「前に使っていたアカウントで入る」だけ（Apple は iOS だけ）。はじめる・説明・わけの 1 行は WelcomeScreen
  * Android の S0 は Google だけと M30（Apple のボタンも Apple の文もない）。S9 に M30 は出さない（0.3.1。v1.0 は iOS だけ）。
  * Apple と Google のボタンは、同じ大きさ（同じ部品・同じ種類）。Apple の公式のボタンは、S0・S9 とも `SIGN_IN`（文はシステムが出す）。
@@ -38,8 +38,6 @@ export const ACCOUNT_TEXT = {
   linkedGoogle: 'Google のアカウントにつないでいます',
   appleRelay: '（Apple の転送用のアドレスです）',
   deleteButton: '記録とアカウントを消す',
-  /** 切り替えの待つ間の文（U5。BR4.5。案。M3「…記録をまとめています」は、まとめないので合わない） */
-  switching: 'サインインしています',
   // Apple のボタンの文は、ここに書かない（公式のボタンがシステムの言葉で出す。本人の決め：メッセージ 2e58c9c1）
   /** Google のボタン（S9 の「記録を守る」・S0。押す前に、記録の有無を約束しない文） */
   signIn: { google: 'Google でサインイン' },
@@ -52,9 +50,9 @@ export function isAppleRelayAddress(email: string | undefined): boolean {
 
 /**
  * 今の操作：none＝なし／linking＝つないでいる（M4）／restoring＝サインインして、まとめている・入っている（M3）／deleting＝消している（S9a が出ている。ボタンを押せなくする）／
- * loggingOut＝ログアウトしている（M70。S9b が出ている。U5）／switching＝切り替えている（サインインしています。U5）
+ * loggingOut＝ログアウトしている（M70。S9b が出ている。U5）
  */
-export type AccountActivity = 'none' | 'linking' | 'restoring' | 'deleting' | 'loggingOut' | 'switching';
+export type AccountActivity = 'none' | 'linking' | 'restoring' | 'deleting' | 'loggingOut';
 
 export type AccountSectionProps = {
   place: 'welcome' | 'settings';
@@ -69,8 +67,6 @@ export type AccountSectionProps = {
   result?: { text: string; tone: 'error' | 'info' };
   /** サインインのボタンを押したとき。S9 の「記録を守る」も、S0 のサインインも、これを呼ぶ（S9 は `restore_merge`・S0 は `restore_welcome` に結ぶのは呼び手） */
   onRestore: (provider: Provider) => void;
-  /** U5：「アカウントを切り替える」の見出しの下の Apple・Google のボタンを押したとき（linked の S9 だけ） */
-  onSwitch?: (provider: Provider) => void;
   /** U5：「ログアウト」を押したとき（S9b を開く。操作は、まだ始めない。linked の S9 だけ） */
   onLogout?: () => void;
   onDelete: () => void;
@@ -95,21 +91,18 @@ export function AccountSection(props: AccountSectionProps) {
       ? ACCOUNT_TEXT.M4
       : activity === 'restoring'
         ? ACCOUNT_TEXT.M3
-        : activity === 'switching'
-          ? ACCOUNT_TEXT.switching
-          : activity === 'loggingOut'
-            ? LOGOUT_TEXT.M70
-            : undefined;
+        : activity === 'loggingOut'
+          ? LOGOUT_TEXT.M70
+          : undefined;
 
   /**
    * サインインのボタン 1 つ。S0 は `restore`、S9 の「記録を守る」は `protect`（見分けの名前だけ違う。押したら、どちらも `onRestore`）。
-   * S9 の linked の「アカウントを切り替える」は `switch`（押したら `onSwitch`。U5。「記録を守る」と同じ並び・同じ大きさ）。
    * Apple は公式のボタン（どちらも SIGN_IN。文は書かない。0.3.1：S9 は CONTINUE をやめた。ボタンの文を「Google でサインイン」にそろえたため）、
    * Google はふつうのボタン。2 つは、同じ高さ・同じ幅・同じ角の丸み（`PROVIDER_BUTTON_*`。UT-21）。
    */
-  const providerButton = (p: Provider, kind: 'protect' | 'restore' | 'switch') => {
+  const providerButton = (p: Provider, kind: 'protect' | 'restore') => {
     const id = `${testID}-${kind}-${p}`;
-    const onPress = () => (kind === 'switch' ? props.onSwitch?.(p) : props.onRestore(p));
+    const onPress = () => props.onRestore(p);
     if (p === 'apple') {
       return (
         <View key={p} style={styles.provider}>
@@ -160,13 +153,7 @@ export function AccountSection(props: AccountSectionProps) {
         </Text>
         {props.linkedEmail ? <Text style={styles.email}>{props.linkedEmail}</Text> : null}
         {relay ? <Text style={styles.note}>{ACCOUNT_TEXT.appleRelay}</Text> : null}
-        {/* U5（BR4.1）：切り替え（見出しの下に Apple・Google。Android は Google だけ）→ ログアウト → 消す、の順。確認の画面は、ログアウトだけ */}
-        <View style={styles.block} testID={`${testID}-switch-block`}>
-          <Text style={styles.body} testID={`${testID}-switch`}>
-            {LOGOUT_TEXT.switchButton}
-          </Text>
-          {providers.map((p) => providerButton(p, 'switch'))}
-        </View>
+        {/* U5（BR4.1）：ログアウト → 消す、の順。確認の画面は、ログアウトだけ */}
         {waiting ? <StatusText text={waiting} testID={`${testID}-status`} /> : null}
         {result ? <ResultText result={result} testID={`${testID}-result`} /> : null}
         <Button

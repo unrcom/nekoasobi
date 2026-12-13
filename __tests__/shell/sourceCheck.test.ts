@@ -211,6 +211,34 @@ describe('U5（0.4.0）: 文を画面に直接書かない（BR4.3）・ログ�
   });
 });
 
+describe('1.0.0（U1）: ライセンスの画面（LicenseScreen.tsx）と道のファイル（app/license.tsx）のファイル（BR2.4・NFR3.1・NFR9.1）', () => {
+  const ROOT = join(__dirname, '..', '..');
+
+  it('画面と道のファイルに、日本語の文字列・JSX の文がない（文は、`licenseTexts.ts` から読む）', () => {
+    const { literalsOf } = require('../helpers/screenTextScan') as typeof import('../helpers/screenTextScan');
+    for (const file of ['src/screens/LicenseScreen.tsx', 'app/license.tsx']) {
+      const source = readFileSync(join(ROOT, file), 'utf8');
+      expect({ file, size: source.length > 100 }).toEqual({ file, size: true }); // 読めている
+      const japanese = literalsOf(source, file).filter((l) => /[぀-ヿ一-鿿]/.test(l.text));
+      expect({ file, japanese }).toEqual({ file, japanese: [] });
+    }
+  });
+
+  it('画面は、通信（fetch・Linking・WebView・ブラウザ）・保存・U6（src/account）を使わない。一覧は、アプリに置いた 2 つの JSON だけを読む', () => {
+    const source = readFileSync(join(ROOT, 'src/screens/LicenseScreen.tsx'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    expect(/\bfetch\s*\(|XMLHttpRequest|Linking|WebBrowser|openURL|async-storage|secure-store|\.\.\/account\//i.test(source)).toBe(false);
+    const imports = [...source.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
+    expect(imports.filter((spec) => spec.includes('data/'))).toEqual(['../data/licenses.native.json', '../data/licenses.npm.json']);
+  });
+
+  it('道の名前：RootNavigator の `home` の組に license がある（welcome にはない）。道のファイルがある', () => {
+    const { ROUTE_NAMES } = require('../../src/screens/RootNavigator') as typeof import('../../src/screens/RootNavigator');
+    expect(ROUTE_NAMES.home).toContain('license');
+    expect(ROUTE_NAMES.welcome).not.toContain('license'); // S0 を終えた人だけの道
+    expect(existsSync(join(ROOT, 'app', 'license.tsx'))).toBe(true);
+  });
+});
+
 describe('UT-17: ・UT-24: 古い道を探す命令（Step 24。G10。引き継ぎ 9）', () => {
   const ROOT = join(__dirname, '..', '..');
   const walk = (dir: string): string[] =>
@@ -239,14 +267,14 @@ describe('UT-17: ・UT-24: 古い道を探す命令（Step 24。G10。引き継�
     expect(hits).toEqual([]);
   });
 
-  it('消したファイルが、本当にない（login・register・AuthForm・PlaySettings・AppProvider・今の data の 5 つ）。残すのは supabase.ts と debugFlagsStore.ts', () => {
+  it('消したファイルが、本当にない（login・register・AuthForm・PlaySettings・AppProvider・今の data の 5 つ）。残すのは supabase.ts と debugFlagsStore.ts と、1.0.0（U1）で足した 2 つのライセンスの一覧（JSON）', () => {
     const gone = [
       'app/login.tsx', 'app/register.tsx', 'src/ui/AuthForm.tsx', 'src/ui/PlaySettings.tsx', 'src/state/AppProvider.tsx',
       ...OLD_NAMES.map((name) => `src/data/${name}.ts`), 'src/data/settingsStore.ts', 'src/data/network.ts',
     ];
     const present = gone.filter((p) => existsSync(join(ROOT, p)));
     expect(present).toEqual([]);
-    expect(readdirSync(join(ROOT, 'src', 'data')).sort()).toEqual(['debugFlagsStore.ts', 'supabase.ts']);
+    expect(readdirSync(join(ROOT, 'src', 'data')).sort()).toEqual(['debugFlagsStore.ts', 'licenses.native.json', 'licenses.npm.json', 'supabase.ts']);
   });
 });
 

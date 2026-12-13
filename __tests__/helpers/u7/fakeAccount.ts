@@ -23,8 +23,6 @@ export type FakeAccount = {
   counts: Record<string, number>;
   /** 最後の `deleteAccount` が、Apple にサインインし直す印つきで呼ばれたか */
   readonly lastDeleteReauth: boolean;
-  /** 最後の `switchAccount` に渡された、サインインの相手（U5） */
-  readonly lastSwitchProvider: Provider | undefined;
   /** 状態を変えて、聞き手に知らせる */
   setView(next: Partial<AccountView>): void;
   /** 聞き手に、同じ状態をもう一度知らせる（中身が同じ知らせ） */
@@ -61,7 +59,6 @@ export function createFakeAccount(initial: Partial<AccountView> = {}): FakeAccou
   let providers: Provider[] = ['google'];
   let rereadHold: Promise<void> | undefined;
   let lastDeleteReauth = false;
-  let lastSwitchProvider: Provider | undefined;
   const throwing = new Set<string>();
 
   const note = (name: string) => {
@@ -78,9 +75,7 @@ export function createFakeAccount(initial: Partial<AccountView> = {}): FakeAccou
           ? 'restoreIntoLinked'
           : kind === 'delete'
             ? 'deleteAccount'
-            : kind === 'switch'
-              ? 'switchAccount'
-              : kind,
+            : kind,
     );
     const held = holds.get(kind);
     holds.delete(kind);
@@ -121,10 +116,6 @@ export function createFakeAccount(initial: Partial<AccountView> = {}): FakeAccou
       return operation('delete');
     },
     logout: () => operation('logout'),
-    switchAccount: (provider) => {
-      lastSwitchProvider = provider;
-      return operation('switch');
-    },
     onDeviceDeleted(listener) {
       note('onDeviceDeleted');
       deviceListeners.add(listener);
@@ -155,9 +146,6 @@ export function createFakeAccount(initial: Partial<AccountView> = {}): FakeAccou
     counts,
     get lastDeleteReauth() {
       return lastDeleteReauth;
-    },
-    get lastSwitchProvider() {
-      return lastSwitchProvider;
     },
     setView(next) {
       view = { ...view, ...next };

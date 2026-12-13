@@ -103,15 +103,15 @@ describe('U6 types contract', () => {
     expect(new Set(members).size).toBe(15);
   });
 
-  it('U5-型: logout・switchAccount が AccountService の口にある。わけに logged_out・操作の種類に logout・switch・知らせに same_account がある。知らない値は代入できない', () => {
-    const members: Array<keyof AccountService> = ['logout', 'switchAccount'];
-    expect(members).toHaveLength(2);
+  it('U5-型: logout が AccountService の口にある。わけに logged_out・操作の種類に logout がある（切り替えの種類・知らせは、1.0.0 でなくした）。知らない値は代入できない', () => {
+    const members: Array<keyof AccountService> = ['logout'];
+    expect(members).toHaveLength(1);
     const reasons: GoneReason[] = ['other_device', 'inactive', 'merged', 'session_lost', 'logged_out'];
     expect(new Set(reasons).size).toBe(5);
-    const kinds: AccountOperationKind[] = ['start', 'link', 'restore_welcome', 'restore_merge', 'delete', 'logout', 'switch'];
-    expect(new Set(kinds).size).toBe(7);
-    const notices: AccountNotice[] = ['none', 'linked_no_records', 'restored', 'unfinished_delete', 'same_account'];
-    expect(new Set(notices).size).toBe(5);
+    const kinds: AccountOperationKind[] = ['start', 'link', 'restore_welcome', 'restore_merge', 'delete', 'logout'];
+    expect(new Set(kinds).size).toBe(6);
+    const notices: AccountNotice[] = ['none', 'linked_no_records', 'restored', 'unfinished_delete'];
+    expect(new Set(notices).size).toBe(4);
     // @ts-expect-error 知らない値は代入できない
     const badReason: GoneReason = 'signed_out';
     expect(badReason).toBe('signed_out');

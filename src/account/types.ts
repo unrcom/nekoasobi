@@ -78,17 +78,16 @@ export type AccountErrorKind =
 
 export type AccountError = { kind: AccountErrorKind };
 
-/** `logout`・`switch`（U5・0.4.0）：つないだ人の、ログアウトとアカウントの切り替え（BR1.1・BR2.1） */
-export type AccountOperationKind = 'start' | 'link' | 'restore_welcome' | 'restore_merge' | 'delete' | 'logout' | 'switch';
+/** `logout`（U5・0.4.0）：つないだ人のログアウト（BR1.1）。アカウントの切り替えは、1.0.0（U1）でなくした */
+export type AccountOperationKind = 'start' | 'link' | 'restore_welcome' | 'restore_merge' | 'delete' | 'logout';
 
 /**
  * 操作の結果の知らせ。
  * - linked_no_records：まとめる先がなく、つないだ（M6）
  * - restored：サインインして、記録をまとめた（M29）
  * - unfinished_delete：置いていた記録のアカウントに入り直したら、消すのが済んでいなかった（SD8 の (b)。文は U7）
- * - same_account：切り替えで入った先が、いまのアカウントと同じだった（U5。BR2.5。何も替えない）
  */
-export type AccountNotice = 'none' | 'linked_no_records' | 'restored' | 'unfinished_delete' | 'same_account';
+export type AccountNotice = 'none' | 'linked_no_records' | 'restored' | 'unfinished_delete';
 
 export type AccountOperation = {
   kind: AccountOperationKind;

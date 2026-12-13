@@ -7,6 +7,8 @@
 # - `device` に `--probe` を付けたときだけ、向きの診断が入る（`EXPO_PUBLIC_ORIENTATION_PROBE=1`）。ホームの隅の版の文字に「診断」と付く。
 # - `archive` と、`--probe` なしの `device` は、作る前に `scripts/check-no-probe.mjs` を必ず通す。診断が立っていたら、ここで止まる。
 # - 滑らかさの測りの条件（`src/prey/measureCondition.ts` の `MEASURE_CONDITION`）を入れた測りのビルドは、`device --probe` で作る。上の 2 つ（配る物）は、`scripts/check-no-measure.mjs` も通し、条件が入っていたら止まる。
+# - 配る物（上の 2 つ）は、確かめ画面の危ない部品（書き込み・削除・プロジェクト名。`src/dev/` に分けた）も、2 段で検査する（`scripts/check-no-temp-danger.mjs`）：
+#   ①ビルドの前にソースを、②ビルドのあとに成果物（main.jsbundle）を見る。②が破れたら、`device` は端末に入れずに失敗し、`archive` は作った .xcarchive を消して失敗する。`device --probe` は通さない。
 # - どの形でも、作る前に `scripts/check-app-names.mjs` を通す。`app.json` の name・slug・scheme が `nekoasobi` でない、または bundle id が `dev.nekoui.app` でなければ、ここで止まる。
 # - `device` は、環境変数 DEVICE_ID（devicectl の ID）と DEVICE_UDID が要る（秘密ではない）。
 # - 接続先は `.env.prod.local`（本物）から読む。値は画面に出さない。
@@ -62,6 +64,9 @@ else
   node scripts/check-no-probe.mjs "$here"
   # 滑らかさの測りの条件（src/prey/measureCondition.ts）が入っていたら、ここで止まる（測りのビルドは `device --probe` で作る）
   node scripts/check-no-measure.mjs "$here"
+  # 確かめ画面の危ない部品（書き込み・削除・u6check・プロジェクト名。src/dev/ に分けた）が、配るビルドに残る側のソースにないか（①。1.0.0 の U1。ビルドの前）。
+  # DRY_RUN=1 のときは、命令を出すだけ（中身は読まない）。見るファイルがなければ、通さずに止まる
+  run node scripts/check-no-temp-danger.mjs "$here"
 fi
 
 if [ "$mode" = "device" ] && { [ -z "${DEVICE_ID:-}" ] || [ -z "${DEVICE_UDID:-}" ]; }; then
@@ -75,10 +80,24 @@ run rm -rf "${TMPDIR:-/tmp}"/metro-* "${TMPDIR:-/tmp}"/haste-map-*
 if [ "$mode" = "device" ]; then
   run xcodebuild -workspace ios/nekoasobi.xcworkspace -scheme nekoasobi -configuration Release \
     -destination "platform=iOS,id=${DEVICE_UDID}" -derivedDataPath ios/build -allowProvisioningUpdates
+  if [ "$probe" != "1" ]; then
+    # ②成果物の検査（1.0.0 の U1）：この実行の xcodebuild が成功した直後（`set -e` により、失敗したら、ここへは来ない）に、できたバンドルに、危ない部品の目印がないかを見る。
+    # 破れたら、端末に入れずに失敗する。`set -e` で先に抜けないよう、`if !` の形にする。DRY_RUN=1 のときは、命令を出すだけ（終わりの番号は 0）。`--probe` は、通さない（この物は配らない）
+    if ! run node scripts/check-no-temp-danger.mjs --artifact ios/build/Build/Products/Release-iphoneos/nekoasobi.app/main.jsbundle; then
+      echo "成果物に、確かめ画面の危ない部品が残っている。端末には入れない。" >&2
+      exit 1
+    fi
+  fi
   run xcrun devicectl device install app --device "${DEVICE_ID}" ios/build/Build/Products/Release-iphoneos/nekoasobi.app
 else
   run xcodebuild archive -workspace ios/nekoasobi.xcworkspace -scheme nekoasobi -configuration Release \
     -destination 'generic/platform=iOS' -archivePath ios/build/nekoasobi.xcarchive -allowProvisioningUpdates
+  # ②成果物の検査（1.0.0 の U1）：archive のすぐあと。破れたら、この実行が作った .xcarchive（ios/build/nekoasobi.xcarchive）だけを消して失敗する（ほかの archive には触らない）
+  if ! run node scripts/check-no-temp-danger.mjs --artifact ios/build/nekoasobi.xcarchive/Products/Applications/nekoasobi.app/main.jsbundle; then
+    run rm -rf ios/build/nekoasobi.xcarchive
+    echo "成果物に、確かめ画面の危ない部品が残っている。作った .xcarchive を消した。配れない。" >&2
+    exit 1
+  fi
 fi
 
 if [ "$probe" = "1" ]; then

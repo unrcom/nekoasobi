@@ -243,7 +243,7 @@ describe('U5 知らせの持ち主（承認の場の点 2・NFR6.3）', () => {
     const sending = h.sync.retry();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(h.table.inserts).toHaveLength(1);
-    h.sync.currentOwner({ userId: USER_B, accepting: true }); // 切り替えた（今の持ち主が B になった）
+    h.sync.currentOwner({ userId: USER_B, accepting: true }); // 入り直した（今の持ち主が B になった）
     release(accountGone);
     await sending;
     expect(gone).toEqual([USER_A]);

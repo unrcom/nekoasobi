@@ -27,7 +27,8 @@ describe('U5（0.4.0）: ログアウトの文・S0 の 1 行（M64。BR4.4）',
     );
     expect([LOGOUT_TEXT.confirm, LOGOUT_TEXT.cancel]).toEqual(['ログアウト', 'やめる']);
     expect(LOGOUT_TEXT.M70).toBe('ログアウトしています');
-    expect([LOGOUT_TEXT.switchButton, LOGOUT_TEXT.logoutButton]).toEqual(['アカウントを切り替える', 'ログアウト']);
+    expect(LOGOUT_TEXT.logoutButton).toBe('ログアウト');
+    expect(Object.keys(LOGOUT_TEXT).sort()).toEqual(['body', 'cancel', 'confirm', 'logoutButton', 'M70', 'title'].sort());
     for (const text of Object.values(LOGOUT_TEXT)) expect(text).not.toMatch(/@|https?:|user-/);
   });
 });

@@ -650,10 +650,9 @@ describe('田中さん：設定（S9）は「記録を守る」のサインイ�
     expect(screen.queryByText(ACCOUNT_TEXT.protectHeading)).toBeNull();
     expect(screen.queryByTestId('settings-account-protect-google')).toBeNull();
     expect(screen.queryByTestId('settings-account-protect-apple')).toBeNull();
-    // 0.4.0（U5）：つないだ人には、「アカウントを切り替える」の見出しの下に Apple・Google のボタンがある（公式の Apple のボタンは、そこにだけ）。「記録を守る」のボタンではない
-    expect(screen.getByTestId('settings-account-switch-google')).toBeTruthy();
-    expect(screen.getAllByTestId('apple-native-0')).toHaveLength(1);
-    expect(screen.getByTestId('settings-account-switch-apple')).toBeTruthy();
+    // 1.0.0（U1）：つないだ人には、サインインのボタン（Apple・Google）が 1 つもない（アカウントの切り替えをなくした。ログアウトと消すだけ）
+    expect(screen.queryByTestId('apple-native-0')).toBeNull();
+    expect(screen.getByTestId('settings-account-logout')).toBeTruthy();
     expect(JSON.stringify(screen.toJSON())).not.toMatch(OLD_PHRASE);
   });
 });

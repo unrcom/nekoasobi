@@ -101,7 +101,7 @@ export function createAccountSystem(deps: AccountSystemDeps): AccountSystem {
     providers: createProviders({ platform: deps.platform, crypto: deps.crypto, apple: deps.apple, google: deps.google }),
     records,
     clock,
-    timer, // U5：ログアウト・切り替えの前の送りを待つ上限（10 秒）を作る
+    timer, // U5：ログアウトの前の送りを待つ上限（10 秒）を作る
     ids: deps.ids,
     log,
     platform: deps.platform,

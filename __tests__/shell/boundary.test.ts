@@ -138,13 +138,11 @@ describe('UT-08: readOperation（SD3 の行 4〜6）', () => {
     expect(readOperation('x').warnings).toHaveLength(1);
   });
 
-  it('U5: 操作の種類 logout・switch と、知らせ same_account は、そのまま読む（警告なし）', () => {
+  it('U5: 操作の種類 logout は、そのまま読む（警告なし）。知らない種類の操作は unknown になり、警告が 1 つ', () => {
     expect(readOperation({ kind: 'logout', status: 'succeeded' })).toEqual({ value: { kind: 'logout', status: 'succeeded', notice: 'none' }, warnings: [] });
-    expect(readOperation({ kind: 'switch', status: 'succeeded', notice: 'same_account' })).toEqual({
-      value: { kind: 'switch', status: 'succeeded', notice: 'same_account' },
-      warnings: [],
-    });
-    expect(readOperation({ kind: 'switch', status: 'failed', error: { kind: 'not_linked' } }).value).toMatchObject({ kind: 'switch', errorKind: 'not_linked' });
+    const gone = readOperation({ kind: 'retired_operation', status: 'succeeded' });
+    expect(gone.value.kind).toBe('unknown');
+    expect(gone.warnings).toHaveLength(1);
   });
 
   it('notice が知らない値 → none。警告が 1 つ', () => {

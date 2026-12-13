@@ -72,7 +72,7 @@ const DEFAULT_PAGE_SIZE = 1000;
 /**
  * 送る 1 行を、列を 1 つずつ書いて作る（許可の一覧の外の項目は入らない。`cameraUsed` → `camera_used`）。
  * `user_id` には、記録の持ち主（`ownerUserId`）を入れる（U5・BR3.11・NFR6.16）：送る時のログインの持ち主と食い違えば、サーバーが断る
- * （切り替えの間に、元のアカウントの送りが重なっても、新しいアカウントの記録として登録されない）。持ち主のない記録には入れない（送らない道を通る）
+ * （ログアウトのあと入り直す間に、元のアカウントの送りが重なっても、新しいアカウントの記録として登録されない）。持ち主のない記録には入れない（送らない道を通る）
  */
 export function toRecordRow(record: PendingRecord): RecordRow {
   const row: RecordRow = {

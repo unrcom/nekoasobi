@@ -22,7 +22,8 @@ function setUpTree(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'measure-guard-'));
   fs.mkdirSync(path.join(dir, 'scripts'));
   // check-app-names.mjs（U8。名前の検査）も、ios-build.sh が呼ぶので写す。見る app.json は、名前の決まりに合う小さな見本（本物の app.json は読まない）
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs']) {
+  // check-no-temp-danger.mjs（1.0.0 の U1）も、ios-build.sh が呼ぶので写す
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(dir, 'scripts', name));
   }
   fs.writeFileSync(
@@ -168,5 +169,6 @@ describe('V4-NFR1.6: ios-build.sh：配る物を作る手順が、この検査�
     const elseBranch = /\nelse\n([\s\S]*?)\nfi\n/.exec(text.slice(text.indexOf('if [ "$probe" = "1" ]; then')))?.[1] ?? '';
     expect(elseBranch).toContain('node scripts/check-no-probe.mjs');
     expect(elseBranch).toContain('node scripts/check-no-measure.mjs');
+    expect(elseBranch).toContain('node scripts/check-no-temp-danger.mjs'); // 1.0.0（U1）：①ソースの検査も、同じ else（配る物の側）の中
   });
 });

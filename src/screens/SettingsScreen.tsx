@@ -8,12 +8,12 @@
  * 操作が走っている間は、結果が返るまで「< ホーム」・Android の戻る・スワイプを止める（FR9.7）。結果の文は、この画面を開いたあとの操作のものだけ。
  * 「記録とアカウントを消す」は、S9a のダイアログを開く（操作はまだ始めない）。「消す」を押して、初めて U6 の `deleteAccount` を呼ぶ。
  * 消せたら、U6 が not_started にして、Navigation が S0 へ移す（この画面は外れる。戻る先は残らない）。U6 を直接呼ばない：すべて AccountContext の関数を通る。
- * U5（0.4.0）：つないだ人（linked）には、「アカウントを切り替える」（見出しの下の Apple・Google。確認なしで `switchAccount`）と「ログアウト」（S9b を開くだけ。操作は、まだ始めない。BR1.5）を足した。
- * 切り替えの間は、ほかのボタンと同じ latch で押せなくし、「< ホーム」・戻る・スワイプを止める（BR4.5）。結果の文（M65〜M68）は、操作の結果の表から出すだけ。ログアウトの結果は、S9b（`LogoutConfirmScreen`）で扱う。
+ * U5（0.4.0）：つないだ人（linked）には、「ログアウト」（S9b を開くだけ。操作は、まだ始めない。BR1.5）を足した。ログアウトの結果は、S9b（`LogoutConfirmScreen`）で扱う。
+ * アカウントの切り替えは、1.0.0（U1）でなくした（ログアウトしてから、入り直す）。
  */
 import { useNavigation, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 import type { Provider } from '../account/types';
 import { ABSENT_END_OPTIONS, BORED_OPTIONS, BACKGROUND_OPTIONS, apply, check } from '../settings';
@@ -38,15 +38,18 @@ import { CONFIRM_BUTTONS, ConfirmDialog } from '../ui/ConfirmDialog';
 import { useBlockBack, useFocusOn, usePressOnce, useScreenPresence } from '../ui/hooks';
 import { InAppPageLink } from '../ui/InAppPageLink';
 import { Stepper } from '../ui/Stepper';
-import { colors, fontSize, spacing } from '../ui/theme';
+import { colors, fontSize, MIN_TOUCH, spacing } from '../ui/theme';
 
 /** M22 を出す項目の名前（`updateSettings` に渡す `field`。画面ごとに、この名前の下に出す） */
 const FIELD = { playCap: 'playCap', camera: 'camera', absentEnd: 'absentEnd', bored: 'bored', sound: 'sound', background: 'background' } as const;
 
-type Action = { kind: 'restore'; provider: Provider } | { kind: 'switch'; provider: Provider } | { kind: 'delete'; appleReauth: boolean };
+type Action = { kind: 'restore'; provider: Provider } | { kind: 'delete'; appleReauth: boolean };
 
 /** S9b ログアウトの確認の画面の道（`app/logout.tsx`。U5。BR4.2） */
 export const LOGOUT_ROUTE = '/logout';
+
+/** ライセンスの画面の道（`app/license.tsx`。1.0.0 の U1。FR3.1） */
+export const LICENSE_ROUTE = '/license';
 
 export type SettingsScreenProps = {
   /** 「< ホーム」・見出しなどへフォーカスを移すとき、端末の取っ手を取る関数（初めは `findNodeHandle`。端末の部品のないテストが差しかえる） */
@@ -80,27 +83,27 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
         ? 'restoring'
         : op.kind === 'delete'
           ? 'deleting'
-          : op.kind === 'switch'
-            ? 'switching'
-            : op.kind === 'logout'
-              ? 'loggingOut'
-              : 'none'
+          : op.kind === 'logout'
+            ? 'loggingOut'
+            : 'none'
     : 'none';
 
-  // ボタン（「記録を守る」のサインイン・切り替えのサインイン・消す）は 1 つの latch を分け合う（どれかを押した同期で、まとめて押せなくなる）
+  // ボタン（「記録を守る」のサインイン・消す）は 1 つの latch を分け合う（どれかを押した同期で、まとめて押せなくなる）
   const { press, pressing } = usePressOnce((action: Action) => {
     if (action.kind === 'restore') return account.restoreIntoLinked(action.provider);
-    if (action.kind === 'switch') return account.switchAccount(action.provider);
     return account.deleteAccount(action.appleReauth);
   });
   const busy = running || pressing;
 
-  // 「ログアウト」は S9b を開くだけ（BR1.5）。二度押しで S9b が 2 つ重ならないよう、S9 に戻る（focus）まで 1 回だけ開く
+  // 「ログアウト」は S9b を開くだけ（BR1.5）。二度押しで S9b が 2 つ重ならないよう、S9 に戻る（focus）まで 1 回だけ開く。
+  // 「ライセンス」の行（1.0.0 の U1。BR2.1）も、同じ形（戻ってくる focus まで 1 回だけ開く）
   const logoutOpening = useRef(false);
+  const licenseOpening = useRef(false);
   useEffect(
     () =>
       navigation.addListener?.('focus', () => {
         logoutOpening.current = false;
+        licenseOpening.current = false;
       }),
     [navigation],
   );
@@ -108,6 +111,11 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
     if (logoutOpening.current) return;
     logoutOpening.current = true;
     router.push(LOGOUT_ROUTE);
+  };
+  const openLicense = () => {
+    if (licenseOpening.current) return;
+    licenseOpening.current = true;
+    router.push(LICENSE_ROUTE);
   };
 
   // 待つ間は、「< ホーム」・Android の戻る・スワイプを止める（FR9.7・FR11.4）
@@ -129,7 +137,7 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
 
   /* ---------- アカウントの結果の文 ---------- */
   const accountResult =
-    result && (result.kind === 'link' || result.kind === 'restore_merge' || result.kind === 'switch') && result.message && result.tone !== 'none'
+    result && (result.kind === 'link' || result.kind === 'restore_merge') && result.message && result.tone !== 'none'
       ? { text: MESSAGES[result.message], tone: result.tone }
       : undefined;
 
@@ -253,7 +261,6 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
           linkedFocusRef={linkedRef}
           deleteButtonRef={deleteRef}
           onRestore={(provider) => press({ kind: 'restore', provider })}
-          onSwitch={(provider) => press({ kind: 'switch', provider })}
           onLogout={openLogout}
           onDelete={() => setDialogOpen(true)}
           testID="settings-account"
@@ -261,6 +268,20 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
 
         <SubHeading>{SETTINGS_TEXT.aboutHeading}</SubHeading>
         <InAppPageLink label={SETTINGS_TEXT.privacy} page="privacy" ports={ports.page} log={ports.log} testID="settings-privacy" />
+        {/* 1.0.0 の U1（FR3.1・BR2.4）：「プライバシー」の次。アプリの中のライセンスの画面を開く。読み上げの補足（hint）は、押せるときも出す（`InAppPageLink` は、押せない間だけ） */}
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={SETTINGS_TEXT.license}
+          accessibilityHint={SETTINGS_TEXT.licenseHint}
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          onPress={openLicense}
+          hitSlop={8}
+          testID="settings-license"
+          style={styles.link}
+        >
+          <Text style={[styles.linkText, busy && styles.linkTextDisabled]}>{`${SETTINGS_TEXT.license} >`}</Text>
+        </Pressable>
         <InAppPageLink label={SETTINGS_TEXT.support} page="support" ports={ports.page} log={ports.log} testID="settings-support" />
         <Text style={styles.version} testID="settings-version">
           {versionText(ports.versionLabel)}
@@ -270,7 +291,7 @@ export function SettingsScreen({ focusHandleOf }: SettingsScreenProps) {
       <ConfirmDialog
         visible={dialogOpen}
         title={DELETE_DIALOG_TEXT.title}
-        message={deleteDialogParagraphs(account.pendingStatus.count, phase === 'linked')}
+        message={deleteDialogParagraphs(account.pendingStatus.count, phase)}
         reason={shownReason}
         cancelLabel={pair.cancel}
         confirmLabel={pair.confirm}
@@ -289,4 +310,8 @@ const styles = StyleSheet.create({
   scroll: { paddingBottom: spacing.lg },
   note: { fontSize: fontSize.caption, color: colors.textMuted, marginBottom: spacing.sm },
   version: { fontSize: fontSize.body, color: colors.textMuted, marginTop: spacing.sm },
+  /** 「ライセンス」の行：文字だけのリンクも、押せる範囲は 44 pt（`InAppPageLink` と同じ見た目） */
+  link: { minHeight: MIN_TOUCH, justifyContent: 'center' },
+  linkText: { fontSize: fontSize.body, color: colors.primary, textDecorationLine: 'underline' },
+  linkTextDisabled: { color: colors.disabledText },
 });

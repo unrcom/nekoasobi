@@ -62,7 +62,7 @@ export type AccountLogEvent =
   | 'invalid_transition'
   /** U5（NFR8.9）：記録を捨てた（数だけ。`reason`・`count`＝捨てた件数・`kept`＝ほかのアカウントの記録を残した件数） */
   | 'records_discarded'
-  /** U5（NFR8.7）：ログアウト・切り替えの前の送りを待つ上限に着いた。失敗ではない（残して先に進む）。`kind` ＝ logout・switch */
+  /** U5（NFR8.7）：ログアウトの前の送りを待つ上限に着いた。失敗ではない（残して先に進む）。`kind` ＝ logout */
   | 'flush_limit_reached';
 
 export type AccountLogSink = (line: string) => void;

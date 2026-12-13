@@ -26,7 +26,8 @@ function setUpTree(): string {
   fs.mkdirSync(path.join(dir, 'scripts'));
   // check-no-measure.mjs（U2。測りの条件の守り）も、ios-build.sh が呼ぶので写す。測りの条件は入っていない（null）形の物を置く
   // check-app-names.mjs（U8。名前の検査）も、ios-build.sh が呼ぶので写す。見る app.json は、名前の決まりに合う小さな見本（本物の app.json は読まない）
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs']) {
+  // check-no-temp-danger.mjs（1.0.0 の U1。確かめ画面の危ない部品の検査）も、ios-build.sh が呼ぶので写す（DRY_RUN では、命令を出すだけで、中身は読まない）
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(dir, 'scripts', name));
   }
   fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify(goodAppJson()));
@@ -187,6 +188,9 @@ describe('ios-build.sh：配る物を作る手順が、検査を呼ぶ（DRY_RUN
     const text = fs.readFileSync(path.join(root, 'scripts', 'ios-build.sh'), 'utf8');
     expect(text.match(/node scripts\/check-no-probe\.mjs/g)).toHaveLength(1);
     expect(text.match(/export EXPO_PUBLIC_ORIENTATION_PROBE=1/g)).toHaveLength(1);
+    // 1.0.0（U1）：確かめ画面の危ない部品の検査は、①（ソース。配る物の側）が 1 か所、②（成果物）が `device` と `archive` で 1 か所ずつ（合わせて 3 行）
+    expect(text.match(/node scripts\/check-no-temp-danger\.mjs/g)).toHaveLength(3);
+    expect(text.match(/check-no-temp-danger\.mjs --artifact /g)).toHaveLength(2);
   });
 });
 

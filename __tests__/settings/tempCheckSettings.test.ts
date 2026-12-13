@@ -1,9 +1,9 @@
 /**
- * U4 一時の確かめ画面（`app/temp-check.tsx`）の「最長を書く」「最短を書く」の設定が、本当の最長・最短であること（BR9.2・NFR4.6）。
+ * U4 一時の確かめ画面の「最長を書く」「最短を書く」の設定（1.0.0 の U1 で、`app/temp-check.tsx` から `src/dev/tempCheckSettings.ts` へ分けた）が、本当の最長・最短であること（BR9.2・NFR4.6）。
  * 最長：順番 14 段・各 5 匹・各 120 秒・回数 99,999・印「そう」・カメラ ON。最短：順番が空・カメラ OFF・回数 0・印「まだ決めていない」。
  * 本物の端末の保存（AsyncStorage）に書いて縮むかは、実機の確かめ（Build and Test）。ここでは、偽の保存で、文字数の上限に収まって、読み戻せることを見る。
  */
-import { longestSettings, shortestSettings } from '../../app/temp-check';
+import { longestSettings, shortestSettings } from '../../src/dev/tempCheckSettings';
 import { MAX_STORED_LENGTH, PLAY_COUNT_MAX, PREY_ORDER_MAX } from '../../src/settings/constants';
 import { PREY_KINDS } from '../../src/prey/kinds';
 import { createHarness } from '../helpers/settingsHarness';
