@@ -1,0 +1,39 @@
+# 守る場所の一覧（U4。FR11.2・NFR8.1・NFR8.3）。獲物の動きと音のコードは、1.0.0 では、なるべく変えない。
+# pre-push の 7 つ目（scripts/check-guarded-paths.mjs）が、送るコミットを、基準から見る。この一覧は、**送るコミットの中**から読まれる。
+#
+# 行の形（`#` で始まる行と空行は、無視する）：
+#   base <基準のコミットの sha（全部の文字）>   ちょうど 1 行
+#   path <道>                                    1 行に 1 つ。フォルダは末尾が `/`（その下の全部）。`*` を含む形は、git の glob の道の指定
+#
+# 守る場所は、requirements.md の FR11.2 の一覧の全部（「ほか」はない）。
+# apps/catcha/rive/ は、git に記録されていないので、ここには書かない（書いても見張れない）。検査が、毎回、見張れないと知らせる（本人の決め Q1＝A）。
+# 変えるつもりのときは、guarded-allow.txt に 1 行足す（足すことが差分に残る）。
+#
+# 基準：tune（調整）を取り込んだコミット。main は、このコミットを含まないので、main への送りは「見張りの外」になる。
+base 327cf1122b1bbd2f520f80246b983bf6683e38d4
+
+# 獲物の動き
+path apps/catcha/src/prey/
+path apps/catcha/src/preySetup/
+path apps/catcha/app/prey/
+path apps/catcha/src/screens/Prey*Screen.tsx
+path apps/catcha/src/ui/PlayField.tsx
+path apps/catcha/src/ui/PreyKindPicker.tsx
+path apps/catcha/src/ui/PreyPreview.tsx
+path apps/catcha/src/ui/PreyStill.tsx
+path apps/catcha/src/ui/PreyStepCard.tsx
+path apps/catcha/src/ui/PreviewFpsMeter.tsx
+
+# 音
+path apps/catcha/src/ui/useToySounds.ts
+path apps/catcha/src/ui/useSoundPreview.ts
+path apps/catcha/src/ui/soundProbe.ts
+path apps/catcha/assets/sounds/
+path apps/catcha/scripts/make-sounds.mjs
+path apps/catcha/scripts/audition/
+
+# 獲物と音の試験（apps/catcha/__tests__/prey/ と、音に関する試験。音の試験は、実際のファイル名）
+path apps/catcha/__tests__/prey/
+path apps/catcha/__tests__/ui/soundProbe.test.ts
+path apps/catcha/__tests__/ui/toySounds.test.ts
+path apps/catcha/__tests__/settings/soundChoice.test.ts

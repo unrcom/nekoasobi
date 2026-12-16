@@ -235,3 +235,124 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     expect(issues).toEqual([]);
   });
 });
+
+// ---- ここから u4-checks（NFR1.2・NFR1.4・NFR4.4・NFR3.1・NFR6.1）で足した試験。上は、変えていない ----
+import { EXPECTED_VERSION } from '../../release/configCheck';
+
+/** 試験の中で組み立てた、偽の古い形の鍵（`eyJ` で始まり、`.` で区切った 3 つ）。本物の鍵ではない。 */
+const FAKE_HEADER = ['eyJ', 'hbGciOiJIUzI1NiJ9'].join('');
+const FAKE_PAYLOAD = ['eyJ', 'zdWIiOiJGQUtFLU5PVC1BLUtFWSJ9'].join('');
+const FAKE_SIGNATURE = 'ZmFrZXNpZ25hdHVyZS1ub3QtcmVhbF8';
+const FAKE_JWT = [FAKE_HEADER, FAKE_PAYLOAD, FAKE_SIGNATURE].join('.');
+
+describe('u4-checks：秘密の検査の古い形の鍵（eyJ…。NFR1.2・NFR1.4）', () => {
+  test('3 つに分かれた eyJ… は、見つける。知らせには、場所と形の名前（jwt）だけで、値の文字が入らない', () => {
+    const issues = checkSecrets({ 'apps/catcha/app.json': `{"k":"${FAKE_JWT}"}` });
+    expect(issues).toEqual([{ rule: 'secret', message: 'apps/catcha/app.json に秘密の鍵の形（jwt）がある' }]);
+    const text = JSON.stringify(issues);
+    for (const part of [FAKE_HEADER, FAKE_PAYLOAD, FAKE_SIGNATURE, FAKE_JWT]) expect(text).not.toContain(part);
+  });
+
+  test('役（role）が anon でも service_role でも、文字 service_role が見えなくても、同じに見つける（役には関わらない）', () => {
+    const anon = [FAKE_HEADER, ['eyJ', 'yb2xlIjoiYW5vbiJ9'].join(''), FAKE_SIGNATURE].join('.');
+    expect(checkSecrets({ a: `key=${anon}` }).map((i) => i.message)).toEqual(['a に秘密の鍵の形（jwt）がある']);
+    expect(checkSecrets({ a: `key=${FAKE_JWT}` })).toHaveLength(1);
+  });
+
+  test('各部の文字は、英数字・`-`・`_`。この文字だけで続く 3 つの形を見つける', () => {
+    const dashed = ['eyJ' + 'a-b_c', 'x-y_z', 'p-q_r'].join('.');
+    expect(checkSecrets({ a: dashed })).toHaveLength(1);
+  });
+
+  test('2 つ以下に分かれた形・短い eyJ の文字・`.` が足りない形は、見つけない', () => {
+    expect(checkSecrets({ a: `${FAKE_HEADER}.${FAKE_PAYLOAD}` })).toEqual([]);
+    expect(checkSecrets({ a: FAKE_HEADER })).toEqual([]);
+    expect(checkSecrets({ a: 'eyJ' })).toEqual([]);
+    expect(checkSecrets({ a: 'eyJ.abc.def' })).toEqual([]); // 1 つ目の部が `eyJ` だけ（中身がない）
+    expect(checkSecrets({ a: `${FAKE_HEADER}..${FAKE_SIGNATURE}` })).toEqual([]); // 真ん中が空
+  });
+
+  test('今の 3 つの形（service_role・sb_secret_・PRIVATE KEY）も、そのまま見つける', () => {
+    for (const [text, shape] of [
+      ['role: service_role', 'service_role'],
+      ['key=sb_secret_FAKE', 'sb_secret_'],
+      ['-----BEGIN RSA PRIVATE KEY-----', 'PRIVATE KEY'],
+    ]) {
+      expect(checkSecrets({ f: text }).map((i) => i.message)).toEqual([`f に秘密の鍵の形（${shape}）がある`]);
+    }
+  });
+
+  test('checkAll の中でも、eyJ… の鍵は、見つかる（全体の道に載っている）', () => {
+    const issues = checkAll({ appJson: good(), packageJson: goodPkg(), files: { '.env.example': `X=${FAKE_JWT}` }, exists: () => true });
+    expect(issues.map((i) => i.rule)).toEqual(['secret']);
+    expect(JSON.stringify(issues)).not.toContain(FAKE_SIGNATURE);
+  });
+});
+
+describe('u4-checks：版の検査の 3 者そろい（app.json・package.json・EXPECTED_VERSION。NFR4.4・FR10.5）', () => {
+  test('守る版は 0.4.0 のまま（1.0.0 にするのは U5）', () => {
+    expect(EXPECTED_VERSION).toBe('0.4.0');
+  });
+
+  test('3 つそろう → 通る（知らせが空）', () => {
+    expect(checkVersion(good(), goodPkg())).toEqual([]);
+  });
+
+  test('package.json だけ違う → package.json の名前が出る（app.json・守る版は同じ）', () => {
+    const issues = checkVersion(good(), { version: '0.5.0' });
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toContain('package.json');
+    expect(issues[0].message).toContain('だけが違う');
+    expect(issues[0].message).toContain('0.5.0');
+    expect(issues[0].message).not.toMatch(/^app\.json/);
+  });
+
+  test('app.json だけ違う → app.json の名前が出る（package.json・守る版は同じ）', () => {
+    const a = clone(good());
+    a.expo.version = '0.5.0';
+    const issues = checkVersion(a, goodPkg());
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toMatch(/^app\.json の version（0\.5\.0）だけが違う/);
+    expect(issues[0].message).toContain('package.json と守る版 EXPECTED_VERSION');
+  });
+
+  test('app.json と package.json は同じで、守る版（EXPECTED_VERSION）と違う → 守る版の名前が出る', () => {
+    const a = clone(good());
+    a.expo.version = '1.0.0';
+    const issues = checkVersion(a, { version: '1.0.0' });
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toContain('EXPECTED_VERSION');
+    expect(issues[0].message).toContain('app.json と package.json');
+    expect(issues[0].message).toContain('どちらも 1.0.0');
+  });
+
+  test('3 つとも違う → 3 つの名前が出る。版がない・文字でないときも、「なし」と出る', () => {
+    const a = clone(good());
+    a.expo.version = '0.5.0';
+    const all = checkVersion(a, { version: '0.6.0' });
+    expect(all).toHaveLength(1);
+    expect(all[0].message).toMatch(/3 つとも違う.*app\.json.*0\.5\.0.*package\.json.*0\.6\.0.*EXPECTED_VERSION/);
+    const none = checkVersion({ expo: {} }, {});
+    expect(none).toHaveLength(1);
+    expect(none[0].message).toContain('なし');
+    const asNumber = checkVersion({ expo: { version: 4 } }, goodPkg());
+    expect(asNumber[0].message).toContain('app.json の version（なし）だけが違う');
+  });
+
+  test('checkAll の中でも、版のずれは、rule が version で見つかる', () => {
+    const issues = checkAll({ appJson: good(), packageJson: { name: 'catcha', version: '0.5.0' }, files: {}, exists: () => true });
+    expect(issues.map((i) => i.rule)).toEqual(['version']);
+  });
+});
+
+describe('u4-checks：消さずに残す検査（NFR3.1・NFR6.1）', () => {
+  test('Android の設定の検査（minSdk・backup・signing）と、外へ送る部品の検査が、checkAll に残っている', () => {
+    const broken = clone(good());
+    broken.expo.plugins = broken.expo.plugins.filter(
+      (p) => !(Array.isArray(p) && (p[0] === 'expo-build-properties' || p[0] === 'expo-secure-store')) && p !== ANDROID_SIGNING_PLUGIN && p !== ANDROID_BACKUP_PLUGIN,
+    );
+    const pkg = { name: 'catcha', version: '0.4.0', dependencies: { 'sentry-expo': '1' } };
+    const rules = checkAll({ appJson: broken, packageJson: pkg, files: {}, exists: () => true }).map((i) => i.rule);
+    expect(rules).toEqual(expect.arrayContaining(['minSdk', 'backup', 'signing', 'telemetry']));
+  });
+});

@@ -49,18 +49,33 @@ export function findPlugin(expo: Json, name: string): Json | undefined {
   return undefined;
 }
 
-/** 版：`app.json` と `package.json` が同じで、守る版（FR12.3）。 */
+/** 知らせに出す版の形（版は秘密ではない。文字でない・ないときは「なし」。長いものは切る）。 */
+function showVersion(value: unknown): string {
+  if (typeof value !== 'string') return 'なし';
+  return value.length > 40 ? `${value.slice(0, 40)}…` : value;
+}
+
+/**
+ * 版：`app.json` の版・`package.json` の版・守る版（`EXPECTED_VERSION`。FR12.3）の 3 者が同じ（U4。NFR4.4・FR10.5）。
+ * ずれたら、どれがずれたか（名前）が分かる 1 つの知らせにする。`EXPECTED_VERSION` を `1.0.0` にするのは U5。
+ */
 export function checkVersion(appJson: unknown, packageJson: unknown): Issue[] {
-  const issues: Issue[] = [];
-  const appVersion = expoOf(appJson).version;
-  const pkgVersion = obj(packageJson).version;
-  if (appVersion !== pkgVersion) {
-    issues.push({ rule: 'version', message: 'app.json と package.json の version が同じでない' });
+  const app = expoOf(appJson).version;
+  const pkg = obj(packageJson).version;
+  const guard: string = EXPECTED_VERSION;
+  const [appShown, pkgShown] = [showVersion(app), showVersion(pkg)];
+  if (app === guard && pkg === guard) return [];
+  if (app === pkg) {
+    // 2 つのファイルは同じで、守る版（EXPECTED_VERSION）と違う
+    return [{ rule: 'version', message: `app.json と package.json の version（どちらも ${appShown}）が、守る版（EXPECTED_VERSION：${guard}）と違う` }];
   }
-  if (appVersion !== EXPECTED_VERSION) {
-    issues.push({ rule: 'version', message: `app.json の version が ${EXPECTED_VERSION} でない` });
+  if (app === guard) {
+    return [{ rule: 'version', message: `package.json の version（${pkgShown}）だけが違う（app.json と守る版 EXPECTED_VERSION は ${guard}）` }];
   }
-  return issues;
+  if (pkg === guard) {
+    return [{ rule: 'version', message: `app.json の version（${appShown}）だけが違う（package.json と守る版 EXPECTED_VERSION は ${guard}）` }];
+  }
+  return [{ rule: 'version', message: `3 つとも違う：app.json の version（${appShown}）・package.json の version（${pkgShown}）・守る版 EXPECTED_VERSION（${guard}）` }];
 }
 
 /** ビルド番号：`ios.buildNumber`（文字）と `android.versionCode`（数）が、同じ数（project.md）。 */
@@ -186,6 +201,9 @@ const SECRET_SHAPES: { name: string; pattern: RegExp }[] = [
   { name: 'service_role', pattern: /service_role/ },
   { name: 'sb_secret_', pattern: /sb_secret_/ },
   { name: 'PRIVATE KEY', pattern: /BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY/ },
+  // 古い形の鍵（U4。NFR1.2・FR7.4）：`eyJ` で始まり、`.` で区切った 3 つに分かれた形（各部は英数字・`-`・`_`）。
+  // 文字の `service_role` が見えない形でも、役（`role`）には関わらず、見つけたら止める。
+  { name: 'jwt', pattern: /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/ },
 ];
 
 export function checkSecrets(files: Record<string, string>): Issue[] {
