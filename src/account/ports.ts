@@ -78,6 +78,8 @@ export type CryptoPort = {
   randomHex(bytes: number): Promise<string>;
   /** 文字の SHA-256（16 進） */
   sha256Hex(text: string): Promise<string>;
+  /** 文字の SHA-256 を base64url（`+`→`-`・`/`→`_`・`=` なし）にした文字。Google の認証の道（PKCE）のチャレンジ用（U2。BR1.2） */
+  sha256Base64Url(text: string): Promise<string>;
 };
 
 /** 匿名のサインインの結果（本物は、認証用クライアントの `signInAnonymously`。セッションは、クライアントが、ログインの値の置き場に書く） */
@@ -99,7 +101,7 @@ export type LinkRead = {
 /** Auth の窓口（認証用クライアントの上。偽物を渡す）。返事は、`replyMapper` が読む形（メッセージを持たない） */
 export type AuthPort = {
   signInAnonymously(): Promise<AnonymousSignInResult>;
-  /** ID のしるしで Auth にサインインする（S0 で戻す・まとめた先に入る）。セッションは、クライアントが、ログインの値の置き場に書く。`nonce` は元の値（Google は付けない。SD13） */
+  /** ID のしるしで Auth にサインインする（S0 で戻す・まとめた先に入る）。セッションは、クライアントが、ログインの値の置き場に書く。`nonce` は元の値（Apple・Google とも付ける。SD13・U2 の BR1.1） */
   signInWithIdToken(provider: import('./types').Provider, idToken: string, nonce?: string): Promise<AnonymousSignInResult>;
   /** 今のアカウントに、ID のしるしでつなぐ（`linkIdentity`）。**`fresh` を確かめたあと（セッションを見せる間）に呼ぶ** */
   linkWithIdToken(provider: import('./types').Provider, idToken: string, nonce?: string): Promise<{ reply: import('./replyMapper').AuthReply }>;
@@ -108,8 +110,8 @@ export type AuthPort = {
 
 /**
  * Apple・Google のサインインで受け取ったもの（SD13）。**1 つの操作の中の変数だけに持つ**：状態・メモ・ログ・保存・操作の結果には入れない。
- * - `nonce`：Apple だけ（元の値。Auth と U5 の頼みに渡す。Apple の画面には SHA-256 にした値を渡す）。Google は付けない（本人の決め 2026-12-01。
- *   無料の部品に口がなく、Supabase 側で Google だけ確かめを切る。`nfr-design-carryover.md` の「Google の nonce」）
+ * - `nonce`：Apple・Google とも（元の値。Auth と U5 の頼みに渡す。Apple・Google の画面には SHA-256 にした値を渡す）。1.0.0（U2）で、Google にも付けるようにした
+ *   （以前は、無料の部品に口がなく、Google だけ付けなかった。本人の決め 2026-12-01）。Android の Google（今の部品の道）は nonce がなく、呼び手が止める（BR1.9）
  * - `authorizationCode`：Apple だけ（`register_apple_credential`・消す頼み直しに渡す印）
  */
 export type ProviderCredential = {

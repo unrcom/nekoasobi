@@ -252,7 +252,7 @@ export function createAccountHarness(options: HarnessOptions = {}): AccountHarne
         credential:
           provider === 'apple'
             ? { provider, idToken: SECRET_ID_TOKEN, nonce: `NONCE-${nonceCounter}`, authorizationCode: SECRET_AUTH_CODE }
-            : { provider, idToken: SECRET_ID_TOKEN },
+            : { provider, idToken: SECRET_ID_TOKEN, nonce: `NONCE-${nonceCounter}` }, // Google も nonce を付ける（1.0.0・U2 の BR1.1）
       };
     },
   };

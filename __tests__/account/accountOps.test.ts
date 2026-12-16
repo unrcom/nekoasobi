@@ -552,7 +552,7 @@ describe('U6 つなぐ（BR4.x）', () => {
     expect(await h.account.link('google')).toEqual({ kind: 'link', status: 'succeeded' });
     expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_A, linkedProvider: 'google', linkedEmail: 'me@example.com' });
     expect(opNames(h)).not.toContain('register_apple_credential');
-    expect(h.auth.idTokenCalls).toEqual([{ op: 'link', provider: 'google', idToken: SECRET_ID_TOKEN, nonce: undefined }]);
+    expect(h.auth.idTokenCalls).toEqual([{ op: 'link', provider: 'google', idToken: SECRET_ID_TOKEN, nonce: 'NONCE-1' }]);
     expect(pending(h)).toBe(1);
     expect(savedState(h).linkedEmail).toBeUndefined(); // アドレスは保存しない
   });
@@ -641,7 +641,7 @@ describe('U6 S0 で戻す（BR5.x）', () => {
     expect(await h.account.restoreFromWelcome('google')).toEqual({ kind: 'restore_welcome', status: 'succeeded' });
     await h.account.settled();
     expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_B, linkedProvider: 'google', goneReason: undefined });
-    expect(h.ops.calls[0]).toMatchObject({ op: 'check_linked', body: { provider: 'google', id_token: SECRET_ID_TOKEN, nonce: null } });
+    expect(h.ops.calls[0]).toMatchObject({ op: 'check_linked', body: { provider: 'google', id_token: SECRET_ID_TOKEN, nonce: 'NONCE-1' } });
     expect(h.table.inserts.map((r) => r.client_id)).toContain('old1');
     expect(h.records.pendingRecords()[0]?.ownerUserId ?? USER_B).toBe(USER_B);
   });
@@ -683,7 +683,7 @@ describe('U6 S9 で戻す（まとめる。BR6.x）', () => {
     h.auth.linkedProvider = 'google';
     expect(await h.account.restoreIntoLinked('google')).toEqual({ kind: 'restore_merge', status: 'succeeded', notice: 'restored' });
     expect(h.account.state()).toMatchObject({ phase: 'linked', userId: USER_B, linkedProvider: 'google', operationNote: undefined });
-    expect(h.auth.idTokenCalls).toEqual([{ op: 'sign_in', provider: 'google', idToken: SECRET_ID_TOKEN, nonce: undefined }]);
+    expect(h.auth.idTokenCalls).toEqual([{ op: 'sign_in', provider: 'google', idToken: SECRET_ID_TOKEN, nonce: 'NONCE-1' }]);
     expect(h.records.pendingRecords()).toHaveLength(0);
   });
 
@@ -854,7 +854,7 @@ describe('U6 UT-23 しるし・印・nonce（SD13・NFR3.3・NFR3.4・NFR8.2）'
     expectNoSecrets(h, result);
   });
 
-  it('U6-UT-23: Apple のすべての道が nonce を付け、Auth と U5 の頼みに、同じ元の値を渡す（つなぐ・S0 で戻す・S9 で戻す）。Google は付けない', async () => {
+  it('U6-UT-23: Apple・Google のすべての道が nonce を付け、Auth と U5 の頼みに、同じ元の値を渡す（つなぐ・S0 で戻す・S9 で戻す）', async () => {
     const link = await anonymous();
     await link.account.link('apple');
     const linkNonce = link.ops.calls.find((c) => c.op === 'register_apple_credential')?.body as { nonce: string };
@@ -877,8 +877,32 @@ describe('U6 UT-23 しるし・印・nonce（SD13・NFR3.3・NFR3.4・NFR8.2）'
 
     const google = await anonymous();
     await google.account.restoreIntoLinked('google');
-    expect((google.ops.calls.find((c) => c.op === 'merge_into_linked')?.body as { nonce: unknown }).nonce).toBeNull();
-    expect(google.auth.idTokenCalls[0].nonce).toBeUndefined();
+    const googleNonce = (google.ops.calls.find((c) => c.op === 'merge_into_linked')?.body as { nonce: string }).nonce;
+    expect(googleNonce).toMatch(/^NONCE-\d+$/); // Google も nonce を付ける（U2・BR1.1）。入口の関数と Auth に、同じ元の値
+    expect(google.auth.idTokenCalls[0].nonce).toBe(googleNonce);
+  });
+
+  it('U2-BR1.9: 窓口が nonce なしの Google のしるしを返したら、何も送らずに止める（server_error）。Auth の偽物・入口の関数の偽物は 0 回（Apple の同じ試験と同じ形）', async () => {
+    for (const run of [
+      (h: AccountHarness) => h.account.link('google'),
+      (h: AccountHarness) => h.account.restoreIntoLinked('google'),
+    ]) {
+      const h = await anonymous();
+      h.providers.result = () => ({ type: 'ok', credential: { provider: 'google', idToken: SECRET_ID_TOKEN } });
+      const out = await run(h);
+      expect(out.status).toBe('failed');
+      expect(out.error).toEqual({ kind: 'server_error' });
+      expect(h.ops.calls.map((c) => c.op)).toEqual(['report_activity']); // 開いたときの確かめだけ。Google のしるしは、サーバーにも Auth にも渡らない
+      expect(h.auth.idTokenCalls).toEqual([]);
+      expectNoSecrets(h, out);
+    }
+    const w = await welcome();
+    w.providers.result = () => ({ type: 'ok', credential: { provider: 'google', idToken: SECRET_ID_TOKEN } });
+    const back = await w.account.restoreFromWelcome('google');
+    expect(back.status).toBe('failed');
+    expect(back.error).toEqual({ kind: 'server_error' });
+    expect(w.ops.calls.filter((c) => c.op === 'check_linked')).toEqual([]);
+    expect(w.auth.idTokenCalls).toEqual([]);
   });
 
   it('U6-UT-23: 2 回のサインインで nonce が違う（操作をまたいで使い回さない）', async () => {
@@ -905,6 +929,7 @@ describe('U6 UT-23 しるし・印・nonce（SD13・NFR3.3・NFR3.4・NFR8.2）'
       return {
         randomHex: jest.fn(async (bytes: number) => `rand${(n += 1)}`.padEnd(bytes * 2, '0')),
         sha256Hex: jest.fn(async (text: string) => `sha256(${text})`),
+        sha256Base64Url: jest.fn(async (text: string) => `b64u(${text})`),
       };
     };
     const appleWindow = (): AppleWindow & { digests: string[] } => {
@@ -917,7 +942,18 @@ describe('U6 UT-23 しるし・印・nonce（SD13・NFR3.3・NFR3.4・NFR8.2）'
         }),
       };
     };
-    const googleWindow = (): GoogleWindow => ({ signIn: jest.fn(async () => ({ type: 'ok' as const, idToken: SECRET_ID_TOKEN })) });
+    /** 渡された digest を nonce に入れたしるし（署名は見ない形）を返す Google の窓口。digests に、渡された値を残す */
+    const tokenWithNonce = (nonce: string) => `e30.${Buffer.from(JSON.stringify({ nonce })).toString('base64url')}.sig`;
+    const googleWindow = (): GoogleWindow & { digests: string[] } => {
+      const digests: string[] = [];
+      return {
+        digests,
+        signIn: jest.fn(async (digest: string) => {
+          digests.push(digest);
+          return { type: 'ok' as const, idToken: tokenWithNonce(digest) };
+        }),
+      };
+    };
 
     it('U6-UT-23: Apple：nonce は毎回新しい 32 バイトの乱数。Apple の画面には、元の値の SHA-256 を渡し、元の値は credential に持つ', async () => {
       const crypto = fakeCrypto();
@@ -934,13 +970,62 @@ describe('U6 UT-23 しるし・印・nonce（SD13・NFR3.3・NFR3.4・NFR8.2）'
       expect(first.credential.authorizationCode).toBe(SECRET_AUTH_CODE);
     });
 
-    it('U6-UT-23: Google：nonce を付けない。Android の Apple は invalid_request（Apple の画面を開かない）。availableProviders は iOS が [apple, google]・Android が [google]', async () => {
+    it('U2-BR1.1: Google（iOS）：nonce は毎回新しい 32 バイトの乱数。Google の画面には元の値の SHA-256 だけを渡し、元の値は credential に持つ。Apple と同じ作り方', async () => {
+      const crypto = fakeCrypto();
+      const google = googleWindow();
+      const ios = createProviders({ platform: 'ios', crypto, apple: appleWindow(), google });
+      const first = await ios.signIn('google');
+      const second = await ios.signIn('google');
+      if (first.type !== 'ok' || second.type !== 'ok') throw new Error('expected ok');
+      expect(crypto.randomHex).toHaveBeenCalledWith(32);
+      expect(first.credential.provider).toBe('google');
+      expect(first.credential.nonce).toBeDefined();
+      expect(first.credential.nonce).not.toBe(second.credential.nonce);
+      expect(google.digests[0]).toBe(`sha256(${first.credential.nonce})`);
+      expect(google.digests[1]).toBe(`sha256(${second.credential.nonce})`);
+      expect(google.digests[0]).not.toBe(first.credential.nonce); // 元の値は、Google に渡らない
+      expect(first.credential.authorizationCode).toBeUndefined();
+    });
+
+    it('U2-BR1.3: Google（iOS）：しるしの nonce が digest と違う・ない・読めないしるしは、使わずに捨てる（server_error）。Auth・入口の関数には渡らない', async () => {
+      const crypto = fakeCrypto();
+      for (const idToken of [
+        tokenWithNonce('some-other-nonce'),
+        `e30.${Buffer.from(JSON.stringify({ sub: 'x' })).toString('base64url')}.sig`, // nonce がない
+        `e30.${Buffer.from(JSON.stringify({ nonce: 123 })).toString('base64url')}.sig`, // 文字でない
+        SECRET_ID_TOKEN, // JWT の形でない
+        'a.%%%.c', // 読めない
+      ]) {
+        const providers = createProviders({ platform: 'ios', crypto, google: { signIn: async () => ({ type: 'ok' as const, idToken }) } });
+        expect(await providers.signIn('google')).toEqual({ type: 'failed', kind: 'server_error' });
+      }
+    });
+
+    it('U2-BR1.1: Google（iOS）：乱数・ハッシュが投げたら、Google の画面を開かずに止める（server_error）。やめたら cancelled。画面の部品が投げても投げ返さない。窓口がなければ invalid_request', async () => {
+      for (const crypto of [
+        { ...fakeCrypto(), randomHex: async () => Promise.reject(new Error('no entropy')) },
+        { ...fakeCrypto(), sha256Hex: async () => Promise.reject(new Error('no digest')) },
+      ]) {
+        const google = googleWindow();
+        const providers = createProviders({ platform: 'ios', crypto, google });
+        expect(await providers.signIn('google')).toEqual({ type: 'failed', kind: 'server_error' });
+        expect(google.signIn).not.toHaveBeenCalled();
+      }
+      const cancelled = createProviders({ platform: 'ios', crypto: fakeCrypto(), google: { signIn: async () => ({ type: 'cancelled' as const }) } });
+      expect(await cancelled.signIn('google')).toEqual({ type: 'cancelled' });
+      const failed = createProviders({ platform: 'ios', crypto: fakeCrypto(), google: { signIn: async () => ({ type: 'failed' as const }) } });
+      expect(await failed.signIn('google')).toEqual({ type: 'failed', kind: 'server_error' });
+      expect(await createProviders({ platform: 'ios', crypto: fakeCrypto() }).signIn('google')).toEqual({ type: 'failed', kind: 'invalid_request' });
+    });
+
+    it('U6-UT-23: Android の Google は、今の窓口の道（nonce の口がない：nonce なしのしるしを返す。呼び手が止める）。Android の Apple は invalid_request（Apple の画面を開かない）。availableProviders は iOS が [apple, google]・Android が [google]', async () => {
       const crypto = fakeCrypto();
       const apple = appleWindow();
       const google = googleWindow();
-      const ios = createProviders({ platform: 'ios', crypto, apple, google });
-      const out = await ios.signIn('google');
-      expect(out).toEqual({ type: 'ok', credential: { provider: 'google', idToken: SECRET_ID_TOKEN } });
+      const legacyGoogle: GoogleWindow = { signIn: jest.fn(async () => ({ type: 'ok' as const, idToken: SECRET_ID_TOKEN })) };
+      const legacy = createProviders({ platform: 'android', crypto, apple, google: legacyGoogle });
+      expect(await legacy.signIn('google')).toEqual({ type: 'ok', credential: { provider: 'google', idToken: SECRET_ID_TOKEN } });
+      expect(legacyGoogle.signIn).toHaveBeenCalledTimes(1);
       expect(crypto.randomHex).not.toHaveBeenCalled();
       const android = createProviders({ platform: 'android', crypto, apple, google });
       expect(await android.signIn('apple')).toEqual({ type: 'failed', kind: 'invalid_request' });
@@ -953,7 +1038,7 @@ describe('U6 UT-23 しるし・印・nonce（SD13・NFR3.3・NFR3.4・NFR8.2）'
       const apple = appleWindow();
       const broken = createProviders({
         platform: 'ios',
-        crypto: { randomHex: async () => Promise.reject(new Error('no entropy')), sha256Hex: async () => 'x' },
+        crypto: { randomHex: async () => Promise.reject(new Error('no entropy')), sha256Hex: async () => 'x', sha256Base64Url: async () => 'x' },
         apple,
       });
       expect(await broken.signIn('apple')).toEqual({ type: 'failed', kind: 'server_error' });

@@ -244,7 +244,7 @@ describe('U5 通し：ログアウト → 「はじめる」（新しい匿名 C
   function saveWhileSigningIn(h: AccountHarness) {
     h.providers.result = async (provider) => {
       await h.records.saveRecord(record('c-during'));
-      return { type: 'ok', credential: { provider, idToken: SECRET_ID_TOKEN } };
+      return { type: 'ok', credential: { provider, idToken: SECRET_ID_TOKEN, nonce: 'NONCE-while-signing-in' } }; // Google も nonce を付ける（U2）
     };
   }
 

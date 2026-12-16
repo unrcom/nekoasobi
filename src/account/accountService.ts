@@ -894,10 +894,15 @@ export function createAccountService(deps: AccountServiceDeps): AccountCore {
       return fail(kind, 'server_error');
     }
     if (signed.type === 'cancelled') return fail(kind, 'cancelled');
-    if (signed.type === 'failed') return fail(kind, signed.kind);
-    // Apple は、いつも nonce を付ける（本人の決め 2026-12-01。Google だけ付けない）。窓口が nonce なしの Apple のしるしを返したら、何も送らずに止める
-    if (signed.credential.provider === 'apple' && !signed.credential.nonce) {
-      log.emit('operation_failed', { kind, reason: 'apple_without_nonce' });
+    if (signed.type === 'failed') {
+      // Google の失敗の理由は、種類だけを残す（NFR1.16。しるし・nonce・code・合言葉・state・アドレスは、ログの項目の一覧にない）
+      if (provider === 'google') log.emit('operation_failed', { kind, reason: 'google_sign_in_failed', cause: signed.kind });
+      return fail(kind, signed.kind);
+    }
+    // Apple も Google も、いつも nonce を付ける（1.0.0・U2 の BR1.9。以前は、Google だけ付けなかった〔本人の決め 2026-12-01〕）。
+    // 窓口が nonce なしのしるしを返したら、何も送らずに止める（Auth にも U5 の頼みにも渡さない。理由は、種類だけ。しるしは出さない）
+    if ((signed.credential.provider === 'apple' || signed.credential.provider === 'google') && !signed.credential.nonce) {
+      log.emit('operation_failed', { kind, reason: signed.credential.provider === 'apple' ? 'apple_without_nonce' : 'google_without_nonce' });
       return fail(kind, 'server_error');
     }
     let credential: ProviderCredential | undefined = signed.credential;

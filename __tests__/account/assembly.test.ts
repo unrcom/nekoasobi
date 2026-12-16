@@ -40,7 +40,11 @@ const userReply = (userId: string, provider?: 'google' | 'apple') =>
       : [],
   });
 
-type ServerState = { opsReply: (body: { op: string }) => unknown; idUser: string; linkedProvider?: 'google' | 'apple'; rows: unknown[] };
+/** Google の窓口が返す「しるし」の見本：署名は見ない形で、nonce の値だけ入れる（アプリは読むだけ。確かめるのはサーバー。BR1.3） */
+const googleToken = (nonce: string) => `e30.${Buffer.from(JSON.stringify({ nonce })).toString('base64url')}.sig`;
+const sha256Hex = (text: string) => createHash('sha256').update(text).digest('hex');
+
+type ServerState ={ opsReply: (body: { op: string }) => unknown; idUser: string; linkedProvider?: 'google' | 'apple'; rows: unknown[] };
 
 function build(options: { config?: { url: string; anonKey: string } } = {}) {
   const state: ServerState = { opsReply: () => ({ ok: true, data: {} }), idUser: 'user-b', rows: [] };
@@ -72,13 +76,15 @@ function build(options: { config?: { url: string; anonKey: string } } = {}) {
     crypto: {
       randomHex: async (bytes) => randomBytes(bytes).toString('hex'),
       sha256Hex: async (text) => createHash('sha256').update(text).digest('hex'),
+      sha256Base64Url: async (text) => createHash('sha256').update(text).digest('base64url'),
     },
     ids: { uuid: () => `launch-${(n += 1)}` },
     clock: { now: () => Date.now() },
     timer: { after: () => () => undefined },
     net: { isOnline: async () => true },
     apple: { signIn: async (digest) => ({ type: 'ok', identityToken: `APPLE-ID-TOKEN(${digest})`, authorizationCode: 'APPLE-AUTH-CODE' }) },
-    google: { signIn: async () => ({ type: 'ok', idToken: 'GOOGLE-ID-TOKEN' }) },
+    // Google も nonce を付ける（1.0.0・U2）：窓口は、渡された digest を nonce に入れた「しるし」を返す（署名は見ない形）
+    google: { signIn: async (digest) => ({ type: 'ok', idToken: googleToken(digest) }) },
     keys: { getAllKeys: async () => Object.keys(storage.disk.manifest()) },
     currentAuthKey: 'sb-current-auth-token',
     log,
@@ -123,7 +129,7 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
     expect(Object.keys(body).every((k) => ['user_id', 'client_id', 'played_at', 'duration_ms', 'elapsed_ms', 'camera_used', 'cat_duration_ms', 'human_duration_ms', 'tap_count', 'hit_counts', 'capped_at_minutes'].includes(k))).toBe(true);
   });
 
-  it('U6-ASM-03: S0 で戻す：check_linked は、セッションなしで（公開の鍵で）入口の関数に頼む。つながっていれば、ID のしるしでサインインし、つないだ相手とアドレスを Auth から読んで linked にする。Google は nonce を付けない', async () => {
+  it('U6-ASM-03: S0 で戻す：check_linked は、セッションなしで（公開の鍵で）入口の関数に頼む。つながっていれば、ID のしるしでサインインし、つないだ相手とアドレスを Auth から読んで linked にする。Google にも nonce を付ける（U2）', async () => {
     const { system, net, state } = build();
     state.idUser = 'user-b';
     state.linkedProvider = 'google';
@@ -137,10 +143,13 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
     expect(checked?.method).toBe('POST');
     expect(checked?.headers.authorization).toBe(`Bearer ${FAKE_CONFIG.anonKey}`);
     expect(checked?.headers.apikey).toBe(FAKE_CONFIG.anonKey);
-    expect(JSON.parse(checked?.body ?? '{}')).toEqual({ op: 'check_linked', provider: 'google', id_token: 'GOOGLE-ID-TOKEN', nonce: null });
+    // Google にも nonce を付ける（U2）：入口の関数と Auth には元の値、しるしには、その SHA-256 が入っている
+    const checkedBody = JSON.parse(checked?.body ?? '{}');
+    expect(checkedBody).toEqual({ op: 'check_linked', provider: 'google', id_token: googleToken(sha256Hex(checkedBody.nonce)), nonce: expect.stringMatching(/^[0-9a-f]{64}$/) });
     const signedIn = net.requests.find((r) => r.url.includes('grant_type=id_token'));
-    expect(JSON.parse(signedIn?.body ?? '{}')).toMatchObject({ provider: 'google', id_token: 'GOOGLE-ID-TOKEN' });
-    expect(JSON.parse(signedIn?.body ?? '{}').nonce).toBeUndefined();
+    const signedBody = JSON.parse(signedIn?.body ?? '{}');
+    expect(signedBody).toMatchObject({ provider: 'google', id_token: checkedBody.id_token });
+    expect(signedBody.nonce).toBe(checkedBody.nonce);
   });
 
   it('U6-ASM-04: S0 で戻す（Apple）：Apple の画面には nonce の SHA-256 を渡し、入口の関数と Auth には、元の nonce を渡す', async () => {
@@ -229,7 +238,7 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
     expect(calls.filter((c) => JSON.parse(c.body ?? '{}').op === 'check_linked')).toHaveLength(2);
   });
 
-  it('U6-ASM-10: つなぐ（Google）：本物の `linkIdentity` が、アクセスの鍵を付け、ID のしるしを、つなぐ印（link_identity）つきで送る。nonce は付けない。つないだら linked', async () => {
+  it('U6-ASM-10: つなぐ（Google）：本物の `linkIdentity` が、アクセスの鍵を付け、ID のしるしを、つなぐ印（link_identity）つきで送る。nonce は付ける（U2）。つないだら linked', async () => {
     const { system, net, state } = build();
     await system.account.start();
     await system.account.settled();
@@ -239,8 +248,8 @@ describe('U6 組み立て（本物の supabase-js ＋ 偽の fetch）', () => {
     const call = net.requests.filter((r) => r.url.includes('grant_type=id_token')).pop();
     expect(call?.headers.authorization).toBe('Bearer ACCESS-user-anon-token');
     const body = JSON.parse(call?.body ?? '{}');
-    expect(body).toMatchObject({ provider: 'google', id_token: 'GOOGLE-ID-TOKEN', link_identity: true });
-    expect(body.nonce).toBeUndefined();
+    expect(body).toMatchObject({ provider: 'google', link_identity: true, nonce: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(body.id_token).toBe(googleToken(sha256Hex(body.nonce)));
     expect(system.account.state()).toMatchObject({ phase: 'linked', userId: 'user-anon', linkedProvider: 'google' });
   });
 

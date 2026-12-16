@@ -84,6 +84,7 @@ function buildReal(storage: IosLikeStorage, shared: Shared = newShared()): Real 
       crypto: {
         randomHex: async (bytes) => randomBytes(bytes).toString('hex'),
         sha256Hex: async (text) => createHash('sha256').update(text).digest('hex'),
+        sha256Base64Url: async (text) => createHash('sha256').update(text).digest('base64url'),
       },
       ids: { uuid: () => `launch-${(n += 1)}` },
       clock: { now: () => Date.now() },
