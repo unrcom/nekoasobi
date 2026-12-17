@@ -48,7 +48,9 @@ describe('docs/release（2 ページとストアの文）', () => {
     expect(privacy).toContain('この端末から出ない形で置く');
     expect(privacy).toContain('控え（バックアップ）に暗号にしたログインの情報が入っても、別の端末では使えません');
     expect(privacy).toContain('前の記録を見られなくなることがあります');
-    expect(privacy).toContain('前の記録を戻す');
+    // 戻し方は、アプリの今の言い方（0.3.1 で「前の記録を戻す」をやめた。operationMessages.ts・screenTexts.ts）。古い言い方は残さない（1.0.0 の U6・BR1.7）
+    expect(privacy).not.toContain('前の記録を戻す');
+    expect(privacy).toContain('アプリのはじめの画面で、前にサインインしていた Apple か Google でサインインすると、記録がある場合は、続きから使えます');
     // 事実と違った前の言い方（控えに入れない）を、戻さない。控えから戻らない、とも言い切らない
     expect(privacy).not.toContain('控え（バックアップ）に入れないようにしています');
     expect(privacy).not.toContain('から戻しません');
@@ -96,8 +98,13 @@ describe('docs/release（2 ページとストアの文）', () => {
   });
 
   test('ストアの文：残す期間にふれる文は、300 回分と 2 年の両方を言う（NFR8.4）。カメラの映像を「集める」に入れない', () => {
-    expect(listing).toContain('新しい 300 回分まで');
-    expect(listing).toContain('2 年');
-    expect(listing).toMatch(/カメラの映像 \| 入れない/);
+    // 見る範囲は、末尾の『v1.1（Android）』の節より前（iOS の分）だけ。Android の節の行に当たって通ることがないように、さらに 4.2 の節に絞る
+    const iosPart = listing.split('## v1.1（Android）')[0];
+    expect(listing).toContain('## v1.1（Android）。この版では使わない');
+    const section42 = iosPart.split('### 4.2')[1]?.split('### 4.3')[0] ?? '';
+    expect(section42).not.toBe('');
+    expect(iosPart).toContain('新しい 300 回分まで');
+    expect(iosPart).toContain('2 年');
+    expect(section42).toMatch(/カメラの映像 \| 入れない/);
   });
 });
