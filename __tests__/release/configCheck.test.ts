@@ -4,12 +4,14 @@ import {
   ANDROID_BACKUP_PLUGIN,
   ANDROID_LABEL_PLUGIN,
   ANDROID_SIGNING_PLUGIN,
+  EXPECTED_BUNDLE_ID,
   EXPO_NAME,
   EXPO_SCHEME,
   EXPO_SLUG,
   checkAll,
   checkBackupConfig,
   checkBuildNumbers,
+  checkBundleId,
   checkName,
   checkSecrets,
   checkVersion,
@@ -18,6 +20,7 @@ import {
   checkOrientation,
   findPlugin,
 } from '../../release/configCheck';
+import { OLD_BUNDLE_ID_SAMPLE } from './oldBundleIdSample';
 
 const root = path.resolve(__dirname, '../..');
 
@@ -28,12 +31,13 @@ function good() {
       name: 'nekoasobi',
       slug: 'nekoasobi',
       scheme: 'nekoasobi',
-      version: '0.4.0',
+      version: '1.0.0',
       orientation: 'default',
       icon: './assets/icon/icon-light.png',
       ios: {
         supportsTablet: true,
         requireFullScreen: true,
+        bundleIdentifier: 'com.llamune.nekoasobi',
         buildNumber: '18',
         usesAppleSignIn: true,
         icon: {
@@ -48,7 +52,7 @@ function good() {
         },
       },
       android: {
-        package: 'dev.nekoui.app',
+        package: 'com.llamune.nekoasobi',
         versionCode: 18,
         adaptiveIcon: {
           foregroundImage: './assets/icon/android-foreground.png',
@@ -66,7 +70,7 @@ function good() {
     },
   };
 }
-const goodPkg = () => ({ name: 'catcha', version: '0.4.0' });
+const goodPkg = () => ({ name: 'catcha', version: '1.0.0' });
 
 function clone<T>(x: T): T {
   return JSON.parse(JSON.stringify(x));
@@ -78,9 +82,12 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     expect(issues).toEqual([]);
   });
 
-  test('見本：版がずれると失敗する（app.json と package.json が違う・0.4.0 でない）', () => {
+  test('見本：版がずれると失敗する（app.json と package.json が違う・1.0.0 でない）', () => {
     expect(checkVersion(good(), { version: '0.2.0' }).length).toBeGreaterThan(0);
-    // 前の版（0.3.1）のままでは、守る版（0.4.0）に合わない
+    // 前の版（0.4.0・0.3.1）のままでは、守る版（1.0.0）に合わない
+    const beforeV1 = clone(good());
+    beforeV1.expo.version = '0.4.0';
+    expect(checkVersion(beforeV1, { version: '0.4.0' }).map((i) => i.rule)).toEqual(['version']);
     const previous = clone(good());
     previous.expo.version = '0.3.1';
     expect(checkVersion(previous, { version: '0.3.1' }).map((i) => i.rule)).toEqual(['version']);
@@ -143,10 +150,11 @@ describe('release/configCheck（設定のそろい。NFR10.2・T1）', () => {
     expect(checkAll({ appJson: oldScheme, packageJson: goodPkg(), files: {}, exists: () => true }).map((i) => i.rule)).toEqual(['name']);
   });
 
-  test('本物の app.json（U8）：name・slug・scheme が、configCheck の期待（EXPO_NAME・EXPO_SLUG・EXPO_SCHEME）と同じで、bundle id は変わっていない', () => {
+  test('本物の app.json（U8・U5）：name・slug・scheme が、configCheck の期待（EXPO_NAME・EXPO_SLUG・EXPO_SCHEME）と同じで、bundle id は新しい値（EXPECTED_BUNDLE_ID）', () => {
     const expo = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
     expect({ name: expo.name, slug: expo.slug, scheme: expo.scheme }).toEqual({ name: EXPO_NAME, slug: EXPO_SLUG, scheme: EXPO_SCHEME });
-    expect(expo.ios.bundleIdentifier).toBe('dev.nekoui.app');
+    expect(expo.ios.bundleIdentifier).toBe(EXPECTED_BUNDLE_ID);
+    expect(EXPECTED_BUNDLE_ID).toBe('com.llamune.nekoasobi');
   });
 
   test('見本：minSdkVersion が 31 でない・部品がないと失敗する。向きの設定が崩れると失敗する', () => {
@@ -290,8 +298,8 @@ describe('u4-checks：秘密の検査の古い形の鍵（eyJ…。NFR1.2・NFR1
 });
 
 describe('u4-checks：版の検査の 3 者そろい（app.json・package.json・EXPECTED_VERSION。NFR4.4・FR10.5）', () => {
-  test('守る版は 0.4.0 のまま（1.0.0 にするのは U5）', () => {
-    expect(EXPECTED_VERSION).toBe('0.4.0');
+  test('守る版は 1.0.0（U5 で、0.4.0 から上げた）', () => {
+    expect(EXPECTED_VERSION).toBe('1.0.0');
   });
 
   test('3 つそろう → 通る（知らせが空）', () => {
@@ -318,12 +326,12 @@ describe('u4-checks：版の検査の 3 者そろい（app.json・package.json�
 
   test('app.json と package.json は同じで、守る版（EXPECTED_VERSION）と違う → 守る版の名前が出る', () => {
     const a = clone(good());
-    a.expo.version = '1.0.0';
-    const issues = checkVersion(a, { version: '1.0.0' });
+    a.expo.version = '0.4.0';
+    const issues = checkVersion(a, { version: '0.4.0' });
     expect(issues).toHaveLength(1);
     expect(issues[0].message).toContain('EXPECTED_VERSION');
     expect(issues[0].message).toContain('app.json と package.json');
-    expect(issues[0].message).toContain('どちらも 1.0.0');
+    expect(issues[0].message).toContain('どちらも 0.4.0');
   });
 
   test('3 つとも違う → 3 つの名前が出る。版がない・文字でないときも、「なし」と出る', () => {
@@ -351,8 +359,73 @@ describe('u4-checks：消さずに残す検査（NFR3.1・NFR6.1）', () => {
     broken.expo.plugins = broken.expo.plugins.filter(
       (p) => !(Array.isArray(p) && (p[0] === 'expo-build-properties' || p[0] === 'expo-secure-store')) && p !== ANDROID_SIGNING_PLUGIN && p !== ANDROID_BACKUP_PLUGIN,
     );
-    const pkg = { name: 'catcha', version: '0.4.0', dependencies: { 'sentry-expo': '1' } };
+    const pkg = { name: 'catcha', version: '1.0.0', dependencies: { 'sentry-expo': '1' } };
     const rules = checkAll({ appJson: broken, packageJson: pkg, files: {}, exists: () => true }).map((i) => i.rule);
     expect(rules).toEqual(expect.arrayContaining(['minSdk', 'backup', 'signing', 'telemetry']));
+  });
+});
+
+describe('u5：iOS の bundle id（EXPECTED_BUNDLE_ID）・版 1.0.0・ビルド番号（FR2.1・FR10.5・NFR1.2・NFR4.3）', () => {
+  test('守る bundle id は com.llamune.nekoasobi。app.json の値が同じなら通る', () => {
+    expect(EXPECTED_BUNDLE_ID).toBe('com.llamune.nekoasobi');
+    expect(checkBundleId(good())).toEqual([]);
+  });
+
+  test('古い bundle id に戻ると止まる。知らせは 1 つで、rule は bundleId。守る値と、今の値が出る', () => {
+    const old = clone(good());
+    old.expo.ios.bundleIdentifier = OLD_BUNDLE_ID_SAMPLE;
+    const issues = checkBundleId(old);
+    expect(issues).toHaveLength(1);
+    expect(issues[0].rule).toBe('bundleId');
+    expect(issues[0].message).toContain(OLD_BUNDLE_ID_SAMPLE);
+    expect(issues[0].message).toContain(EXPECTED_BUNDLE_ID);
+    expect(issues[0].message).toContain('EXPECTED_BUNDLE_ID');
+  });
+
+  test('項目がない・文字でない・ios ごとない・1 文字違う・大文字になっている → どれも止まる', () => {
+    const missing = clone(good());
+    delete (missing.expo.ios as { bundleIdentifier?: string }).bundleIdentifier;
+    expect(checkBundleId(missing).map((i) => i.message).join('')).toContain('なし');
+    const notString = clone(good()) as { expo: { ios: { bundleIdentifier: unknown } } };
+    notString.expo.ios.bundleIdentifier = 5;
+    expect(checkBundleId(notString)).toHaveLength(1);
+    expect(checkBundleId({ expo: {} })).toHaveLength(1);
+    expect(checkBundleId(null)).toHaveLength(1);
+    for (const bad of [`${EXPECTED_BUNDLE_ID}x`, EXPECTED_BUNDLE_ID.toUpperCase(), ` ${EXPECTED_BUNDLE_ID}`, 'com.example.nekoasobi']) {
+      const app = clone(good());
+      app.expo.ios.bundleIdentifier = bad;
+      expect(checkBundleId(app)).toHaveLength(1);
+    }
+  });
+
+  test('checkAll の中でも、bundle id のずれは、rule が bundleId で見つかる（全体の道に載っている）', () => {
+    const old = clone(good());
+    old.expo.ios.bundleIdentifier = OLD_BUNDLE_ID_SAMPLE;
+    expect(checkAll({ appJson: old, packageJson: goodPkg(), files: {}, exists: () => true }).map((i) => i.rule)).toEqual(['bundleId']);
+  });
+
+  test('1.0.0 の 3 者そろい：app.json・package.json・EXPECTED_VERSION が 1.0.0 で、通る', () => {
+    expect(checkVersion({ expo: { version: '1.0.0' } }, { version: '1.0.0' })).toEqual([]);
+    // 1 つでも違えば、止まる（1.0.1・1.0 も通さない）
+    expect(checkVersion({ expo: { version: '1.0.1' } }, { version: '1.0.0' })).toHaveLength(1);
+    expect(checkVersion({ expo: { version: '1.0.0' } }, { version: '1.0' })).toHaveLength(1);
+  });
+
+  test('ビルド番号 49：iOS の文字（"49"）と Android の数（49）が同じなら通り、1 つずれると止まる', () => {
+    const same = clone(good());
+    same.expo.ios.buildNumber = '49';
+    same.expo.android.versionCode = 49;
+    expect(checkBuildNumbers(same)).toEqual([]);
+    const off = clone(same);
+    off.expo.android.versionCode = 50;
+    expect(checkBuildNumbers(off).map((i) => i.rule)).toEqual(['buildNumber']);
+  });
+
+  test('本物の app.json：版は 1.0.0・ビルド番号は iOS と Android が同じで 49 以上（人の端末に入れるビルドごとに上げる）', () => {
+    const expo = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo;
+    expect(expo.version).toBe('1.0.0');
+    expect(Number(expo.ios.buildNumber)).toBeGreaterThanOrEqual(49);
+    expect(expo.android.versionCode).toBe(Number(expo.ios.buildNumber));
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version).toBe('1.0.0');
   });
 });

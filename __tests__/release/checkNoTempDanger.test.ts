@@ -12,8 +12,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { sampleEnvProd, writeSampleApp } from './iosSampleTree';
+
 const root = path.resolve(__dirname, '../..');
-const SCRIPT = 'scripts/check-no-temp-danger.mjs';
+const SCRIPT ='scripts/check-no-temp-danger.mjs';
 const MARKERS = ['tc-danger/settings-write', 'tc-danger/d0-keys', 'tc-danger/d09-marks', 'tc-danger/key-delete', 'tc-danger/project-ref'];
 const SECRET = 'SECRET-VALUE-MUST-NOT-APPEAR-987';
 const DEVICE = { DEVICE_ID: 'DEVICECTL-ID', DEVICE_UDID: 'UDID-0000' };
@@ -51,7 +53,8 @@ const check = (args: string[] = []) => run('node', [SCRIPT, ...args]);
 beforeEach(() => {
   tree = fs.mkdtempSync(path.join(os.tmpdir(), 'check-temp-danger-'));
   fs.mkdirSync(path.join(tree, 'scripts'));
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs']) {
+  // check-ios-config.mjs（1.0.0 の U5）も、ios-build.sh が呼ぶので写す（DRY_RUN でも読むので、setUpBuildTree が、見本の ios/ を置く）
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs', 'check-ios-config.mjs', 'check-google-client.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(tree, 'scripts', name));
   }
 });
@@ -215,11 +218,11 @@ describe('B. ②成果物の検査（--artifact）', () => {
   });
 });
 
-/** ビルドの手順を動かす木：app.json（名前の検査が通る見本）・測りの条件（null）・.env.prod.local（偽）・見本のソース */
+/** ビルドの手順を動かす木：app.json（名前の検査が通る見本）・見本の ios/（そろいの検査が通る。U5）・測りの条件（null）・.env.prod.local（偽）・見本のソース */
 function setUpBuildTree() {
-  write('app.json', JSON.stringify({ expo: { name: 'nekoasobi', slug: 'nekoasobi', scheme: 'nekoasobi', ios: { bundleIdentifier: 'dev.nekoui.app' } } }));
+  writeSampleApp(tree);
   write('src/prey/measureCondition.ts', 'export const MEASURE_CONDITION: unknown = null;\n');
-  write('.env.prod.local', 'EXPO_PUBLIC_SUPABASE_URL=https://example.invalid\n');
+  write('.env.prod.local', sampleEnvProd());
   write('app/temp-check.tsx', CLEAN_SOURCE);
 }
 

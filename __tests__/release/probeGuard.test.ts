@@ -9,6 +9,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { sampleAppJson, sampleEnvProd, writeSampleApp } from './iosSampleTree';
+
 const root = path.resolve(__dirname, '../..');
 const NAME = 'EXPO_PUBLIC_ORIENTATION_PROBE';
 const SOUND_NAME = 'EXPO_PUBLIC_SOUND_PROBE';
@@ -16,10 +18,8 @@ const SECRET = 'VALUE-THAT-MUST-NOT-APPEAR-123';
 
 let tree: string;
 
-/** 名前の検査（check-app-names.mjs）が通る、小さな app.json の見本。 */
-function goodAppJson() {
-  return { expo: { name: 'nekoasobi', slug: 'nekoasobi', scheme: 'nekoasobi', ios: { bundleIdentifier: 'dev.nekoui.app' } } };
-}
+/** 名前の検査（check-app-names.mjs）と、ios/ のそろいの検査（check-ios-config.mjs。1.0.0 の U5）が通る、小さな app.json の見本（`ios/` の見本と、そろっている）。 */
+const goodAppJson = () => sampleAppJson();
 
 function setUpTree(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-guard-'));
@@ -27,13 +27,14 @@ function setUpTree(): string {
   // check-no-measure.mjs（U2。測りの条件の守り）も、ios-build.sh が呼ぶので写す。測りの条件は入っていない（null）形の物を置く
   // check-app-names.mjs（U8。名前の検査）も、ios-build.sh が呼ぶので写す。見る app.json は、名前の決まりに合う小さな見本（本物の app.json は読まない）
   // check-no-temp-danger.mjs（1.0.0 の U1。確かめ画面の危ない部品の検査）も、ios-build.sh が呼ぶので写す（DRY_RUN では、命令を出すだけで、中身は読まない）
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs']) {
+  // check-ios-config.mjs（1.0.0 の U5。ios/ と app.json のそろいの検査）も、ios-build.sh が呼ぶので写す。DRY_RUN でも読むので、見本の ios/（pbxproj・Info.plist）を置く
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs', 'check-ios-config.mjs', 'check-google-client.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(dir, 'scripts', name));
   }
-  fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify(goodAppJson()));
+  writeSampleApp(dir);
   fs.mkdirSync(path.join(dir, 'src', 'prey'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'prey', 'measureCondition.ts'), 'export const MEASURE_CONDITION: unknown = null;\n');
-  fs.writeFileSync(path.join(dir, '.env.prod.local'), 'EXPO_PUBLIC_SUPABASE_URL=https://example.invalid\n');
+  fs.writeFileSync(path.join(dir, '.env.prod.local'), sampleEnvProd());
   return dir;
 }
 

@@ -6,8 +6,14 @@
  * アプリの束には入れない（`apps/catcha/release/` はアプリのコードの外）。
  */
 
-/** 守る値（NFR10.2・FR12）。 */
-export const EXPECTED_VERSION = '0.4.0';
+/** 守る値（NFR10.2・FR12）。1.0.0 は、製品版の初版（U5。FR10.5）。 */
+export const EXPECTED_VERSION = '1.0.0';
+/**
+ * iOS の bundle id（U5。FR2.1・NFR1.2）。`app.json` の `ios.bundleIdentifier` が、この値であることを見る。
+ * `scripts/check-app-names.mjs` の期待と同じ値（試験で見張る）。公開の値で、秘密ではない。
+ * Android の `package`（`com.llamune.nekoasobi`）は、別の項目で、この単位では触らない。
+ */
+export const EXPECTED_BUNDLE_ID = 'com.llamune.nekoasobi';
 /** ホーム画面と、ストアに出す名前（FR12.1）。 */
 export const DISPLAY_NAME = 'ネコあそび';
 /**
@@ -57,7 +63,7 @@ function showVersion(value: unknown): string {
 
 /**
  * 版：`app.json` の版・`package.json` の版・守る版（`EXPECTED_VERSION`。FR12.3）の 3 者が同じ（U4。NFR4.4・FR10.5）。
- * ずれたら、どれがずれたか（名前）が分かる 1 つの知らせにする。`EXPECTED_VERSION` を `1.0.0` にするのは U5。
+ * ずれたら、どれがずれたか（名前）が分かる 1 つの知らせにする。`EXPECTED_VERSION` を `1.0.0` にしたのは U5。
  */
 export function checkVersion(appJson: unknown, packageJson: unknown): Issue[] {
   const app = expoOf(appJson).version;
@@ -76,6 +82,21 @@ export function checkVersion(appJson: unknown, packageJson: unknown): Issue[] {
     return [{ rule: 'version', message: `app.json の version（${appShown}）だけが違う（package.json と守る版 EXPECTED_VERSION は ${guard}）` }];
   }
   return [{ rule: 'version', message: `3 つとも違う：app.json の version（${appShown}）・package.json の version（${pkgShown}）・守る版 EXPECTED_VERSION（${guard}）` }];
+}
+
+/**
+ * bundle id（U5。FR2.1・NFR1.2）：`app.json` の `ios.bundleIdentifier` が、守る値（`EXPECTED_BUNDLE_ID`）と同じ。
+ * ない・文字でない・違う、のどれも止める。値は公開の値なので、知らせに出す（長いものは切る）。
+ */
+export function checkBundleId(appJson: unknown): Issue[] {
+  const actual = obj(expoOf(appJson).ios).bundleIdentifier;
+  if (actual === EXPECTED_BUNDLE_ID) return [];
+  return [
+    {
+      rule: 'bundleId',
+      message: `ios.bundleIdentifier（${showVersion(actual)}）が、守る bundle id（EXPECTED_BUNDLE_ID：${EXPECTED_BUNDLE_ID}）と違う`,
+    },
+  ];
 }
 
 /** ビルド番号：`ios.buildNumber`（文字）と `android.versionCode`（数）が、同じ数（project.md）。 */
@@ -269,6 +290,7 @@ export function checkAll(args: {
   const { appJson, packageJson, files, exists } = args;
   return [
     ...checkVersion(appJson, packageJson),
+    ...checkBundleId(appJson),
     ...checkBuildNumbers(appJson),
     ...checkName(appJson),
     ...checkMinSdk(appJson),

@@ -9,7 +9,9 @@
 # - 滑らかさの測りの条件（`src/prey/measureCondition.ts` の `MEASURE_CONDITION`）を入れた測りのビルドは、`device --probe` で作る。上の 2 つ（配る物）は、`scripts/check-no-measure.mjs` も通し、条件が入っていたら止まる。
 # - 配る物（上の 2 つ）は、確かめ画面の危ない部品（書き込み・削除・プロジェクト名。`src/dev/` に分けた）も、2 段で検査する（`scripts/check-no-temp-danger.mjs`）：
 #   ①ビルドの前にソースを、②ビルドのあとに成果物（main.jsbundle）を見る。②が破れたら、`device` は端末に入れずに失敗し、`archive` は作った .xcarchive を消して失敗する。`device --probe` は通さない。
-# - どの形でも、作る前に `scripts/check-app-names.mjs` を通す。`app.json` の name・slug・scheme が `nekoasobi` でない、または bundle id が `dev.nekoui.app` でなければ、ここで止まる。
+# - どの形でも、作る前に `scripts/check-app-names.mjs` を通す。`app.json` の name・slug・scheme が `nekoasobi` でない、または bundle id が `com.llamune.nekoasobi` でなければ、ここで止まる。
+# - そのすぐあとに、`scripts/check-ios-config.mjs` も通す（1.0.0 の U5）。`ios/`（git に記録されない）の `project.pbxproj`・`Info.plist` が、`app.json` の bundle id・版・ビルド番号・Google の iosUrlScheme とそろっていなければ、ここで止まる。
+#   `ios/` がなくても止まる。`DRY_RUN=1` でも、読んで検査する（読むだけで、何も作らない・消さない）。
 # - `device` は、環境変数 DEVICE_ID（devicectl の ID）と DEVICE_UDID が要る（秘密ではない）。
 # - 接続先は `.env.prod.local`（本物）から読む。値は画面に出さない。
 # - DRY_RUN=1 のときは、打つ命令を出すだけで、何も作らない・消さない（確かめ用）。
@@ -55,6 +57,14 @@ set +a
 # アプリの名前（app.json の name・slug・scheme と bundle id）が食い違っていたら、ここで止まる（`device` でも `archive` でも、診断の有無によらず通す。
 # 下の道（ios/nekoasobi.xcworkspace など）は、name から決まる）
 node scripts/check-app-names.mjs "$here"
+
+# ios/ と app.json のそろい（bundle id・版・ビルド番号・URL scheme。1.0.0 の U5）。ios/ は git に記録されず、中を直して使っているので、毎回見る。
+# `check-app-names.mjs` と同じく、`run` で包まず、診断の有無・DRY_RUN によらず通す（読むだけ）。ios/ がなければ止まる
+node scripts/check-ios-config.mjs "$here"
+
+# Google の iOS 用クライアント ID（.env.prod.local から読んだ EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID。上で読み込みずみ）から作った URL scheme が、app.json の iosUrlScheme と同じか。
+# 値は画面に出さない。上の検査は app.json と Info.plist の 2 か所しか見ないので、環境ファイルだけ新しい形を、ここで止める（1.0.0 の U5。R-01）。run で包まない
+node scripts/check-google-client.mjs "$here"
 
 if [ "$probe" = "1" ]; then
   export EXPO_PUBLIC_ORIENTATION_PROBE=1

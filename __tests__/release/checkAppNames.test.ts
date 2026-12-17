@@ -7,7 +7,8 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { EXPO_NAME, EXPO_SCHEME, EXPO_SLUG } from '../../release/configCheck';
+import { EXPECTED_BUNDLE_ID, EXPO_NAME, EXPO_SCHEME, EXPO_SLUG } from '../../release/configCheck';
+import { OLD_BUNDLE_ID_SAMPLE } from './oldBundleIdSample';
 
 const root = path.resolve(__dirname, '../..');
 const SECRET = 'VALUE-THAT-MUST-NOT-APPEAR-456';
@@ -21,7 +22,7 @@ function sample(): { expo: Record<string, unknown> } {
       name: EXPO_NAME,
       slug: EXPO_SLUG,
       scheme: EXPO_SCHEME,
-      ios: { bundleIdentifier: 'dev.nekoui.app', appleTeamId: SECRET },
+      ios: { bundleIdentifier: EXPECTED_BUNDLE_ID, appleTeamId: SECRET },
     },
   };
 }
@@ -88,18 +89,41 @@ describe('check-app-names.mjs：名前が新しい名前のままかを見る', 
     expect(r.stderr).not.toContain('expo.name');
   });
 
-  test('bundle id が変わると：1。「expo.ios.bundleIdentifier」と、守る値が出る（同じアプリとして更新するため）', () => {
+  test('bundle id が違うと：1。「expo.ios.bundleIdentifier」と、守る値（新しい bundle id）が出る', () => {
     const app = sample();
     (app.expo.ios as Record<string, unknown>).bundleIdentifier = 'com.example.nekoasobi';
     writeApp(app);
     const r = check();
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('expo.ios.bundleIdentifier');
-    expect(r.stderr).toContain('dev.nekoui.app');
+    expect(r.stderr).toContain(EXPECTED_BUNDLE_ID);
     // ios の項目ごとなくなっても、通さない
     delete app.expo.ios;
     writeApp(app);
     expect(check().code).toBe(1);
+  });
+
+  test('古い bundle id に戻ると：1。「expo.ios.bundleIdentifier」・守る値（新しい bundle id）・今の値（古い見本）が出る', () => {
+    const app = sample();
+    (app.expo.ios as Record<string, unknown>).bundleIdentifier = OLD_BUNDLE_ID_SAMPLE;
+    writeApp(app);
+    const r = check();
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('expo.ios.bundleIdentifier');
+    expect(r.stderr).toContain(EXPECTED_BUNDLE_ID);
+    expect(r.stderr).toContain(OLD_BUNDLE_ID_SAMPLE);
+    expect(r.out).not.toContain(SECRET);
+  });
+
+  test('道具の bundle id の期待は、configCheck の EXPECTED_BUNDLE_ID と同じ値（片方だけ変わると、ここで落ちる）', () => {
+    const script = fs.readFileSync(path.join(root, 'scripts', 'check-app-names.mjs'), 'utf8');
+    const declared = /const EXPECTED_BUNDLE_ID = '([^']+)';/.exec(script)?.[1];
+    expect(declared).toBe(EXPECTED_BUNDLE_ID);
+    expect(declared).toBe('com.llamune.nekoasobi');
+    // configCheck の値で作った見本を、道具が通す（見本の 1 文字違いは、上で止まる）
+    writeApp(sample());
+    expect(check().code).toBe(0);
+    expect(check().stdout).toContain(EXPECTED_BUNDLE_ID);
   });
 
   test('読めない app.json（ファイルがない・JSON でない・中身が空・expo がオブジェクトでない）：落ちずに、理由を出して 1', () => {

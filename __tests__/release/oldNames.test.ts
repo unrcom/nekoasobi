@@ -3,6 +3,10 @@
  *
  * - 探す範囲：`app.json`・`scripts/`・`plugins/`・`release/`・`src/ui/pageUrls.ts`・`apps/catcha/README.md`・`docs/product-concept.md`
  *   （`scripts/audition/` のような下の階は、直す範囲の外）。
+ *   1.0.0 の U5（NFR1.3）で足した範囲：`supabase/config.toml`・`supabase/functions/`（下の階も全部）・`apps/catcha/ios/` の 2 ファイル
+ *   （`ios/nekoasobi/Info.plist`・`ios/nekoasobi.xcodeproj/project.pbxproj`。`ios/` は git に記録されないので、ないときは skip と数え、通ったことにしない）。
+ *   古い bundle id（`ios/` と `app.json` と `supabase/config.toml` と `scripts/` の中のもの）は、もう残さない（許しの表に行がない）。
+ *   残るのは、過去の事実を書いた `docs/product-concept.md` の 1 行だけ。
  * - 残ってよい物は、下の ALLOWED の 1 つの表に、理由つきで書く。表の外の古い名前が出たら、落ちる。
  *   表の言葉は、その行から取り除いて残りを見るので、「許す言葉と、ほかの古い名前が同じ行にある」ときも落ちる。
  * - 表の行が、どこにも当たらなくなったら、落ちる（使われない許しを、残さない）。
@@ -12,17 +16,18 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const appRoot = path.resolve(__dirname, '../..');
-const docsRoot = path.resolve(appRoot, '../../docs');
+const repoRoot = path.resolve(appRoot, '../..');
+const docsRoot = path.resolve(repoRoot, 'docs');
 
 const OLD_NAME = /catcha|nekoui/i;
 
 type Allowed = { file: string; token: string; reason: string };
 
-/** 残ってよい物の表。1 行 = 1 つの言葉。`file` は、`apps/catcha` からの道（docs は `docs/` から）。 */
+/**
+ * 残ってよい物の表。1 行 = 1 つの言葉。`file` は、`apps/catcha` からの道（docs は `docs/` から。supabase は `supabase/` から）。
+ * 1.0.0 の U5 で、古い bundle id の行（`app.json`・`scripts/ios-build.sh`・`scripts/check-app-names.mjs`）を消した（新しい bundle id に替えたため）。
+ */
 const ALLOWED: Allowed[] = [
-  { file: 'app.json', token: 'dev.nekoui.app', reason: 'iOS の bundle id。変えない（FR5.3）' },
-  { file: 'scripts/ios-build.sh', token: 'dev.nekoui.app', reason: 'iOS の bundle id を説く文。変えない（FR5.3）' },
-  { file: 'scripts/check-app-names.mjs', token: 'dev.nekoui.app', reason: '名前の検査が守る iOS の bundle id（FR5.3）' },
   { file: 'scripts/check-app-names.mjs', token: 'apps/catcha', reason: 'フォルダの道。変えない（[NR-Q5]）' },
   { file: 'scripts/check-no-probe.mjs', token: 'apps/catcha', reason: 'フォルダの道。変えない（[NR-Q5]）' },
   { file: 'scripts/check-no-measure.mjs', token: 'apps/catcha', reason: 'フォルダの道。変えない（[NR-Q5]）' },
@@ -35,18 +40,38 @@ const ALLOWED: Allowed[] = [
 const FIXED_FILES = ['app.json', 'src/ui/pageUrls.ts', 'README.md'];
 const DIRS = ['scripts', 'plugins', 'release'];
 const SCANNED_EXT = ['.sh', '.mjs', '.js', '.ts', '.json'];
+/** U5：サーバーの設定の 1 ファイルと、入口の関数の置き場（下の階も全部）。 */
+const SERVER_FILE = 'supabase/config.toml';
+const SERVER_DIR = 'supabase/functions';
+/** U5：`ios/`（git に記録されない）の 2 ファイル。`apps/catcha` からの道。 */
+const IOS_FILES = ['ios/nekoasobi/Info.plist', 'ios/nekoasobi.xcodeproj/project.pbxproj'];
+const iosPresent = IOS_FILES.every((file) => fs.existsSync(path.join(appRoot, file)));
 
 function pathOf(label: string): string {
-  return label.startsWith('docs/') ? path.join(docsRoot, label.slice('docs/'.length)) : path.join(appRoot, label);
+  if (label.startsWith('docs/')) return path.join(docsRoot, label.slice('docs/'.length));
+  if (label.startsWith('supabase/')) return path.join(repoRoot, label);
+  return path.join(appRoot, label);
+}
+
+/** フォルダの下の階まで降りて、探す種類のファイルの道を集める（`base` からの道）。 */
+function walkScanned(base: string, rel: string, into: string[]): void {
+  for (const entry of fs.readdirSync(path.join(base, rel), { withFileTypes: true })) {
+    const child = `${rel}/${entry.name}`;
+    if (entry.isDirectory()) walkScanned(base, child, into);
+    else if (entry.isFile() && SCANNED_EXT.includes(path.extname(entry.name))) into.push(child);
+  }
 }
 
 function scopeFiles(): string[] {
-  const files = [...FIXED_FILES, 'docs/product-concept.md'];
+  const files = [...FIXED_FILES, 'docs/product-concept.md', SERVER_FILE];
   for (const dir of DIRS) {
     for (const entry of fs.readdirSync(path.join(appRoot, dir), { withFileTypes: true })) {
       if (entry.isFile() && SCANNED_EXT.includes(path.extname(entry.name))) files.push(`${dir}/${entry.name}`);
     }
   }
+  walkScanned(repoRoot, SERVER_DIR, files);
+  // `ios/` がないときは、範囲に入れない（入れると、ないファイルを探して落ちる。通ったことにもしない：下の試験が skip と数える）
+  if (iosPresent) files.push(...IOS_FILES);
   return files.sort();
 }
 
@@ -84,10 +109,32 @@ describe('古い名前を探す（直す範囲に残っていない。U8・AC4.3
       'plugins/withAndroidBackupRules.js',
       'plugins/withAndroidReleaseSigning.js',
       'release/configCheck.ts',
+      // 1.0.0 の U5：サーバーの設定と入口の関数（下の階まで）
+      'supabase/config.toml',
+      'supabase/functions/account-ops/index.ts',
+      'supabase/functions/account-ops/src/appleClient.ts',
+      'supabase/functions/account-ops/src/tokenVerifier.ts',
+      'supabase/functions/monitor-notify/src/handler.ts',
     ]) {
       expect(files).toContain(must);
     }
     for (const file of files) expect(fs.existsSync(pathOf(file))).toBe(true);
+  });
+
+  // `ios/` は git に記録されない。ないとき、この試験は skip と数える（通ったことにしない。その守りは、ビルドの前の検査 check-ios-config.mjs）
+  (iosPresent ? test : test.skip)('ios/ の 2 ファイル（Info.plist・project.pbxproj）が、探す範囲に入っていて、古い名前が残っていない（U5）', () => {
+    for (const file of IOS_FILES) {
+      expect(files).toContain(file);
+      expect({ file, hits: scan(file, fs.readFileSync(pathOf(file), 'utf8'), ALLOWED).hits }).toEqual({ file, hits: [] });
+    }
+  });
+
+  test('古い bundle id の許しは、表に 1 行（docs/product-concept.md の過去の事実）だけ。app.json・scripts・ios・supabase には、許しがない（U5）', () => {
+    expect(ALLOWED.filter((a) => a.token === 'dev.nekoui.app').map((a) => a.file)).toEqual(['docs/product-concept.md']);
+    // 本物の app.json・supabase/config.toml は、許しがなくても（表の中の許しを全部外しても）、古い名前が出ない
+    for (const file of ['app.json', 'supabase/config.toml']) {
+      expect({ file, hits: scan(file, fs.readFileSync(pathOf(file), 'utf8'), []).hits }).toEqual({ file, hits: [] });
+    }
   });
 
   test('直す範囲に、表の外の古い名前が残っていない（出たら、ファイルと行を出して落ちる）', () => {
@@ -141,8 +188,9 @@ describe('古い名前を探す（直す範囲に残っていない。U8・AC4.3
     const readme = fs.readFileSync(pathOf('README.md'), 'utf8');
     expect(scan('README.md', readme, ALLOWED).hits).toEqual([]);
     expect(scan('README.md', readme, without).hits.length).toBeGreaterThan(0);
-    const appJson = fs.readFileSync(pathOf('app.json'), 'utf8');
-    const noBundleId = ALLOWED.filter((a) => a.file !== 'app.json');
-    expect(scan('app.json', appJson, noBundleId).hits.map((h) => h.text)).toEqual(['"bundleIdentifier": "dev.nekoui.app",']);
+    // 古い bundle id の行は、もう本物の app.json にない（U5）。同じ見方を、見本の文字列で試す（題材を、見本に移した。期待は弱めていない）
+    expect(scan('app.json', '"bundleIdentifier": "dev.nekoui.app",', []).hits.map((h) => h.text)).toEqual(['"bundleIdentifier": "dev.nekoui.app",']);
+    expect(scan('supabase/config.toml', 'client_id = "dev.nekoui.app"', []).hits.map((h) => h.text)).toEqual(['client_id = "dev.nekoui.app"']);
+    expect(scan('apps/catcha/ios/nekoasobi/Info.plist', '<string>dev.nekoui.app</string>', []).hits).toHaveLength(1);
   });
 });

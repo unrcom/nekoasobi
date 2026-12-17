@@ -10,7 +10,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-const root = path.resolve(__dirname, '../..');
+import { sampleEnvProd, writeSampleApp } from '../release/iosSampleTree';
+
+const root =path.resolve(__dirname, '../..');
 const FILE = path.join('src', 'prey', 'measureCondition.ts');
 const SECRET = 'VALUE-THAT-MUST-NOT-APPEAR-123';
 const NULL_DECLARATION = 'export const MEASURE_CONDITION: MeasureCondition | null = null;\n';
@@ -23,16 +25,14 @@ function setUpTree(): string {
   fs.mkdirSync(path.join(dir, 'scripts'));
   // check-app-names.mjs（U8。名前の検査）も、ios-build.sh が呼ぶので写す。見る app.json は、名前の決まりに合う小さな見本（本物の app.json は読まない）
   // check-no-temp-danger.mjs（1.0.0 の U1）も、ios-build.sh が呼ぶので写す
-  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs']) {
+  // check-ios-config.mjs（1.0.0 の U5。ios/ と app.json のそろいの検査）も写す。DRY_RUN でも読むので、見本の ios/（pbxproj・Info.plist）を置く
+  for (const name of ['ios-build.sh', 'check-no-probe.mjs', 'check-no-measure.mjs', 'check-app-names.mjs', 'check-no-temp-danger.mjs', 'check-ios-config.mjs', 'check-google-client.mjs']) {
     fs.copyFileSync(path.join(root, 'scripts', name), path.join(dir, 'scripts', name));
   }
-  fs.writeFileSync(
-    path.join(dir, 'app.json'),
-    JSON.stringify({ expo: { name: 'nekoasobi', slug: 'nekoasobi', scheme: 'nekoasobi', ios: { bundleIdentifier: 'dev.nekoui.app' } } }),
-  );
+  writeSampleApp(dir);
   fs.mkdirSync(path.join(dir, 'src', 'prey'), { recursive: true });
   fs.writeFileSync(path.join(dir, FILE), NULL_DECLARATION);
-  fs.writeFileSync(path.join(dir, '.env.prod.local'), 'EXPO_PUBLIC_SUPABASE_URL=https://example.invalid\n');
+  fs.writeFileSync(path.join(dir, '.env.prod.local'), sampleEnvProd());
   return dir;
 }
 const setCondition = (text: string) => fs.writeFileSync(path.join(tree, FILE), text);

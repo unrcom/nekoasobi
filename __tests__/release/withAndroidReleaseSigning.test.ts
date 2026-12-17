@@ -3,7 +3,7 @@ const { applyReleaseSigning, UPLOAD_KEYS, MARKER } = require('../../plugins/with
 
 /** Expo の雛形の build.gradle の、署名にかかわる部分（今の android/app/build.gradle と同じ形）。 */
 const TEMPLATE = `android {
-    namespace 'dev.nekoui.app'
+    namespace 'com.llamune.nekoasobi'
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
