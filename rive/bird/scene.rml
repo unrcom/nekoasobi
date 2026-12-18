@@ -1,0 +1,292 @@
+<!--
+  CATCHA! の小鳥（約束は apps/catcha/docs/rive-bird.md）。
+  形は Skia の小鳥（src/prey/render/bird.ts）を 2 倍にしたもの。右向き、背景は透明。
+  骨組み：body（RootBone）→ head（Bone）、body の中に wing（RootBone）。
+-->
+<Rive version="1" kind="fragment">
+    <Artboard defaultStateMachineId="0:100" styleId="0:2" width="128" height="128" name="Bird" id="0:1">
+        <LayoutComponentStyle name="Bird Style" id="0:2"/>
+
+        <!-- 体の骨。体の真ん中から首の付け根へ向く -->
+        <RootBone x="64" y="66" length="21.26" rotation="-0.7188" name="body" id="0:10">
+            <!-- 頭の骨。首の付け根で回る（首をかしげる） -->
+            <Bone length="16" rotation="0" name="head" id="0:11">
+                <!-- 骨の向きを打ち消して、絵をまっすぐにする -->
+                <Node x="15.62" y="0.37" rotation="0.7188" name="headArt" id="0:12">
+                    <Shape name="eye">
+                        <Ellipse x="6" y="-4" width="8" height="8" name="Path"/>
+                        <Fill name="Fill"><SolidColor colorValue="FF111111" name="Color"/></Fill>
+                    </Shape>
+                    <Shape name="beak">
+                        <PointsPath isClosed="true" name="Path">
+                            <StraightVertex x="14" y="-6"/>
+                            <StraightVertex x="32" y="2"/>
+                            <StraightVertex x="14" y="8"/>
+                        </PointsPath>
+                        <Fill name="Fill"><SolidColor colorValue="FFE08A1E" name="Color"/></Fill>
+                    </Shape>
+                    <Shape name="headShape">
+                        <Ellipse width="36" height="36" name="Path"/>
+                        <Fill name="Fill"><SolidColor colorValue="FFF2C230" name="Color"/></Fill>
+                        <Stroke thickness="2" name="Outline"><SolidColor colorValue="FF2A2F38" name="Color"/></Stroke>
+                    </Shape>
+                </Node>
+            </Bone>
+
+            <!-- 体の絵（骨の向きを打ち消して、まっすぐにする） -->
+            <Node rotation="0.7188" name="bodyArt" id="0:13">
+                <!-- 羽の骨。肩で回る（羽ばたく）。羽の先は後ろ（左）を向く -->
+                <RootBone x="8" y="-8" length="38" rotation="0" name="wing" id="0:14">
+                    <Shape name="wingShape">
+                        <PointsPath isClosed="true" name="Path">
+                            <StraightVertex x="0" y="-4" radius="4"/>
+                            <StraightVertex x="-22" y="-6" radius="10"/>
+                            <StraightVertex x="-40" y="10" radius="3"/>
+                            <StraightVertex x="-16" y="12" radius="8"/>
+                            <StraightVertex x="0" y="6" radius="4"/>
+                        </PointsPath>
+                        <Fill name="Fill"><SolidColor colorValue="FFD9A521" name="Color"/></Fill>
+                        <Stroke thickness="2" name="Outline"><SolidColor colorValue="FF2A2F38" name="Color"/></Stroke>
+                    </Shape>
+                </RootBone>
+
+                <Shape name="bodyShape">
+                    <Ellipse width="68" height="44" name="Path"/>
+                    <Fill name="Fill"><SolidColor colorValue="FFF2C230" name="Color"/></Fill>
+                    <Stroke thickness="2" name="Outline"><SolidColor colorValue="FF2A2F38" name="Color"/></Stroke>
+                </Shape>
+
+                <Shape name="tail">
+                    <PointsPath isClosed="true" name="Path">
+                        <StraightVertex x="-22" y="-8"/>
+                        <StraightVertex x="-58" y="-24"/>
+                        <StraightVertex x="-54" y="0"/>
+                        <StraightVertex x="-22" y="6"/>
+                    </PointsPath>
+                    <Fill name="Fill"><SolidColor colorValue="FFF2C230" name="Color"/></Fill>
+                    <Stroke thickness="2" join="round" name="Outline"><SolidColor colorValue="FF2A2F38" name="Color"/></Stroke>
+                </Shape>
+
+                <!-- 足（逃げている間は消す） -->
+                <Node name="legs" id="0:15">
+                    <Shape name="legBack">
+                        <PointsPath name="Path">
+                            <StraightVertex x="-4" y="18"/>
+                            <StraightVertex x="-8" y="38"/>
+                            <StraightVertex x="0" y="38"/>
+                        </PointsPath>
+                        <Stroke thickness="5" cap="round" join="round" name="Stroke"><SolidColor colorValue="FFE08A1E" name="Color"/></Stroke>
+                    </Shape>
+                    <Shape name="legFront">
+                        <PointsPath name="Path">
+                            <StraightVertex x="10" y="18"/>
+                            <StraightVertex x="6" y="38"/>
+                            <StraightVertex x="14" y="38"/>
+                        </PointsPath>
+                        <Stroke thickness="5" cap="round" join="round" name="Stroke"><SolidColor colorValue="FFE08A1E" name="Color"/></Stroke>
+                    </Shape>
+                </Node>
+            </Node>
+        </RootBone>
+
+        <!-- 合図：tap（trigger）・flying（boolean） -->
+        <StateMachine name="Bird" id="0:100">
+            <StateMachineTrigger name="tap" id="0:101"/>
+            <StateMachineBool name="flying" id="0:102"/>
+
+            <StateMachineLayer name="Layer 1" id="0:110">
+                <EntryState x="0" y="0">
+                    <StateTransition stateToId="0:111"/>
+                </EntryState>
+
+                <!-- idle -->
+                <AnimationState x="200" y="0" animationId="0:201" id="0:111">
+                    <StateTransition stateToId="0:112" duration="80">
+                        <TransitionTriggerCondition inputId="0:101"/>
+                    </StateTransition>
+                    <StateTransition stateToId="0:113" duration="100">
+                        <TransitionBoolCondition inputId="0:102" opValue="equal"/>
+                    </StateTransition>
+                </AnimationState>
+
+                <!-- tapped -->
+                <AnimationState x="400" y="150" animationId="0:202" reset="true" id="0:112">
+                    <StateTransition stateToId="0:113" duration="100">
+                        <TransitionBoolCondition inputId="0:102" opValue="equal"/>
+                    </StateTransition>
+                    <StateTransition stateToId="0:111" duration="150"
+                                     enableExitTime="true" exitTimeIsPercetange="true" exitTime="100"/>
+                </AnimationState>
+
+                <!-- flee -->
+                <AnimationState x="400" y="-150" animationId="0:203" id="0:113">
+                    <StateTransition stateToId="0:111" duration="150">
+                        <TransitionBoolCondition inputId="0:102" opValue="notEqual"/>
+                    </StateTransition>
+                </AnimationState>
+
+                <AnyState x="0" y="150"/>
+                <ExitState x="600" y="0"/>
+            </StateMachineLayer>
+        </StateMachine>
+
+        <!-- 普段：その場で小さく跳ね、首をかしげる（1.6 秒でくり返す） -->
+        <LinearAnimation loopValue="loop" duration="96" name="idle" id="0:201">
+            <KeyedObject objectId="0:10">
+                <KeyedProperty property="y">
+                    <KeyFrameDouble frame="0" value="66" interpolationType="linear"/>
+                    <KeyFrameDouble frame="8" value="60" interpolationType="linear"/>
+                    <KeyFrameDouble frame="16" value="66" interpolationType="linear"/>
+                    <KeyFrameDouble frame="96" value="66" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleX">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="16" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="19" value="1.05" interpolationType="linear"/>
+                    <KeyFrameDouble frame="24" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="96" value="1" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleY">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="16" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="19" value="0.92" interpolationType="linear"/>
+                    <KeyFrameDouble frame="24" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="96" value="1" interpolationType="linear"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:11">
+                <KeyedProperty property="rotation">
+                    <KeyFrameDouble frame="0" value="0" interpolationType="linear"/>
+                    <KeyFrameDouble frame="30" value="0" interpolationType="linear"/>
+                    <KeyFrameDouble frame="38" value="0.3" interpolationType="linear"/>
+                    <KeyFrameDouble frame="56" value="0.3" interpolationType="linear"/>
+                    <KeyFrameDouble frame="64" value="-0.2" interpolationType="linear"/>
+                    <KeyFrameDouble frame="78" value="-0.2" interpolationType="linear"/>
+                    <KeyFrameDouble frame="88" value="0" interpolationType="linear"/>
+                    <KeyFrameDouble frame="96" value="0" interpolationType="linear"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:14">
+                <KeyedProperty property="rotation">
+                    <KeyFrameDouble frame="0" value="0" interpolationType="linear"/>
+                    <KeyFrameDouble frame="96" value="0" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleX">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="96" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleY">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="96" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:15">
+                <KeyedProperty property="opacity">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="96" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+        </LinearAnimation>
+
+        <!-- タップされた：びっくりして体を縮め、首をすくめ、羽を少し開く（0.6 秒、1 回） -->
+        <LinearAnimation loopValue="oneShot" duration="36" name="tapped" id="0:202">
+            <KeyedObject objectId="0:10">
+                <KeyedProperty property="y">
+                    <KeyFrameDouble frame="0" value="66" interpolationType="linear"/>
+                    <KeyFrameDouble frame="4" value="70" interpolationType="linear"/>
+                    <KeyFrameDouble frame="30" value="70" interpolationType="linear"/>
+                    <KeyFrameDouble frame="36" value="66" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleX">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="4" value="1.12" interpolationType="linear"/>
+                    <KeyFrameDouble frame="30" value="1.12" interpolationType="linear"/>
+                    <KeyFrameDouble frame="36" value="1" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleY">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="linear"/>
+                    <KeyFrameDouble frame="4" value="0.78" interpolationType="linear"/>
+                    <KeyFrameDouble frame="30" value="0.78" interpolationType="linear"/>
+                    <KeyFrameDouble frame="36" value="1" interpolationType="linear"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:11">
+                <KeyedProperty property="rotation">
+                    <KeyFrameDouble frame="0" value="0" interpolationType="linear"/>
+                    <KeyFrameDouble frame="4" value="0.45" interpolationType="linear"/>
+                    <KeyFrameDouble frame="30" value="0.45" interpolationType="linear"/>
+                    <KeyFrameDouble frame="36" value="0" interpolationType="linear"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:14">
+                <KeyedProperty property="rotation">
+                    <KeyFrameDouble frame="0" value="0" interpolationType="linear"/>
+                    <KeyFrameDouble frame="4" value="0.6" interpolationType="linear"/>
+                    <KeyFrameDouble frame="10" value="0.3" interpolationType="linear"/>
+                    <KeyFrameDouble frame="30" value="0.3" interpolationType="linear"/>
+                    <KeyFrameDouble frame="36" value="0" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleX">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="36" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleY">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="36" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:15">
+                <KeyedProperty property="opacity">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="36" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+        </LinearAnimation>
+
+        <!-- 逃げる：羽を大きく広げて上下に羽ばたき、足をたたむ（1 秒に 7.5 回） -->
+        <LinearAnimation loopValue="loop" duration="8" name="flee" id="0:203">
+            <KeyedObject objectId="0:10">
+                <KeyedProperty property="y">
+                    <KeyFrameDouble frame="0" value="64" interpolationType="linear"/>
+                    <KeyFrameDouble frame="4" value="68" interpolationType="linear"/>
+                    <KeyFrameDouble frame="8" value="64" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleX">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="8" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleY">
+                    <KeyFrameDouble frame="0" value="1" interpolationType="hold"/>
+                    <KeyFrameDouble frame="8" value="1" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:11">
+                <KeyedProperty property="rotation">
+                    <KeyFrameDouble frame="0" value="-0.25" interpolationType="hold"/>
+                    <KeyFrameDouble frame="8" value="-0.25" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:14">
+                <KeyedProperty property="rotation">
+                    <KeyFrameDouble frame="0" value="-0.4" interpolationType="linear"/>
+                    <KeyFrameDouble frame="4" value="1.5" interpolationType="linear"/>
+                    <KeyFrameDouble frame="8" value="-0.4" interpolationType="linear"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleX">
+                    <KeyFrameDouble frame="0" value="1.35" interpolationType="hold"/>
+                    <KeyFrameDouble frame="8" value="1.35" interpolationType="hold"/>
+                </KeyedProperty>
+                <KeyedProperty property="scaleY">
+                    <KeyFrameDouble frame="0" value="1.35" interpolationType="hold"/>
+                    <KeyFrameDouble frame="8" value="1.35" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:15">
+                <KeyedProperty property="opacity">
+                    <KeyFrameDouble frame="0" value="0" interpolationType="hold"/>
+                    <KeyFrameDouble frame="8" value="0" interpolationType="hold"/>
+                </KeyedProperty>
+            </KeyedObject>
+        </LinearAnimation>
+    </Artboard>
+</Rive>
