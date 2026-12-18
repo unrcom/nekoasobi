@@ -133,7 +133,8 @@ describe('S0 の表示（FR7.6・FR8.2）', () => {
     expect(chapter).toContain(`${INVITE_FROM_PLAY_COUNT + 1} 回目から、遊ぶ前の画面に、カメラを使うかどうかの案内が出ます。`);
     expect(chapter).toContain('設定の「カメラ」を ON にすると');
     expect(chapter).toContain('設定は、いつでも変えられます。');
-    expect(chapter).toContain('以前の版でカメラを使っていた人は、更新したあとも、これまでどおり使えます。');
+    // 以前の版の利用者はいない（本人の報告。2026-12-18）ので、公開のページと同じく、この文は 3 章に置かない
+    expect(chapter).not.toContain('以前の版でカメラを使っていた人は');
     // いまの文は残す
     expect(chapter).toContain('カメラの映像は端末の中だけで見分け、保存せず、外に送りません。');
     expect(chapter).toContain('Android だけ：');

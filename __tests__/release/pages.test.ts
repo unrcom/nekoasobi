@@ -27,7 +27,7 @@ describe('docs/release（2 ページとストアの文）', () => {
     expect(privacy).toContain('端末の中だけで見分け');
     expect(privacy).toContain('保存せず');
     expect(privacy).toContain('外に送りません');
-    expect(privacy).toContain('見ていた時間と回数だけ');
+    expect(privacy).toContain('記録に残るのは、見ていた（Android では、映っていた）時間と回数だけです');
   });
 
   test('ポリシー：IP アドレスの 1 行がある（NFR4.1）', () => {
