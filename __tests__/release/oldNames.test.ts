@@ -32,7 +32,6 @@ const ALLOWED: Allowed[] = [
   { file: 'scripts/check-no-probe.mjs', token: 'apps/catcha', reason: 'フォルダの道。変えない（[NR-Q5]）' },
   { file: 'scripts/check-no-measure.mjs', token: 'apps/catcha', reason: 'フォルダの道。変えない（[NR-Q5]）' },
   { file: 'release/configCheck.ts', token: 'apps/catcha', reason: 'フォルダの道。変えない（[NR-Q5]）' },
-  { file: 'README.md', token: 'unrcom_catcha', reason: 'SonarCloud 側の project の名前（バッジの住所）。文字だけ変えると壊れる（決めていないこと 4）' },
   { file: 'docs/product-concept.md', token: 'dev.nekoui.app', reason: 'PoC の bundle id の記述（過去の事実）' },
 ];
 
@@ -183,11 +182,16 @@ describe('古い名前を探す（直す範囲に残っていない。U8・AC4.3
     expect(scan('a.txt', 'name: nekoasobi', table).used.size).toBe(0);
   });
 
-  test('見本：表から許しを 1 つ外すと、その行が落ちる（本物のファイルで）', () => {
-    const without = ALLOWED.filter((a) => !(a.file === 'README.md' && a.token === 'unrcom_catcha'));
+  test('見本：表から許しを 1 つ外すと、その行が落ちる（見本の文字列で）。本物の README には、古い名前がない', () => {
+    // README の SonarCloud の名前は、公開のリポジトリを作り直して、新しい名前（unrcom_nekoasobi）になった。許しの行は要らなくなったので消した。
+    // 同じ見方を、見本の文字列で試す（題材を、見本に移した。期待は弱めていない）
+    const sample = '[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=unrcom_catcha&metric=alert_status)]';
+    const sampleTable: Allowed[] = [{ file: 'README.md', token: 'unrcom_catcha', reason: '見本' }];
+    expect(scan('README.md', sample, sampleTable).hits).toEqual([]);
+    expect(scan('README.md', sample, []).hits.length).toBeGreaterThan(0);
     const readme = fs.readFileSync(pathOf('README.md'), 'utf8');
+    expect(readme).not.toContain('unrcom_catcha');
     expect(scan('README.md', readme, ALLOWED).hits).toEqual([]);
-    expect(scan('README.md', readme, without).hits.length).toBeGreaterThan(0);
     // 古い bundle id の行は、もう本物の app.json にない（U5）。同じ見方を、見本の文字列で試す（題材を、見本に移した。期待は弱めていない）
     expect(scan('app.json', '"bundleIdentifier": "dev.nekoui.app",', []).hits.map((h) => h.text)).toEqual(['"bundleIdentifier": "dev.nekoui.app",']);
     expect(scan('supabase/config.toml', 'client_id = "dev.nekoui.app"', []).hits.map((h) => h.text)).toEqual(['client_id = "dev.nekoui.app"']);

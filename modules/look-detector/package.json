@@ -5,7 +5,7 @@
   "main": "index.ts",
   "license": "UNLICENSED",
   "author": "CATCHA!",
-  "homepage": "https://github.com/unrcom/catcha",
+  "homepage": "https://github.com/unrcom/nekoasobi",
   "peerDependencies": {
     "expo": "*"
   }
